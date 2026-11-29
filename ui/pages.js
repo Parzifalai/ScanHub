@@ -921,7 +921,7 @@ function pUninst(dev){
         ? `<button class="small" data-why-protected="${esc(p.protected)}" data-why-name="${esc(p.name)}">Почему нельзя</button>`
         : p.broken
         ? `<button class="small" data-task-run="force_remove" data-args="${attr({key: p.key})}" data-confirm="Деинсталлятор ${esc(p.name)} не найден. Убрать программу из списка установленных и поискать её остатки? Запись реестра сохранится в резервную копию.">Удалить запись и остатки</button>`
-        : `<button class="small" data-task-run="uninstall" data-args="${attr({key: p.key})}" data-confirm="Удалить ${esc(p.name)}? Откроется окно удаления самой программы." ${running ? "disabled" : ""}>Удалить</button>`}</span></div>`).join("")}</div>` : ""}`);
+        : `<button class="small" data-task-run="uninstall" data-args="${attr({key: p.key})}" data-confirm="Удалить ${esc(p.name)}? Откроется окно удаления самой программы." ${running ? "disabled" : ""}>Удалить программу</button>`}</span></div>`).join("")}</div>` : ""}`);
 }
 const APPX_GROUPS = {ad: ["Реклама и пробные приложения", "Можно смело удалить: Windows ставит их для рекламы своих сервисов."],
   opt: ["По желанию", "Удаляй, если не пользуешься. Вернуть можно из Microsoft Store."],
@@ -994,7 +994,7 @@ function pWinget(dev){
   return pnl(`${head("Обновления программ", apps ? `устарело программ: ${apps.length}` : "", `<button data-task-run="winget" ${t?.status === "running" || running ? "disabled" : ""}>${apps ? "Проверить снова" : "Проверить"}</button>`)}
     ${explain("Устаревшие программы — частая дыра в безопасности. ScanHub обновляет их через winget (менеджер программ Windows) так: " +
       "<b>1)</b> скачивает установщик — winget сверяет его контрольную сумму с манифестом; <b>2)</b> проверяет файл до запуска: цифровая подпись, Microsoft Defender и VirusTotal по хэшу. " +
-      "Если Defender нашёл угрозу или на VirusTotal ругаются 3 антивируса и больше — программа <b>придерживается</b> и не ставится; <b>3)</b> ставит тихо, без окон. " +
+      "Если Defender нашёл угрозу или на VirusTotal ругаются 3 антивируса и больше — <b>программа будет отложена и не будет установлена</b>; <b>3)</b> ставит тихо, без окон. " +
       "Программы «для тебя» — без прав администратора, программы «для всех» — <b>одним окном UAC на все сразу</b> (без этого Windows не даёт ставить в Program Files). Любую можно пропустить, всё — остановить.")}
     ${busyErr("winget", "Спрашиваю winget, какие программы устарели… до минуты")}
     ${progress}${ghostBox}
@@ -1019,7 +1019,7 @@ function pBoot(dev){
   const items = r?.items || [];
   const sec = ms => ms ? (ms / 1000).toFixed(1).replace(".", ",") + " с" : "—";
   const maxB = Math.max(...(b?.boots || []).map(x => x.total), 1);
-  return pnl(`${head("Автозагрузка и время загрузки", r ? `программ в автозагрузке: ${items.filter(i => i.enabled).length} включено, ${items.filter(i => !i.enabled).length} выключено` : "", `<button data-task-run="startup">Обновить</button>`)}
+  return pnl(`${head("Автозагрузка и время загрузки", r ? `программ в автозагрузке: ${items.filter(i => i.enabled).length} включено, ${items.filter(i => !i.enabled).length} выключено` : "", `<button data-task-run="startup">Проверить статус</button>`)}
     <div class="pnl inner"><h4>⏱ Как быстро загружается Windows</h4>
       ${b ? `<div class="stats big-stats"><span>последняя загрузка <b>${sec(b.last.total)}</b></span><span>до рабочего стола <b>${sec(b.last.main)}</b></span>
           <span>догрузка после входа <b>${sec(b.last.post)}</b></span><span class="sub">${esc((b.last.t || "").slice(0, 16).replace("T", " "))}</span></div>
@@ -1122,7 +1122,7 @@ function pPrivacy(dev){
   const list = Array.isArray(items) ? items : [];
   const S = sel("priv", t?.finished, list.filter(i => i.rec && !i.applied).map(i => i.id));
   const res = TASK.privacy_apply?.result;
-  return pnl(`${head("Приватность", list.length ? `выключено ${list.filter(i => i.applied).length} из ${list.length}` : "", `<button data-task-run="privacy">Обновить</button>`)}
+  return pnl(`${head("Приватность", list.length ? `выключено ${list.filter(i => i.applied).length} из ${list.length}` : "", `<button data-task-run="privacy">Проверить статус</button>`)}
     ${explain("Здесь только безопасные настройки: они не ломают обновления, Microsoft Store, вход в аккаунт и антивирус. Перед изменением ScanHub сохраняет исходные значения — «Вернуть как было» восстанавливает их точно. Отмеченные «🛡» попросят подтверждение администратора.")}
     ${busyErr("privacy", "Проверяю…")}${busyErr("privacy_apply", "Применяю…")}${busyErr("privacy_revert", "Возвращаю…")}
     ${res ? `<div class="note info">Готово. Некоторые изменения вступят в силу после перезапуска Проводника или выхода из системы.${rpNote(res)}</div>` : ""}
@@ -1144,7 +1144,7 @@ function pSecurity(dev){
       <span><b>${esc(i.title)}</b> ${i.admin && i.ok === false ? adminChip : ""} ${st(i)}
         <span class="sub">${esc(i.desc)}</span></span>
       <span class="acts">${i.ok === false && i.launch ? `<button class="small" data-launch="${esc(i.launch)}">Открыть</button>` : ""}${i.can_revert ? `<a data-task-run="security_revert" data-args="${attr({ids: [i.id]})}">вернуть как было</a>` : ""}</span></label>`;
-  return pnl(`${head("Защита Windows", list.length ? (weak.length ? `выключено защит: ${weak.length} из ${list.length}` : `всё включено (${list.filter(i => i.ok).length} из ${list.length})`) : "", `<button data-task-run="security">Обновить</button>`)}
+  return pnl(`${head("Защита Windows", list.length ? (weak.length ? `выключено защит: ${weak.length} из ${list.length}` : `всё включено (${list.filter(i => i.ok).length} из ${list.length})`) : "", `<button data-task-run="security">Проверить статус</button>`)}
     ${explain("Встроенные защиты Windows, которые часто выключены по умолчанию или выключены «твикерами». Перед изменением ScanHub сохраняет исходные значения — «вернуть как было» восстанавливает их. Пункты с кнопкой «Открыть» Windows разрешает включать только самому человеку.")}
     ${busyErr("security", "Проверяю…")}${busyErr("security_apply", "Применяю…")}${busyErr("security_revert", "Возвращаю…")}
     ${res ? `<div class="note info">Готово. Блок-лист драйверов, защита LSA и отключение компонентов заработают после перезагрузки.${rpNote(res)}</div>` : ""}

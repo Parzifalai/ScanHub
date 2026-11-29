@@ -350,8 +350,7 @@ function aiChatHtml(){
       `<button class="agr-stop" id="aiStop" type="button" title="Остановить" aria-label="Остановить"><i aria-hidden="true"></i><span>Остановить</span></button>`)}</div>` : "";
   const empty = !AI.msgs.length && !run && document.body.classList.contains("ai-full") && !AI.ctx
     ? `<div class="ai-hero"><span class="orb" aria-hidden="true"></span><h2>Чем помочь?</h2></div>`
-    : !AI.msgs.length && !run ? `<div class="ai-empty"><p>Спроси что угодно про этот компьютер — агент сам посмотрит журналы Windows, сбои, драйверы,
-      питание, датчики, место, защиту, браузеры и то, что уже нашёл ScanHub, а при необходимости поищет в интернете${AI.cfg?.files === "off" ? "" : ", а ещё файлы и папки (кнопка ⊕ или просто напиши путь)"}.
+    : !AI.msgs.length && !run ? `<div class="ai-empty"><p>Спроси что угодно про этот компьютер — агент сам посмотрит журналы Windows, сбои, драйверы, питание, датчики, место, защиту, браузеры и то, что уже нашёл ScanHub, а при необходимости поищет в интернете.${AI.cfg?.files === "off" ? "" : " Файлы и папки тоже можно обсуждать: нажми ⊕ или укажи путь."}
       Или нажми «✦ Как решить» у любой находки — агент коротко скажет, что делать, и предложит кнопку, если ScanHub может сделать это сам.</p><div class="ai-sug">${AI_SUGGEST.map(s => `<button class="small" data-ai-ask="${esc(s)}" type="button">${esc(s)}</button>`).join("")}</div></div>` : "";
   // в разговоре о проверке — подсказки по её теме, пока человек ещё ничего не спросил
   const ctxSug = AI.ctx && !run && !AI.msgs.some(m => m.role === "user") ? `<div class="ai-sug ai-sug-ctx">${(AI_CTX_SUGGEST[AI.ctx.scope] || AI_CTX_SUGGEST.check)

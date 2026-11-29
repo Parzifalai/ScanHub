@@ -1550,7 +1550,7 @@ body{background:transparent}
 
 /* ---------- свет за стеклом */
 .atmo{position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
-.atmo i{position:absolute;border-radius:50%;filter:blur(90px);will-change:transform}
+.atmo i{position:absolute;border-radius:50%;filter:blur(90px);animation:none!important} /* дрейф выключен: перерисовка blur(90px) держала WebView2 на ~1,5 ядра в простое */
 .atmo i:nth-child(1){width:640px;height:640px;left:-180px;top:-240px;background:#2F63E8;opacity:.42;animation:drA 40s ease-in-out infinite alternate}
 .atmo i:nth-child(2){width:520px;height:520px;right:-160px;top:28%;background:#5B44D6;opacity:.24;animation:drB 52s ease-in-out infinite alternate}
 .atmo i:nth-child(3){width:760px;height:460px;left:26%;bottom:-300px;background:#1683B5;opacity:.18;animation:drC 60s ease-in-out infinite alternate}
