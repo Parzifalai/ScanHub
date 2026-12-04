@@ -28,7 +28,9 @@ static class WindowHost
         AppDomain.CurrentDomain.AssemblyResolve += delegate (object s, ResolveEventArgs e)
         {
             string p = Path.Combine(libDir, new AssemblyName(e.Name).Name + ".dll");
-            return File.Exists(p) ? Assembly.LoadFrom(p) : null;
+            // 2.5.3: UnsafeLoadFrom, а не LoadFrom — у скачанного архива файлы помечены «из интернета» (Zone.Identifier),
+            // и LoadFrom отказывает: FileLoadException 0x80131515 «Operation is not supported», окно не открывалось
+            return File.Exists(p) ? Assembly.UnsafeLoadFrom(p) : null;
         };
         try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch (Exception) { }     // per-monitor v2: чёткий текст на 125–150 %
         // 2.5: любая непойманная ошибка окна — текстом в window-error.txt (сервер положит его в журнал ошибок) и код 12,

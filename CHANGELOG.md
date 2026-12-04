@@ -4,6 +4,11 @@
 
 The text of the newest version's section goes into the GitHub release description, and ScanHub shows it in the “Update ScanHub” window.
 
+## 2.5.3
+
+**Fixes**
+- ScanHub's own window didn't open on a PC where ScanHub was unpacked from the downloaded archive: Windows marks such files as “from the internet”, and the window's libraries refused to load (“Operation is not supported”). ScanHub then opened in Edge instead. Now the window opens.
+
 ## 2.5.2
 
 **Security**
