@@ -204,9 +204,10 @@ def _secret(home, rnd):
     chrome, edge = "appdata/local/google/chrome/user data", "appdata/local/microsoft/edge/user data"
     state = b'{"os_crypt":{"encrypted_key":"RFBBUEkBAAAA0Iyd3wEV0RGMegDAT8KX6w=="},"profile":{"last_used":"Default"}}'
     ff = "appdata/roaming/mozilla/firefox/profiles/x7k2m9qd.default-release"
-    out = {"browser": [], "wallet": [], "messenger": [], "keys": []}
+    out = {"aux": [], "browser": [], "wallet": [], "messenger": [], "keys": []}
     for b in (chrome, edge):
-        out["browser"] += [(b + "/local state", state), (b + "/default/login data", sq), (b + "/default/web data", sq),
+        out["aux"] += [(b + "/local state", state)]        # это настройки, их читают и честные программы
+        out["browser"] += [(b + "/default/login data", sq), (b + "/default/web data", sq),
                            (b + "/default/network/cookies", sq)]
     out["browser"] += [(ff + "/logins.json", b'{"nextId":3,"logins":[]}'), (ff + "/key4.db", sq), (ff + "/cookies.sqlite", sq)]
     out["wallet"] += [("appdata/roaming/bitcoin/wallet.dat", rnd.randbytes(4096)), ("appdata/roaming/electrum/wallets/default_wallet", rnd.randbytes(900)),

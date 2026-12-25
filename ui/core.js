@@ -287,7 +287,7 @@ function devCard(t){
   if (src.type === "system") {
     if (sys) meta.push(`движок <b>${esc(sys.version)}</b>`, `базы <b>${esc(sys.signatures)}</b>`, `обновлены ${ago(sys.updated)}`);
   } else if (!isService(t)) {
-    if (s.installed) meta.push(`${src.type === "github-release" || src.type === "github-source" ? "версия" : src.type === "builtin" ? "правила от" : "файл от"} <b>${esc(s.installed)}</b>`);
+    if (s.installed) meta.push(`${src.type === "github-release" || src.type === "github-source" ? "версия" : t.id === "polygon" ? "эмулятор" : src.type === "builtin" ? "правила от" : "файл от"} <b>${esc(s.installed)}</b>`);
     if (s.rules) meta.push(`правил <b>${s.rules}</b>`);
     if (s.latest && s.latest !== s.installed) meta.push(`последняя <b>${esc(s.latest)}</b>`);
     if (s.installed) meta.push(s.verified ? "✓ " + esc(s.verified) : "⚠ сумма/подпись не проверены");
@@ -304,7 +304,7 @@ function devCard(t){
   if (s.held && Object.keys(s.held).length) notes.push(`<div class="note warn"><b>Придержаны версии:</b><br>${Object.values(s.held).map(esc).join("<br>")}
       <div class="sub" style="margin-top:4px">Стоит предыдущая, проверенная версия. Обычно в следующем релизе это исправляют, и ScanHub обновится сам.</div>
       <a data-force-install="${t.id}">Установить новую всё равно</a></div>`);
-  if (t.data_missing) notes.push(`<div class="note warn">${esc(t.needs_data.label)} (~250 МБ, один раз): <button class="small" data-run="${t.id}" data-mode="${esc(t.needs_data.mode)}">Скачать базы</button></div>`);
+  if (t.data_missing) notes.push(`<div class="note warn">${esc(t.needs_data.label)}${/МБ/.test(t.needs_data.label) ? "" : " (~250 МБ, один раз)"}: <button class="small" data-run="${t.id}" data-mode="${esc(t.needs_data.mode)}">Скачать</button></div>`);
   if (t.stale) notes.push(`<div class="note warn">Встроенным базам ${t.age_days} дн. Перед проверкой лучше скачать свежую версию.</div>`);
 
   let actions = "";

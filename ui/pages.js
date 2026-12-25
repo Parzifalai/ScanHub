@@ -459,6 +459,14 @@ function adviceOf(rows, b){
     }
   }
   if (yara?.verdict?.[0] === "threat") (yara.found || []).forEach(f => (signer(f.path) ? weak : medium).push(`${name(f.path)}: правила YARA — ${f.name || "совпадение с признаками вредоноса"}`));
+  // Полигон: «опасно» по решающему поступку — сильная улика, остальное — повод насторожиться
+  for (const d of by("polygon")?.details || []) {
+    if (!["threat", "suspicious"].includes(d.level)) continue;
+    const top = (d.acts || []).filter(a => a.kind === "decisive" || a.kind === "core"), sg = signer(d.file);
+    const txt = `${d.name}: на поддельном компьютере программа ${top.slice(0, 2).map(a => a.text).join("; ")}`;
+    if (d.level === "threat" && !sg && top.some(a => a.kind === "decisive")) strong.push(txt);
+    else (sg ? weak : medium).push(sg ? `${txt} — но файл подписан «${sg}»` : txt);
+  }
   // CIRCL: доверие выше 50 — файл есть в нескольких обычных источниках, ниже 50 — сервис в файле не уверен. Одна отметка — не приговор
   for (const d of circl?.details || []) if (d.malicious) {
     if ((d.trust ?? 50) >= 50) weak.push(`${d.name}: в базе известных файлов CIRCL есть отметка «вредоносный», но сам файл известен и встречается в обычных программах`);
@@ -601,7 +609,7 @@ function renderSimpleResult(){
     r.tool === "circl" ? ((r.details || []).some(d => d.malicious) ? "файл есть в базе известных, там стоит отметка «вредоносный» — одна она ничего не доказывает" :
       (r.details || []).some(d => d.known) ? ((r.details || []).length > 1 ? `известных оригинальных файлов: ${r.details.filter(d => d.known).length} из ${r.details.length}` : "известный оригинальный файл, не подменён")
       : r.verdict?.[0] === "error" ? "не смог проверить" : "нет в базе известных файлов — это нормально для новых версий и небольших программ") :
-    r.tool === "signature" && r.verdict?.[0] === "clean" ? r.verdict[1] :
+    (r.tool === "signature" || r.tool === "polygon") && r.verdict?.[0] === "clean" ? r.verdict[1] :
     r.verdict?.[0] === "unknown" && tool(r.tool) && !isService(tool(r.tool)) ? (r.verdict[1] || "").toLowerCase() + (r.tool === "signature" ? " — у небольших программ это нормально" : "") : ({clean: "всё чисто", threat: "нашёл угрозу", suspicious: "подозревает", unknown: "файла нет в базе — это нормально для редких файлов",
     error: "не смог проверить", launched: "открыт"}[r.verdict?.[0]] || r.verdict?.[1]);
   const probs = running ? [] : rows.filter(r => r.verdict?.[0] === "error").map(r => ({step: r.tool_name, text: `не смог проверить: ${r.verdict?.[1] || "ошибка"}` + (r.code != null ? ` (код ${r.code})` : ""),

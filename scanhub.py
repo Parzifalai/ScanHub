@@ -91,6 +91,7 @@ try:
     import ultra
 except ImportError:          # нет psutil — разделы «Ресурсы» и «Система» не работают
     metrics = system = deepscan = pcclean = tweaks = uninstall = diag = alerts = ultra = None
+import polygon
 import yarascan
 import intel
 import assistant
@@ -869,6 +870,9 @@ def start_job(tid, mode_id, target, batch=None):
                 if m["source"]["builtin"] == "yara" and mode_id == "update":
                     meta = yarascan.update_rules(emit, token=config().get("github_token") or None)
                     code, v = 0, ["clean", f"Правила обновлены: {meta['rules']}"]
+                elif m["source"]["builtin"] == "polygon":
+                    code, v, job["found"] = polygon.job(mode_id, target, emit, lambda: job.get("stop"), job.setdefault("details", []),
+                                                        progress=lambda x: job.__setitem__("progress", x))
                 elif m["source"]["builtin"] in intel.BUILTINS:
                     code, v = intel.run(m["source"]["builtin"], mode_id, target, emit, lambda: job.get("stop"), job.setdefault("details", []))
                 elif m["source"]["builtin"] == "yara":
@@ -1411,6 +1415,14 @@ def _tool_item(m, st):
             import yara_x  # noqa: F401
         except ImportError:
             item["missing"] = [{"label": "модуль yara-x (pip install yara-x)", "url": "https://pypi.org/project/yara-x/", "path": ""}]
+            item["ready"] = False
+    elif exe and nd and nd.get("builtin") == "polygon":
+        why = polygon.why_not()
+        item["data_missing"] = not why and not polygon.installed()
+        if polygon.installed():
+            item["state"] = {**ts, "installed": polygon.SOGEN, "verified": "SHA-256 сверена с закреплённой"}
+        if why:
+            item["missing"] = [{"label": "64-битный процессор Intel или AMD и Python 3.14", "url": "https://github.com/momo5502/sogen", "path": ""}]
             item["ready"] = False
     elif exe and nd and not glob.glob(os.path.join(ts.get("path") or "", nd["glob"])):
         item["data_missing"] = True

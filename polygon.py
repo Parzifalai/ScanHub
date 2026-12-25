@@ -56,6 +56,17 @@ def why_not():
     return ""
 
 
+def _sweep():
+    """Убрать свои временные папки, оставшиеся после внезапного закрытия (старше часа)."""
+    for n in os.listdir(_base()):
+        p = os.path.join(BASE, n)
+        try:
+            if n.startswith(("run_", "kids_", "get_")) and time.time() - os.path.getmtime(p) > 3600:
+                shutil.rmtree(p, ignore_errors=True)
+        except OSError:
+            pass
+
+
 def _base():
     os.makedirs(BASE, exist_ok=True)
     return BASE
@@ -239,6 +250,7 @@ def analyze(path, emit=print, stopped=lambda: False, deep=False, progress=lambda
 
 def _analyze(path, emit, stopped, deep, progress):
     case, cov, t0 = judge.Case(), [], time.time()
+    _sweep()
     with tempfile.TemporaryDirectory(prefix="kids_", dir=_base(), ignore_cleanup_errors=True) as kids:
         todo, seen, n = [(path, os.path.basename(path), 0)], set(), 0
         while todo and n < MAX_RUNS and not stopped():
@@ -298,6 +310,59 @@ def _analyze(path, emit, stopped, deep, progress):
     if stopped():
         return 4, ["unknown", "Остановлено"], None
     return judge.conclude(case, cov, emit, time.time() - t0)
+
+
+def job(mode, target, emit, stopped, details, progress=lambda s: None):
+    """Запуск из окна ScanHub. → (код, вердикт, находки для карантина)"""
+    if mode == "update":
+        install(emit)
+        return 0, ["clean", "Эмулятор скачан"], []
+    files = [target]
+    if os.path.isdir(target):
+        files = pick(target)
+        if not files:
+            emit("В папке нет программ без подписи и скриптов: полигону проверять нечего.")
+            return 0, ["clean", "Нечего проверять"], []
+        emit(f"Программ без подписи и скриптов проверю: {len(files)}. Остальные файлы папки проверяют другие сканеры.")
+    res, found = [], []
+    for i, f in enumerate(files):
+        if stopped():
+            break
+        if i:
+            emit("\n" + "─" * 30)
+        step = f"файл {i + 1} из {len(files)}, " if len(files) > 1 else ""
+        code, v, d = analyze(f, emit, stopped, mode == "deep", lambda s: progress(step + s))
+        res.append((code, v))
+        if d:
+            details.append({"file": f, "name": os.path.basename(f), "level": v[0], **d})
+            top = [a for a in d["acts"] if a["kind"] == "decisive"]
+            if v[0] == "threat" and not any(a["code"] == "SIG_TRUSTED" for a in d["acts"]):
+                found.append({"path": f, "name": (top or d["acts"])[0]["text"], "engine": "Полигон", "real": True, "sev": "threat"})
+    if not res or stopped():
+        return 4, ["unknown", "Остановлено"], []
+    order = {"threat": 0, "suspicious": 1, "error": 2, "unknown": 3, "clean": 4}
+    code, v = min(res, key=lambda r: order[r[1][0]])
+    return code, v, found
+
+
+def pick(folder, most=5):
+    """Из папки берём программы без подписи и скрипты, до 5 штук, сначала свежие: на каждую уходит до минуты."""
+    import system
+    out = []
+    for b, dirs, fs in os.walk(folder):
+        dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(b, d))]
+        out += [os.path.join(b, f) for f in fs if f.lower().endswith((".exe", ".scr", ".com") + judge.SCRIPTS)]
+        if len(out) > 400:
+            break
+
+    def when(p):
+        try:
+            return -os.path.getmtime(p)
+        except OSError:
+            return 0
+    out = sorted(out, key=when)[:60]
+    sigs = system.signatures([p for p in out if not p.lower().endswith(judge.SCRIPTS)])
+    return [p for p in out if sigs.get(p, {}).get("status") != "Valid"][:most]
 
 
 def unzip(path, dst, emit):
