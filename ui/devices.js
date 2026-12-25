@@ -80,8 +80,13 @@ const mediaErr = (e, what) => /NotAllowed|Permission/i.test(e?.name || e?.messag
 // пока Windows включала микрофон или камеру, проверку могли закрыть — тогда сразу выключаем, иначе лампочка камеры горела бы дальше
 async function dtestStream(box, what){
   const s = await navigator.mediaDevices.getUserMedia(what);
-  if (DT.el !== box) { s.getTracks().forEach(t => t.stop()); return false }
+  if (DT.el !== box || !box.isConnected) { s.getTracks().forEach(t => t.stop()); return false }
   DT.stream = s;
+  // раздел сменился или перерисовался без кнопки «Стоп» — выключаем сами
+  const w = setInterval(() => {
+    if (DT.stream !== s) return clearInterval(w);
+    if (!box.isConnected) { clearInterval(w); dtestStop() }
+  }, 700);
   return true;
 }
 
@@ -91,7 +96,7 @@ async function micTest(box, deviceId){
   try {
     if (!await dtestStream(box, {audio: deviceId ? {deviceId: {exact: deviceId}} : true})) return;
   } catch (e) { if (DT.el !== box) return; box.querySelector("#micState").innerHTML = mediaErr(e, "микрофону"); return }
-  const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "audioinput" && d.deviceId !== "communications");
+  const devs = (await navigator.mediaDevices.enumerateDevices().catch(() => [])).filter(d => d.kind === "audioinput" && d.deviceId !== "communications");
   if (DT.el !== box || !DT.stream) return;
   const curId = DT.stream.getAudioTracks()[0]?.getSettings().deviceId;
   box.innerHTML = `<div class="dt-h"><b>Проверка микрофона</b><div class="grow"></div>${devs.length > 1 ? `<select id="micSel">${devs.map(d => `<option value="${esc(d.deviceId)}" ${d.deviceId === curId ? "selected" : ""}>${esc(d.label || "Микрофон")}</option>`).join("")}</select>` : ""}${dclose}</div>

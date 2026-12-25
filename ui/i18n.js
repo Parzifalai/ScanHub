@@ -31,7 +31,7 @@ const I18N_UNITS = [
 const I18N_EN = [[/(\d),(\d+)(?=\s?(?:[GMKT]B|ms|W)\b)/g, "$1.$2"],          // «4,5 GB» → «4.5 GB», даже если «ГБ» уже перевёл словарь
                  [/(?<![\d.,])1 (day|hour|minute|file|folder|program|threat|item|step|time|driver|app)s\b/g, "1 $1"],
                  [/(?<![\d.,])1 entries\b/g, "1 entry"]];
-const I18N_NAMES = /\u2068[^\u2069]*\u2069|[A-Za-z]:\\[^\s"<>|]*|[^\s\\/:*?"<>|«»()]*[А-Яа-яЁё][^\s\\/:*?"<>|«»()]*\.[A-Za-z][A-Za-z0-9]{1,4}(?![\wА-Яа-яЁё])/g;
+const I18N_NAMES = /\u2068[^\u2069]*\u2069|[A-Za-z]:\\(?:[^\\:"<>|\n]*\\)*[^\s"<>|\\]*|[^\s\\/:*?"<>|«»()]*[А-Яа-яЁё][^\s\\/:*?"<>|«»()]*\.(?=[0-9]*[A-Za-z])[A-Za-z0-9]{1,10}(?![\wА-Яа-яЁё])/g;
 function tr(s){
   if (!I18N || !s || !CYR.test(s)) return s;
   const t = s.trim();

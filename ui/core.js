@@ -298,7 +298,7 @@ function devCard(t){
   if (s.error) notes.push(`<div class="note bad">${esc(s.error)} <a data-dismiss="${t.id}">скрыть</a></div>`);
   if (s.check_error) notes.push(`<div class="note warn">Не удалось проверить обновления: ${esc(s.check_error)}</div>`);
   if (t.missing) notes.push(...t.missing.map(m => `<div class="note warn">Нужен ${esc(m.label)}: <a data-link="${esc(m.url)}">скачать</a></div>`));
-  if (sys && otherAv(sys)) notes.push(`<div class="note info">Компьютер защищает <span data-noi18n>${esc(otherAv(sys))}</span> — Defender при этом выключается сам, это нормально</div>`);
+  if (sys && sys.realtime !== true && otherAv(sys)) notes.push(`<div class="note info">Компьютер защищает <span data-noi18n>${esc(otherAv(sys))}</span> — Defender при этом выключается сам, это нормально</div>`);
   else if (sys && sys.realtime === false) notes.push(`<div class="note warn">Защита в реальном времени выключена</div>`);
   if (isService(t) && !t.ready) notes.push(`<div class="note info">Получи бесплатный ключ: <a data-link="${esc(src.signup)}">регистрация</a> → <a data-link="${esc(src.key_page)}">страница ключа</a>, затем вставь его в <a data-settings>⚙ Настройки</a>.</div>`);
   if (s.held && Object.keys(s.held).length) notes.push(`<div class="note warn"><b>Придержаны версии:</b><br>${Object.values(s.held).map(esc).join("<br>")}
@@ -563,7 +563,7 @@ async function follow(id, quiet, silent){
           if (rows.length === b.jobs.length && rows.every(o => o.status !== "running")) {
             b.notified = true;
             const w = verdictOf(rows);
-            const what = b.quick ? (rows[0]?.mode_label || "Проверка") : b.label || (b.target ? nm(b.target.split("\\").pop()) : "Проверка");
+            const what = b.quick ? (rows[0]?.mode_label || "Проверка") : b.label || (b.target ? nm(b.target.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || b.target) : "Проверка");
             const adv = !b.quick && typeof adviceOf === "function" ? adviceOf(rows, b) : null;     // общий итог «можно запускать?»
             if (adv) toast(adv.title, `${what} · сканеров: ${rows.length}`, {"i-bad": "err", "i-warn": "warn"}[adv.cls] || "ok", adv.cls === "i-bad" ? 12000 : 6000);
             else toast(w === "threat" ? "Найдены угрозы!" : w === "suspicious" ? "Есть подозрения" : w === "error" ? "Не все проверки прошли" : "Проверка завершена: угроз нет",
