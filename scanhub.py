@@ -406,8 +406,18 @@ class DefenderBlocked(Exception):
 
 # ---------------------------------------------------------------- установка
 
+def _open_file(url):
+    try:
+        return http_get(url, accept="application/octet-stream")
+    except urllib.error.HTTPError as e:
+        if e.code in (403, 451):
+            raise RuntimeError(f"сайт автора не отдаёт файл этому компьютеру (код {e.code}). Так бывает из-за страны или VPN: "
+                               "попробуй позже или с другим подключением") from None
+        raise
+
+
 def download(url, dest, progress):
-    with http_get(url, accept="application/octet-stream") as r, open(dest, "wb") as f:
+    with _open_file(url) as r, open(dest, "wb") as f:
         total = int(r.headers.get("Content-Length") or 0)
         done = 0
         while chunk := r.read(1 << 16):
