@@ -228,6 +228,20 @@ def pc_tests():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def small_tests():
+    """Мелочи, на которых движок уже спотыкался. Нужен скачанный эмулятор."""
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "tiny.bat")
+        with open(p, "w") as f:
+            f.write("@echo hi\n")
+        r = P.run(p, "tiny.bat", "script", 40)[0]
+        check("скрипт в несколько байт запускается", r["stop"] == "exit" and not r["error"], r.get("error"))
+    for folder in ("System32", "SysWOW64"):
+        p = os.path.join(os.environ["SystemRoot"], folder, "version.dll")
+        r = P.run(p, "version.dll", "dll", 40, neighbours=False)[0]
+        check(f"библиотека из {folder} загружается", P.coverage(r, "dll") != "none", f"{r['stop']} {r.get('exit')} {r.get('error')}")
+
+
 def sims(folder):
     for name, want in SIMS.items():
         L = []
@@ -242,6 +256,8 @@ if __name__ == "__main__":
     report_tests()
     box_tests()
     pc_tests()
+    if P.installed() and not P.why_not():
+        small_tests()
     if "--sims" in sys.argv:
         sims(sys.argv[sys.argv.index("--sims") + 1])
     print(f"Полигон: успешно {len(OK)}, ошибок {len(FAIL)}")

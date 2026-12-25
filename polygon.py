@@ -190,7 +190,10 @@ def _run(path, name, kind, limit, stopped, neighbours, emit, args, skip, parts=(
         if os.environ.get("POLYGON_DEBUG"):
             job["debug"] = True
         if kind == "dll":
-            job["guest"] = "c:/windows/system32/rundll32.exe"
+            with open(path, "rb") as f:
+                head = f.read(4096)
+            pe = int.from_bytes(head[60:64], "little")
+            job["guest"] = "c:/windows/" + ("syswow64" if head[pe + 4:pe + 6] == bytes((0x4C, 1)) else "system32") + "/rundll32.exe"
             job["command_line"] = "rundll32.exe \"" + gdir.replace("/", "\\") + low + "\",#1"
         with open(os.path.join(d, "job.json"), "w", encoding="utf-8") as f:
             json.dump(job, f, ensure_ascii=False)
@@ -277,8 +280,10 @@ def changes(root, decoys, sample):
 STOPS = {"exit": "дошла до конца сама", "idle": "сделала своё и ждёт человека", "time": "не успела закончить: время вышло", "break": "оборвалась: эмулятор не справился"}
 
 
-def coverage(rep):
+def coverage(rep, kind="exe"):
     """Насколько прогону можно верить: full | part | none"""
+    if kind == "dll" and rep.get("exit") == 0xC0000005 and not rep.get("error"):
+        return "part"                                     # загрузилась и отработала, а упала потом: её вызвали без нужных данных
     if rep.get("error") or rep.get("stop") == "break" or rep.get("exit") in (0xC0000135, 0xC0000139, 0xC0000142, 0xC0000145, 0xC000007B, 0xC0000005, 0xC0000409):
         return "none"
     return "part" if rep.get("stop") == "time" else "full"
@@ -360,7 +365,7 @@ def _analyze(path, emit, stopped, deep, progress):
             if stopped():
                 break
             new = judge.assess(case, rep, decoys, disk, mem, sha, name, trusted)
-            c = coverage(rep)
+            c = coverage(rep, kind)
             if kind == "script" and (c == "none" or rep.get("exit")):      # обработчик не запустился или скрипт споткнулся: остаётся разбор текста
                 cov.append("static")
                 emit("Скрипт не доработал до конца, поэтому главное здесь — разбор его текста.")

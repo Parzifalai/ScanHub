@@ -668,7 +668,7 @@ class Watch:
         self.skip = sogen.HookContinuation.skip
         with open(job["sample"], "rb") as f:
             head = f.read(4096)
-        pe = struct.unpack_from("<I", head, 0x3C)[0]
+        pe = struct.unpack_from("<I", head, 0x3C)[0] if head[:2] == b"MZ" and len(head) > 64 else len(head)      # скрипт бывает и в 20 байт
         self.wow = head[pe + 4:pe + 6] == b"\x4c\x01" if pe + 6 <= len(head) else False
         kw = {}
         if job.get("command_line"):
