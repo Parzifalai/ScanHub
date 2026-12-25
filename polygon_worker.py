@@ -288,13 +288,13 @@ class Watch:
             self.app.write_memory(buf, struct.pack("<QQQQQQ", 0x103, 0x7FF5A0000000, 0xFF, 8, (h - NEW_PROC) // 4, 4688))
             self.put(a(5), 48, 4)
             return self.ret(OK)
-        if cls == 37 and n >= 64:                          # сведения об образе: обычная 64-битная программа
-            b = struct.pack("<QQQQIHHIHHHBBIII", 0x7FF5A0001000, 0, 0x80000, 0x4000, 2, 0, 10, 10, 0x22, 0xC160, 0x8664, 1, 0, 0, 0x50000, 0)
+        if cls == 37 and n >= 64:                          # сведения об образе: чужая программа той же разрядности, что и наша
+            b = struct.pack("<QQQQIHHIHHHBBIII", 0x401000 if self.wow else 0x7FF5A0001000, 0, 0x80000, 0x4000, 2, 0, 10, 10, 0x22, 0x8140 if self.wow else 0xC160, 0x14C if self.wow else 0x8664, 1, 0, 0, 0x50000, 0)
             self.app.write_memory(buf, b.ljust(64, b"\0"))
             self.put(a(5), 64, 4)
             return self.ret(OK)
         if cls == 26:
-            self.put(buf, 0)
+            self.put(buf, 0x2F1000 if self.wow else 0)
             return self.ret(OK)
         return self.ret(DENIED)
 
@@ -387,9 +387,11 @@ class Watch:
 
     def from_main(self):
         """Вызов пришёл из самой программы (или из её памяти), а не из системной библиотеки. Смотрим несколько адресов возврата."""
-        sp = self.app.read_register(self.R.rsp)
-        for i in range(0, 60):
-            v = self.u(sp + i * 8)
+        sp, w = self.app.read_register(self.R.rsp), 8
+        if self.wow:                                       # стек 32-битной программы: его вершина записана в запасе потока (TEB, ячейка 1)
+            sp, w = self.u(self.u(self.app.read_register(self.R.gs_base) + 0x1488) + 0xC8, 4), 4
+        for i in range(0, 60 if w == 8 else 120):
+            v = self.u(sp + i * w, w)
             m = next((m for m in self.mods if m[1] <= v < m[1] + m[2]), None)
             if m and m[0].lower() not in ("ntdll.dll", "kernelbase.dll", "kernel32.dll", "wow64.dll", "wow64cpu.dll"):
                 return self.main and m[1] == self.main[1]
@@ -421,6 +423,14 @@ class Watch:
                     self.note(kind, self.victim(a(1)))
                 return self.ret(OK)
         return f
+
+    def sys_setthread(self, a):
+        """32-битная программа меняет регистры чужого потока не через NtSetContextThread, а так (класс 0x1D)."""
+        if not NEW_THREAD <= a(1) < NEW_THREAD + 0x8000:
+            return None
+        if a(2) & 0xFFFFFFFF == 0x1D:
+            self.note("remote_context", self.victim(a(1)))
+        return self.ret(OK)
 
     def sys_close(self, a):
         h = a(1)
@@ -665,6 +675,7 @@ class Watch:
             kw["command_line"] = job["command_line"]
         env = dict(job["env"])
         if self.wow:
+            self.fake_alloc = 0x20000000
             env.update({"PROCESSOR_ARCHITECTURE": "x86", "PROCESSOR_ARCHITEW6432": "AMD64", "ProgramFiles": r"C:\Program Files (x86)"})
 
         def dns(host, family):
@@ -690,7 +701,7 @@ class Watch:
             "NtFreeVirtualMemory": S.on_fake, "NtFlushInstructionCache": S.on_fake, "NtQueryVirtualMemory": S.sys_queryvm,
             "NtSetInformationProcess": S.on_fake, "NtOpenProcessToken": lambda a: S.on_fake(a, then=DENIED), "NtOpenProcessTokenEx": lambda a: S.on_fake(a, then=DENIED),
             "NtSuspendProcess": lambda a: S.on_fake(a, note="kill_process"), "NtResumeProcess": S.on_fake,
-            "NtResumeThread": S.sys_fakethread(None), "NtSetContextThread": S.sys_fakethread("remote_context"), "NtGetContextThread": S.sys_fakethread(None),
+            "NtSetInformationThread": S.sys_setthread, "NtResumeThread": S.sys_fakethread(None), "NtSetContextThread": S.sys_fakethread("remote_context"), "NtGetContextThread": S.sys_fakethread(None),
             "NtQueueApcThread": S.sys_fakethread("remote_thread"), "NtQueueApcThreadEx": S.sys_fakethread("remote_thread"),
             "NtSuspendThread": S.sys_fakethread(None), "NtDuplicateObject": S.sys_dup, "NtQueryInformationThread": S.sys_fakethread(None), "NtClose": S.sys_close, "NtWaitForSingleObject": S.sys_wait, "NtTerminateProcess": S.sys_exit,
             "NtCreateMutant": S.sys_mutant, "NtDelayExecution": S.sys_sleep, "NtLoadDriver": S.sys_loaddriver,
