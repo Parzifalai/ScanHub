@@ -25,7 +25,7 @@ The text of the newest version's section goes into the GitHub release descriptio
 - HiJackThis+: if the author signed a build with an expired certificate, ScanHub explains it and doesn't install that build.
 
 **Speed and window**
-- An open idle window barely loads the CPU: about 12% of one core instead of 130%. The shield and the AI agent's orb move during a scan and under the mouse.
+- An open idle window barely loads the CPU: about 12% of one core instead of 130%. During a scan the animation takes about 20% of a core; it used to take more than a whole one. When idle, the shield and the AI agent's orb move only under the mouse.
 - Fixed a window error on slow startup.
 - The ultra scan time is the same everywhere.
 - The English translation no longer changes file names.

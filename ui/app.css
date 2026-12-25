@@ -1253,7 +1253,7 @@ button.round{width:58px;height:58px;padding:0;border-radius:50%;display:grid;pla
 /* 2.6: в покое щит и шарик агента стоят. Их вечное движение заставляло перерисовывать всё окно и ело больше одного ядра.
    Двигаются, пока идёт проверка или когда на них навели мышь */
 .rings .r-spin{transform-origin:140px 140px;animation:shOrbit 30s linear infinite paused}
-.shield-wrap.hover .r-spin,.shield-wrap[data-state="scan"] .r-spin,.shield-wrap.hover .shield{animation-play-state:running}
+.shield-wrap.hover .r-spin,.shield-wrap.hover .shield{animation-play-state:running}
 @keyframes shOrbit{to{transform:rotate(360deg)}}
 .shield-tilt{position:relative;transition:transform .5s cubic-bezier(.2,.8,.2,1);will-change:transform}
 .shield-wrap.hover .shield-tilt{transition:transform .12s linear}
@@ -1267,14 +1267,15 @@ button.round{width:58px;height:58px;padding:0;border-radius:50%;display:grid;pla
 @keyframes shDraw{from{stroke-dashoffset:1}}
 @keyframes shPop{from{transform:scale(0);opacity:0}}
 .shield .pct{font:600 34px var(--din);fill:#fff;letter-spacing:.5px}
-/* идёт проверка: кольцо = ход, по щиту бежит луч, дуги крутятся быстрее */
+/* идёт проверка: кольцо = ход, по краю бежит дуга */
 .shield-wrap[data-state="scan"] .r-prog{opacity:1}
-.shield-wrap[data-state="scan"] .r-spin{animation-duration:6s}
-.shield-wrap[data-state="scan"].indet .r-prog{animation:shOrbit 2.4s linear infinite;transform-origin:140px 140px}
-.shield-wrap[data-state="scan"] .beam{opacity:1;animation:shBeam 2.2s ease-in-out infinite}
-@keyframes shBeam{0%{transform:translateY(20px)}100%{transform:translateY(190px)}}
-.shield-wrap[data-state="scan"] .halo{animation:shBreath 2.2s ease-in-out infinite}
-@keyframes shBreath{50%{opacity:.55;transform:scale(.94)}}
+/* бегущая дуга — отдельный слой: его крутит видеокарта, картинка щита при этом не перерисовывается.
+   12 шагов в секунду вместо частоты экрана: иначе анимация отнимала у самой проверки больше ядра процессора */
+.shield-wrap[data-state="scan"] .r-spin{opacity:0}
+.shield-wrap[data-state="scan"]::before{content:"";position:absolute;inset:3px;border-radius:50%;pointer-events:none;
+  background:conic-gradient(transparent 55%,var(--c));-webkit-mask:radial-gradient(closest-side,transparent calc(100% - 4px),#000 calc(100% - 3px));mask:radial-gradient(closest-side,transparent calc(100% - 4px),#000 calc(100% - 3px));
+  will-change:transform;animation:shOrbit 3.6s steps(45) infinite}
+.shield-wrap[data-state="scan"].indet .r-prog{opacity:0}
 /* проверка закончилась — короткая вспышка */
 .shield-wrap.flash .halo{animation:shFlash 1s ease-out}
 @keyframes shFlash{0%{transform:scale(1.25);opacity:1;filter:blur(10px)}100%{transform:none}}
@@ -1350,7 +1351,7 @@ button.round{width:58px;height:58px;padding:0;border-radius:50%;display:grid;pla
   .actions{grid-template-columns:1fr}
 }
 @media (prefers-reduced-motion:reduce){
-  .shield-wrap *,.shield-wrap{animation:none!important;transition:none!important}
+  .shield-wrap *,.shield-wrap,.shield-wrap::before{animation:none!important;transition:none!important}
   .qa{transition:none} .qa:hover{transform:none}
 }
 
