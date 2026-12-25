@@ -242,6 +242,18 @@ def _reparse(p):
         return True
 
 
+def _link(p):
+    """Только настоящая ссылка на другое место (junction, symlink). Папки OneDrive ссылками не считаются — в них можно заходить."""
+    try:
+        st = os.lstat(p)
+        return bool(st.st_file_attributes & 0x400) and bool(st.st_reparse_tag & 0x20000000)     # name surrogate
+    except OSError:
+        return True
+
+
+CLOUD = 0x1000 | 0x40000 | 0x400000          # файл лежит только в облаке: чтение начало бы его скачивать
+
+
 def _walk(base, deadline=None):
     """Обход без перехода по ссылкам: (папка, [файлы]) сверху вниз. deadline — время, после которого обход прекращается."""
     stack = [base]
@@ -700,17 +712,22 @@ def _skip_dir(path):
 
 def duplicates(root, min_size=1024 * 1024, progress=lambda s: None, stopped=lambda: False):
     """Одинаковые файлы: сначала по размеру, потом по хэшу первых 64 КБ, потом по полному хэшу."""
-    by_size, n = {}, 0
+    # 2.6: по ссылкам на другие папки не ходим, а жёсткие ссылки (один файл под двумя именами) копиями не считаем:
+    # раньше такой «дубликат» был тем же самым файлом, и его удаление стирало единственный экземпляр
+    by_size, seen, n = {}, set(), 0
     for r, dirs, files in os.walk(root, onerror=lambda e: None):
-        dirs[:] = [d for d in dirs if not _skip_dir(os.path.join(r, d))]
+        dirs[:] = [d for d in dirs if not _skip_dir(os.path.join(r, d)) and not _link(os.path.join(r, d))]
         for f in files:
             p = os.path.join(r, f)
             try:
-                st = os.stat(p)
+                st = os.lstat(p)
+                if st.st_size >= min_size and not st.st_file_attributes & CLOUD and not _link(p):
+                    fid = (st.st_dev, st.st_ino)
+                    if fid not in seen or not st.st_ino:
+                        seen.add(fid)
+                        by_size.setdefault(st.st_size, []).append(p)
             except OSError:
                 continue
-            if st.st_size >= min_size:
-                by_size.setdefault(st.st_size, []).append(p)
             n += 1
         if n % 5000 < len(files):
             progress(f"просмотрено файлов: {n}")
@@ -762,13 +779,17 @@ def duplicates(root, min_size=1024 * 1024, progress=lambda s: None, stopped=lamb
 def empty_folders(root, progress=lambda s: None):
     """Пустые папки (в том числе содержащие только пустые папки). Системные места пропускаются."""
     empty, n = set(), 0
-    for r, dirs, files in os.walk(root, topdown=False, onerror=lambda e: None):
+    tree = []
+    for r, dirs, files in os.walk(root, onerror=lambda e: None):
+        tree.append((r, list(dirs), files))                  # ссылка остаётся в списке: папка со ссылкой внутри — не пустая
+        dirs[:] = [d for d in dirs if not _link(os.path.join(r, d))]
+    for r, dirs, files in reversed(tree):
         n += 1
         if _skip_dir(r) or r.rstrip("\\") == root.rstrip("\\"):
             continue
         if not files and all(os.path.join(r, d) in empty for d in dirs):
             try:
-                attrs = os.stat(r).st_file_attributes
+                attrs = os.lstat(r).st_file_attributes
                 if attrs & 0x4 or attrs & 0x400:            # системная или точка повторной обработки
                     continue
             except (OSError, AttributeError):
@@ -783,15 +804,25 @@ def empty_folders(root, progress=lambda s: None):
 
 def remove_empty(paths):
     removed = 0
+
+    def drop(p):
+        """Удаляет папку, только если в ней нет ни файлов, ни ссылок — на любой глубине."""
+        nonlocal removed
+        if _link(p):
+            return False
+        try:
+            entries = list(os.scandir(p))
+            if any(not e.is_dir(follow_symlinks=False) or _link(e.path) for e in entries):
+                return False
+            if not all([drop(e.path) for e in entries]):
+                return False
+            os.rmdir(p)
+        except OSError:
+            return False
+        removed += 1
+        return True
     for p in paths:
-        for r, dirs, files in os.walk(p, topdown=False):
-            if files:
-                break
-            try:
-                os.rmdir(r)
-                removed += 1
-            except OSError:
-                pass
+        drop(p)
     return {"removed": removed}
 
 
@@ -846,16 +877,27 @@ def _where(p):
     return os.path.dirname(p)
 
 
+LNK_MAP = "_paths.json"          # исходный путь ярлыка → имя его копии
+
+
 def shortcuts_remove(paths, run_elevated):
     """Ярлыки сначала копируются в data\\backups\\shortcuts (можно вернуть), потом удаляются."""
     dst = os.path.join(BACKUPS, "shortcuts", stamp())
     os.makedirs(dst, exist_ok=True)
-    mine, admin, removed, errors = [], [], 0, []
+    mine, admin, removed, errors, saved = [], [], 0, [], {}
     for p in paths:
         if not p.lower().endswith(".lnk") or not os.path.exists(p):
             continue
-        shutil.copy2(p, os.path.join(dst, os.path.basename(p)))
+        stem, k = os.path.splitext(os.path.basename(p))[0], 1
+        name = stem + ".lnk"
+        while os.path.exists(os.path.join(dst, name)):       # ярлыки с одним именем из «Пуска» и с рабочего стола — разные копии
+            k += 1
+            name = f"{stem} ({k}).lnk"
+        shutil.copy2(p, os.path.join(dst, name))
+        saved[p] = name
         (mine if p.lower().startswith(HOME.lower()) else admin).append(p)
+    with open(os.path.join(dst, LNK_MAP), "w", encoding="utf-8") as fh:
+        json.dump(saved, fh, ensure_ascii=False)
     for p in mine:
         try:
             os.remove(p)

@@ -117,13 +117,17 @@ async function pollDeep(){
 function healthChecks(h){
   const C = [], add = (grp, st, title, text = "", action = "") => C.push({grp, st, title, text, action});
   const df = h.defender || {};
+  const oav = otherAv(df);
+  if (oav && !df.realtime) add("Защита", "ok", `Компьютер защищает ${oav}`, "Defender при другом антивирусе выключается сам — это нормально");
+  else {
   add("Защита", df.realtime ? "ok" : "bad", df.realtime ? "Defender защищает в реальном времени" : "Защита в реальном времени выключена", df.realtime ? "" : "Включи в «Безопасность Windows»", `<button class="small" data-launch="defender">Открыть</button>`);
   add("Защита", (df.sig_age ?? 0) <= 2 ? "ok" : "warn", `Базы Defender: ${df.sig_age ?? "?"} дн.`, (df.sig_age ?? 0) > 2 ? "Обнови базы" : "", (df.sig_age ?? 0) > 2 ? `<button class="small" data-run="defender" data-mode="sigupdate">Обновить</button>` : "");
+  }
   const fwOff = (h.firewall || []).filter(f => !f.on).map(f => f.name);
   add("Защита", fwOff.length ? "bad" : "ok", fwOff.length ? `Брандмауэр выключен: ${fwOff.join(", ")}` : "Брандмауэр включён во всех профилях");
   add("Защита", h.uac?.lua === 0 ? "bad" : h.uac?.prompt === 0 ? "warn" : "ok", h.uac?.lua === 0 ? "Контроль учётных записей (UAC) выключен" : h.uac?.prompt === 0 ? "UAC не спрашивает подтверждения" : "UAC включён", h.uac?.lua === 0 ? "Программы получают права администратора без спроса" : "");
   add("Защита", h.secureboot === 1 ? "ok" : "warn", h.secureboot === 1 ? "Secure Boot включён" : "Secure Boot выключен", h.secureboot === 1 ? "" : "Защищает от буткитов. Включается в BIOS/UEFI");
-  add("Защита", df.tamper ? "ok" : "warn", df.tamper ? "Защита от подделки включена" : "Защита от подделки выключена", df.tamper ? "" : "Вредонос может отключить Defender. Включи в «Безопасность Windows»");
+  if (!oav || df.realtime) add("Защита", df.tamper ? "ok" : "warn", df.tamper ? "Защита от подделки включена" : "Защита от подделки выключена", df.tamper ? "" : "Вредонос может отключить Defender. Включи в «Безопасность Windows»");
   const lu = h.last_update ? Math.round((Date.now() - new Date(h.last_update)) / 864e5) : null;
   add("Обновления", lu == null ? "warn" : lu > 45 ? "warn" : "ok", lu == null ? "Не удалось узнать дату обновлений" : `Последнее обновление Windows: ${lu} дн. назад`, lu > 45 ? "Проверь Windows Update" : "", `<button class="small" data-launch="wu">Windows Update</button>`);
   if (h.reboot_pending) add("Обновления", "warn", "Нужна перезагрузка", "Обновления ждут перезагрузки, чтобы установиться");

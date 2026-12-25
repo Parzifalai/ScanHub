@@ -12,6 +12,7 @@
 * Если модель не умеет «инструменты», агент сам собирает главное заранее и отвечает по нему.
 """
 import hashlib
+import quiet
 import json
 import os
 import re
@@ -809,7 +810,7 @@ def t_crashes(kind="all", refresh=False, app=""):
     if d is None:
         d = diag.analyze(30)
         try:
-            json.dump(d, open(path, "w", encoding="utf-8"), ensure_ascii=False)
+            quiet.save_json(path, d)
         except OSError:
             pass
     keys = ["bsod", "shutdowns", "whea", "gpu", "live", "disk", "crashes", "hangs", "leaks", "services", "drivers", "updates",

@@ -10,6 +10,7 @@ import threading
 import time
 from collections import deque
 
+import quiet
 import psutil
 
 NO_WINDOW = 0x08000000
@@ -137,8 +138,8 @@ def bind_to_server(popen):
 def sensors_installed():
     if not os.path.exists(SENSORS_SCRIPT):
         return False
-    r = subprocess.run(["schtasks", "/Query", "/TN", SENSORS_TASK], capture_output=True, creationflags=NO_WINDOW)
-    return r.returncode == 0
+    r = quiet.run(["schtasks", "/Query", "/TN", SENSORS_TASK])
+    return r.returncode in (0, -1)              # -1 — планировщик не ответил вовремя: файл на месте, значит датчики поставлены
 
 
 def sensors_outdated():
@@ -482,7 +483,7 @@ class Metrics:
             self.sensors_wait = now
         if self.sensors is None and now - self.sensors_started > 20 and now > SENSORS_PAUSE["until"]:
             # агент не работает — запустить задачу (без UAC: права выданы при включении датчиков)
-            subprocess.run(["schtasks", "/Run", "/TN", SENSORS_TASK], capture_output=True, creationflags=NO_WINDOW)
+            quiet.run(["schtasks", "/Run", "/TN", SENSORS_TASK])
             self.sensors_started = now
 
     def _proc_loop(self):
@@ -690,12 +691,12 @@ while ($true) {
   $mm = @{}; foreach ($k in $m.Keys) { $mm[$k] = [math]::Round($m[$k] / 1MB) }
   [Console]::Out.WriteLine((@{u = $o; m = $mm; e = $eo} | ConvertTo-Json -Compress))
   [Console]::Out.Flush()
-  Start-Sleep -Milliseconds 2000
+  Start-Sleep -Milliseconds 4000
 }
 """
 
     def _gpu_proc_loop(self):
-        """Постоянный PowerShell отдаёт JSON раз в ~3 с: загрузка видеокарты и видеопамять по каждому PID."""
+        """Постоянный PowerShell отдаёт JSON раз в ~5 с: загрузка видеокарты и видеопамять по каждому PID."""
         try:
             p = bind_to_server(subprocess.Popen(["powershell", "-NoProfile", "-Command", self.GPU_PS], stdout=subprocess.PIPE,
                                                 stderr=subprocess.DEVNULL, text=True, encoding="utf-8", creationflags=NO_WINDOW))

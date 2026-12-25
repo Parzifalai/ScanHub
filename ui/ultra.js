@@ -433,7 +433,7 @@ document.addEventListener("change", e => {
   }
   ultraSave(S); redrawPanels(); renderUltraCta();
 });
-setInterval(() => { if (ULTRA.job?.status === "running") { if (PAGE === "home") renderUltraCta() } }, 1000);
+setInterval(() => { if (uiReady() && ULTRA.job?.status === "running") { if (PAGE === "home") renderUltraCta() } }, 1000);
 
 // ---------- итоги ультра: ручная отметка «сделано»
 document.addEventListener("click", e => {

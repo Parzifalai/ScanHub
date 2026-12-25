@@ -37,7 +37,7 @@ function gpuLiveTick(){
 // ---------- FPS
 let FPS = null, FPS_T = 0;
 async function fpsPoll(){
-  if (!(PAGE === "speed" && SUB === "game") || document.hidden) return;
+  if (!uiReady() || !(PAGE === "speed" && SUB === "game") || document.hidden) return;
   try { const was = FPS?.on; FPS = await api("/api/fps"); qaFpsDraw(); if (was !== FPS.on || !document.getElementById("fpsLive")) redrawPanels(); else fpsLiveDraw() } catch {}
 }
 setInterval(fpsPoll, 1000);

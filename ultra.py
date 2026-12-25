@@ -510,6 +510,10 @@ class Ultra:
         h = self.health = self.task(s, "health", text="проверяю защиту, обновления, диски, батарею и устройства — 1–2 минуты") or {}
         add = lambda lvl, t, x="", a=None: self.add(s, lvl, t, x, a)
         df = h.get("defender") or {}
+        other = ", ".join(x for x in system.as_list(df.get("other_av")) if x)
+        if other and not df.get("realtime"):
+            df = {}                                    # Defender при другом антивирусе выключается сам — замечания о нём не нужны
+            add("ok", f"Компьютер защищает {other}", "Defender при другом антивирусе выключается сам — это нормально.")
         if df.get("realtime"):
             add("ok", "Microsoft Defender защищает в реальном времени")
         if df.get("realtime") is False:

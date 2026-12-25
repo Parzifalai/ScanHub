@@ -15,6 +15,8 @@ import tempfile
 import threading
 import time
 
+import quiet
+
 ROOT = os.path.dirname(os.path.abspath(__file__))
 NO_WINDOW = 0x08000000
 STATUS_TIMEOUT = 20
@@ -307,7 +309,7 @@ def run(provider, *, system, prompt, model, url, job, key, stop=lambda: False, t
                     last_n, last_t = n, now
             hung = now - (last_t if alive else t0) > (idle if alive else timeout)
             if stop() or hung or now - t0 > timeout:
-                subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, creationflags=NO_WINDOW)
+                quiet.run(["taskkill", "/PID", str(p.pid), "/T", "/F"])
                 if stop():
                     raise AgentError("остановлено")
                 mins = max(1, round((now - t0) / 60))

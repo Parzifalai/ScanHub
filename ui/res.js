@@ -294,6 +294,7 @@ function drawHeat(){
 }
 let metricsBusy = false;
 async function pollMetrics(){
+  if (!uiReady()) return;
   const want = PAGE === "home" || onTab("speed", "res", "memory", "noise", "game") || onTab("health", "hwdrv");
   if (!want || metricsBusy || document.hidden) return;
   metricsBusy = true;

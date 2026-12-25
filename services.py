@@ -447,8 +447,10 @@ class Circl:
         src = body.get("source") or ""
         prod = body.get("ProductName") or ""
         self.emit(f"  известный файл: {body.get('FileName') or ''}" + (f" · {prod}" if prod else "") + f" · база {src} · доверие {trust}/100"
-                  + (" · ОТМЕЧЕН КАК ВРЕДОНОСНЫЙ" if bad else ""))
-        v = "threat" if bad else "clean"
+                  + (" · есть отметка «вредоносный» — одна она ничего не доказывает" if bad else ""))
+        # 2.6: отметка CIRCL — не приговор. По их же описанию совпадение само по себе не говорит, что файл вредный, а доверие выше 50
+        # значит «файл встречается в нескольких обычных источниках». Раньше из-за одной такой отметки безобидный файл показывался как вирус.
+        v = ("suspicious" if isinstance(trust, (int, float)) and trust < 50 else "unknown") if bad else "clean"
         self.details.append({"file": path, "name": os.path.basename(path), "sha": sha, "verdict": v, "known": True, "trust": trust,
                              "source": src, "product": str(prod), "malicious": bad,
                              "link": f"https://hashlookup.circl.lu/lookup/sha1/{sha1}"})
@@ -497,6 +499,8 @@ def run(service, action, key, target, emit, stopped, limit=None, details=None):
             raise ServiceError(f"неизвестное действие {action}")
         if service == "circl" and v == "clean":          # CIRCL не «чисто», а «файл известный» — он не ищет вирусы
             return CODES[v], [v, "Известный файл"]
+        if service == "circl" and v == "unknown" and any(d.get("malicious") for d in s.details):
+            return CODES[v], [v, "Известный файл, есть отметка"]
         return CODES[v], [v, LABELS[v]]
     except ServiceError as e:
         emit(f"[{service}] {e}")

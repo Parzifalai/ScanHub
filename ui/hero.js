@@ -28,14 +28,14 @@ function heroState(){
   const last = HISTORY.find(h => h.batch || h.tool === "defender" || h.tool === "ultra" || h.tool === "deep");
   const lastTxt = last ? L(` Последняя проверка — ${ago(last.started)}.`, ` Last scan: ${ago(last.started)}.`) : L(" Проверок ещё не было.", " No scans yet.");
   const lastClean = last && ["clean", "unknown"].includes(last.verdict?.[0]);
-  const ultra = {t: L("Ультра проверка", "Ultra scan"), s: L("всё сразу, около 40 минут", "everything at once, about 40 min"), attr: `data-go-page="scan:ultra"`, ic: "ultra"};
+  const ultra = {t: L("Ультра проверка", "Ultra scan"), s: ULTRA.plan.length ? L("всё сразу, около ", "everything at once, about ") + minsText(ultraMins(ultraSel())) : L("всё сразу", "everything at once"), attr: `data-go-page="scan:ultra"`, ic: "ultra"};
   if (scan) {
     const pct = scan.f != null ? Math.round(scan.f * 100) : null;
     return {kind: "scan", scan, title: L("Идёт проверка", "Scanning"),
       sub: `${scan.name}${pct != null ? ` — ${pct}%` : ""}. ` + L("Окно можно свернуть: ScanHub напишет, когда закончит.", "You can minimise the window — ScanHub will tell you when it's done."),
       btn: {t: L("Открыть ход проверки", "Show progress"), s: pct != null ? L(`готово ${pct}%`, `${pct}% done`) : L("можно свернуть окно", "you can minimise the window"), attr: `data-go-page="${scan.go}"`, ic: "scan"}};
   }
-  if (sys?.realtime === false) return {kind: "bad", title: L("Защита выключена", "Protection is off"),
+  if (sys?.realtime === false && !otherAv(sys)) return {kind: "bad", title: L("Защита выключена", "Protection is off"),
     sub: L("Защита в реальном времени Microsoft Defender отключена — компьютер не защищён от новых вирусов.", "Microsoft Defender real-time protection is off — the PC isn't protected from new viruses."),
     btn: {t: L("Включить защиту", "Turn protection on"), s: L("откроется «Безопасность Windows»", "opens Windows Security"), attr: `data-launch="threatsettings"`, ic: "scan"}};
   if (bad.length) {
@@ -175,7 +175,7 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("keydown", e => { if (e.key === "Escape" && $("#heroMenu") && !$("#heroMenu").hidden) { $("#heroMenu").hidden = true; $("#heroMore")?.focus() } });
 // пока идёт проверка — щит следит за ходом сам (раз в 1,5 с; данные уже собирают опросы ультра/глубокой/файла)
-setInterval(() => { if (PAGE === "home" && !document.hidden && (HERO.kind === "scan" || heroScan())) renderHero() }, 1500);
+setInterval(() => { if (uiReady() && PAGE === "home" && !document.hidden && (HERO.kind === "scan" || heroScan())) renderHero() }, 1500);
 
 // ---------- показатели справа от щита: нажатие открывает «Скорость и игры → Нагрузка сейчас»
 function hSpark(values, color, max = 100){

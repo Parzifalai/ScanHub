@@ -13,6 +13,7 @@
 """
 import glob
 import io
+import quiet
 import json
 import os
 import re
@@ -217,7 +218,7 @@ def stalkerware(update=False):
             db[m.group(1).strip("'\"")] = name
     if db:
         os.makedirs(os.path.dirname(IOC_FILE), exist_ok=True)
-        json.dump(db, open(IOC_FILE, "w", encoding="utf-8"), ensure_ascii=False)
+        quiet.save_json(IOC_FILE, db)
     return db
 
 
@@ -470,7 +471,7 @@ def scan(serial=None, prog=lambda s: None, vt_key=None):
     R["verdict"] = "bad" if "bad" in lv else "warn" if "warn" in lv else "ok"
     try:
         os.makedirs(DATA, exist_ok=True)
-        json.dump(R, open(os.path.join(DATA, "phone.json"), "w", encoding="utf-8"), ensure_ascii=False)
+        quiet.save_json(os.path.join(DATA, "phone.json"), R)
     except OSError:
         pass
     return R

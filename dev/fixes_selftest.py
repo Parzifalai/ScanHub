@@ -1,0 +1,309 @@
+"""Проверка исправлений 2.6: ложные тревоги, копии перед удалением, ссылки на папки, обновление с откатом.
+
+Всё — во временной папке и на подменённых функциях. Реестр, настройки Windows и настоящие файлы не трогаются.
+Запуск:  python -X utf8 dev\\fixes_selftest.py
+"""
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT_DIR)
+import pcclean  # noqa: E402
+import services  # noqa: E402
+import system  # noqa: E402
+import tweaks  # noqa: E402
+import uninstall  # noqa: E402
+
+OK, FAIL = [], []
+T = tempfile.mkdtemp(prefix="sh_fix_")
+real_run = subprocess.run
+
+
+def check(name, cond, detail=""):
+    (OK if cond else FAIL).append(name)
+    print(("  ok   " if cond else "  FAIL ") + name + (f"  → {detail}" if detail != "" and not cond else ""))
+
+
+def mk(*p, data=b"x"):
+    p = os.path.join(T, *p)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "wb") as f:
+        f.write(data)
+    return p
+
+
+def junction(link, target):
+    real_run(["cmd", "/c", "mklink", "/J", link, target], capture_output=True)
+    assert os.path.isjunction(link)
+
+
+def t_circl():
+    f = mk("circl", "hello.txt", data=b"hello")
+    real = services.request
+    for trust, bad, want in ((100, True, "unknown"), (20, True, "suspicious"), (100, False, "clean")):
+        body = {"SHA-1": "x", "hashlookup:trust": trust, "FileName": "a"} | ({"KnownMalicious": "src"} if bad else {})
+        services.request = lambda *a, **k: (200, body)
+        try:
+            code, v = services.run("circl", "lookup", "", f, lambda s: None, lambda: False)
+        finally:
+            services.request = real
+        check(f"CIRCL: доверие {trust}, отметка {bad} → {want}", v[0] == want, v)
+
+
+def t_defender():
+    d = system.defender_code
+    check("Defender: нашёл угрозу", d(2, ["Scan starting...", "Scanning C:\\a found 1 threats."]) == 2)
+    check("Defender: нет файла — не угроза", d(2, ["CmdTool: Failed with hr = 0x80070002. Check C:\\x.log"]) == -2)
+    check("Defender: угроза и ошибка рядом — угроза", d(2, ["found 3 threats.", "Failed with hr = 0x1"]) == 2)
+    check("Defender: непонятный ответ — перестраховка", d(2, ["???"]) == 2)
+    check("Defender: чисто", d(0, []) == 0)
+
+
+def t_dups():
+    a = mk("d", "a.bin", data=os.urandom(1 << 21))
+    os.link(a, os.path.join(T, "d", "hard.bin"))
+    check("дубликаты: жёсткая ссылка — не копия", pcclean.duplicates(os.path.join(T, "d"))["groups"] == [])
+    mk("d2", "real", "x.bin", data=os.urandom(1 << 21))
+    junction(os.path.join(T, "d2", "lnk"), os.path.join(T, "d2", "real"))
+    check("дубликаты: та же папка через ссылку — не копия", pcclean.duplicates(os.path.join(T, "d2"))["groups"] == [])
+    b = os.urandom(1 << 21)
+    mk("d3", "1.bin", data=b)
+    mk("d3", "sub", "2.bin", data=b)
+    check("дубликаты: настоящие копии находятся", len(pcclean.duplicates(os.path.join(T, "d3"))["groups"]) == 1)
+
+
+def t_empty():
+    os.makedirs(os.path.join(T, "out", "e1", "e2"))
+    os.makedirs(os.path.join(T, "root", "really", "empty"))
+    mk("root", "full", "f.txt")
+    junction(os.path.join(T, "root", "link"), os.path.join(T, "out"))
+    os.makedirs(os.path.join(T, "root", "has"))
+    junction(os.path.join(T, "root", "has", "l"), os.path.join(T, "out"))
+    r = [os.path.relpath(f["path"], os.path.join(T, "root")) for f in pcclean.empty_folders(os.path.join(T, "root"))["folders"]]
+    check("пустые папки: только настоящие, без ссылок", r == ["really"], r)
+    pcclean.remove_empty([os.path.join(T, "root", x) for x in ("really", "full", "link", "has")])
+    check("пустые папки: удалилась только пустая", sorted(os.listdir(os.path.join(T, "root"))) == ["full", "has", "link"])
+    check("пустые папки: за ссылкой всё цело", os.path.isdir(os.path.join(T, "out", "e1", "e2")))
+
+
+def t_reg_backup():
+    calls = []
+
+    class R:
+        returncode = 0
+        stdout = b""
+
+    def fake(cmd, **k):
+        calls.append(cmd)
+        r = R()
+        if cmd[1] == "export":
+            r.returncode = 1 if fail else 0
+            if not fail:
+                with open(cmd[3], "wb") as f:
+                    f.write(b"0" * 200)
+        return r
+    keep_b, keep_sp = pcclean.BACKUPS, uninstall.subprocess
+    pcclean.BACKUPS = os.path.join(T, "bak")
+    uninstall.subprocess = type("S", (), {"run": staticmethod(fake), "TimeoutExpired": subprocess.TimeoutExpired})
+    try:
+        items = [{"kind": "regkey", "path": f"HK{h}\\Software\\ShxFake{i}"} for i in range(3) for h in ("CU", "LM")]
+        fail, el = False, []
+        uninstall.remove_leftovers(items, lambda ops, **k: el.extend(ops) or [{"ok": True, "code": 0}] * len(ops))
+        exp = [c[3] for c in calls if c[1] == "export"]
+        check("реестр: у каждого раздела своя копия", len(exp) == 6 == len(set(map(str.lower, exp))), exp)
+        check("реестр: права администратора просим только на удаление", [o["cmd"][1] for o in el] == ["delete"] * 3)
+        calls.clear()
+        el.clear()
+        fail = True
+        r = uninstall.remove_leftovers(items, lambda ops, **k: el.extend(ops) or [])
+        check("реестр: нет копии — ничего не удаляем", all(c[1] == "export" for c in calls) and not el and len(r["errors"]) == 6, calls)
+    finally:
+        pcclean.BACKUPS, uninstall.subprocess = keep_b, keep_sp
+
+
+def t_shortcuts():
+    import json
+    keep = pcclean.BACKUPS, pcclean.HOME
+    pcclean.BACKUPS, pcclean.HOME = os.path.join(T, "bak2"), T
+    try:
+        a, b = mk("desk", "Игра.lnk", data=b"one"), mk("menu", "Игра.lnk", data=b"two")
+        r = pcclean.shortcuts_remove([a, b], lambda ops: [])
+        m = json.load(open(os.path.join(r["backup"], pcclean.LNK_MAP), encoding="utf-8"))
+        got = [open(os.path.join(r["backup"], m[p]), "rb").read() for p in (a, b)]
+        check("ярлыки: одинаковые имена не затирают друг друга", got == [b"one", b"two"] and r["removed"] == 2, got)
+    finally:
+        pcclean.BACKUPS, pcclean.HOME = keep
+
+
+def t_tweaks():
+    reg = {"A": 0, "B": 0}
+    keep = tweaks.TWEAK_BAK, tweaks.reg_get, tweaks.apply_ops
+    tweaks.TWEAK_BAK = os.path.join(T, "tweaks.json")
+    tweaks.reg_get = lambda r, k, n: (True, "dword", reg[n])
+    ops = {n: [{"root": "HKLM", "key": "k", "name": n, "kind": "dword", "value": 1}] for n in reg}
+
+    def half(o, run):
+        reg["A"] = 1
+        raise RuntimeError("вторая не применилась")
+    tweaks.apply_ops = half
+    try:
+        for n in reg:
+            tweaks._backup_ops("privacy:" + n, ops[n])
+        try:
+            tweaks._apply_or_forget(set(), ops["A"] + ops["B"], None)
+        except RuntimeError:
+            pass
+        left = list(tweaks.load(tweaks.TWEAK_BAK, {}))
+        check("настройки: копия применённой части остаётся, лишняя убирается", left == ["privacy:A"], left)
+    finally:
+        tweaks.TWEAK_BAK, tweaks.reg_get, tweaks.apply_ops = keep
+    # команды PowerShell: какая из них сработала, известно по ответу помощника
+    try:
+        tweaks.apply_ops([{"ps": "one"}, {"service": "x", "start": 4}, {"ps": "two"}],
+                         lambda el: [{"ok": True, "code": 0}, {"ok": True}, {"ok": True, "code": 0}, {"ok": True, "code": 1, "out": "нет"}])
+        check("настройки: ошибка команды замечена", False)
+    except RuntimeError as e:
+        check("настройки: известно, что применилось", [o["ps"] for o in e.done] == ["one"], e.done)
+
+
+def _update_case(name):
+    """Папка «ScanHub» со старыми файлами и новые файлы рядом."""
+    root = os.path.join(T, name)
+    work = os.path.join(root, "data", "update")
+    for rel in ("scanhub.py", "a.py", "ui\\x.js"):
+        mk(name, rel, data=b"old")
+    for rel in ("scanhub.py", "a.py", "ui\\x.js", "new.py"):
+        mk(name, "data", "update", "new", rel, data=b"new")
+    return root, work, ["scanhub.py", "a.py", "ui\\x.js", "new.py"]
+
+
+def _state(root):
+    return {r: open(os.path.join(root, r), "rb").read() for r in ("scanhub.py", "a.py", "ui\\x.js", "new.py") if os.path.exists(os.path.join(root, r))}
+
+
+OLD = {"scanhub.py": b"old", "a.py": b"old", "ui\\x.js": b"old"}
+
+
+def t_update():
+    import json
+    import quiet
+    root, work, files = _update_case("u1")
+    quiet.swap_files(root, work, files)
+    check("обновление: все файлы новые", set(_state(root).values()) == {b"new"} and len(_state(root)) == 4)
+    root, work, files = _update_case("u2")
+    os.remove(os.path.join(work, "new", "scanhub.py"))              # последний файл «пропал» — ошибка посреди замены
+    try:
+        quiet.swap_files(root, work, files)
+        check("обновление: ошибка замечена", False)
+    except RuntimeError as e:
+        check("обновление: при ошибке вернулась прежняя версия", _state(root) == OLD and "Вернул" in str(e), (_state(root), e))
+    root, work, files = _update_case("u3")
+    put, n = quiet._put, []
+
+    def dies(src, dst):
+        n.append(dst)
+        if len(n) == 3:
+            raise KeyboardInterrupt                                  # будто выключили питание
+        put(src, dst)
+    quiet._put = dies
+    try:
+        quiet.swap_files(root, work, files)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        quiet._put = put
+    check("обновление: обрыв оставил смесь файлов", _state(root) != OLD)
+    check("обновление: следующий запуск вернул прежнюю версию", quiet.recover_update(root) and _state(root) == OLD, _state(root))
+    check("обновление: второй раз возвращать нечего", quiet.recover_update(root) is False)
+    root, work, files = _update_case("u4")
+    exe = os.path.join(root, "a.py")
+    import ctypes
+    ctypes.windll.kernel32.CreateFileW.restype = ctypes.c_void_p
+    h = ctypes.windll.kernel32.CreateFileW(exe, 0x80000000, 1 | 4, None, 3, 0, None)      # занят, как работающий ScanHub.exe: удалить нельзя, переименовать можно
+    try:
+        quiet.swap_files(root, work, files)
+        check("обновление: занятый файл тоже заменился", _state(root)["a.py"] == b"new")
+    finally:
+        ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(h))
+    p = os.path.join(T, "j.json")
+    quiet.save_json(p, {"a": 1})
+    try:
+        quiet.save_json(p, {"a": object()})
+    except TypeError:
+        pass
+    check("запись: ошибка не портит старый файл", json.load(open(p, encoding="utf-8")) == {"a": 1} and
+          not [x for x in os.listdir(T) if x.endswith(".tmp")])
+
+
+def t_names():
+    import i18n
+    i18n._load()
+    s = r"C:\Users\Новая\проверка.txt готово"
+    check("перевод: путь остаётся как есть", r"C:\Users\Новая\проверка.txt" in i18n.tr(s), i18n.tr(s))
+    check("перевод: имя файла не переводится", "проверка.txt" in i18n.tr("Файл «проверка.txt» — угроз нет"), i18n.tr("Файл «проверка.txt» — угроз нет"))
+
+
+def t_drivers():
+    import drvfix
+    p = mk("inf", "a.inf", data=b"%x% = y, ACPI\\INT3400\r\n%z% = y, PCI\\VEN_8086&DEV_15F3&SUBSYS_1\r\n")
+    d = lambda k: {"номера_оборудования": [], "номер_для_поиска": k}
+    check("драйвер: похожий номер не подходит", not drvfix.match([p], [d("ACPI\\INT34")]))
+    check("драйвер: свой номер подходит", bool(drvfix.match([p], [d("PCI\\VEN_8086&DEV_15F3")])))
+
+
+def t_server():
+    import http.client
+    import threading
+    import scanhub
+    scanhub.PORT = 8796
+    srv = scanhub.Server((scanhub.HOST, scanhub.PORT), scanhub.Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def get(path, **h):
+        c = http.client.HTTPConnection("127.0.0.1", scanhub.PORT, timeout=15)
+        c.putrequest("GET", path, skip_host=True)
+        c.putheader("Host", f"127.0.0.1:{scanhub.PORT}")
+        for k, v in h.items():
+            c.putheader(k.replace("_", "-"), v)
+        c.endheaders()
+        r = c.getresponse()
+        r.read()
+        return r.status
+    try:
+        check("сервер: своя страница открывается", get("/") == 200)
+        check("сервер: без ключа — отказ", get("/api/jobs") == 403)
+        check("сервер: с ключом — ответ", get("/api/jobs", X_Token=scanhub.TOKEN) == 200)
+        check("сервер: //api мимо проверки не проходит", get("//api/jobs") in (400, 403))
+        check("сервер: чужой сайт — отказ даже с ключом", get("/api/jobs", X_Token=scanhub.TOKEN, Origin="https://evil.example") == 403)
+        check("сервер: свой Origin — можно", get("/api/jobs", X_Token=scanhub.TOKEN, Origin=f"http://127.0.0.1:{scanhub.PORT}") == 200)
+        real = scanhub._other_session
+        scanhub._other_session = lambda port: True
+        check("сервер: другому пользователю ПК страница не отдаётся", get("/") == 403)
+        scanhub._other_session = real
+    finally:
+        srv.shutdown()
+
+
+def cleanup():
+    for r, dirs, _ in os.walk(T):
+        for d in list(dirs):
+            p = os.path.join(r, d)
+            if os.path.isjunction(p):
+                os.rmdir(p)
+                dirs.remove(d)
+    shutil.rmtree(T, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    try:
+        for name, fn in list(globals().items()):
+            if name.startswith("t_") and callable(fn):
+                print(name)
+                fn()
+    finally:
+        cleanup()
+    print(f"\nпроверок: {len(OK) + len(FAIL)}, не прошло: {len(FAIL)}")
+    sys.exit(1 if FAIL else 0)

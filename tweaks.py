@@ -17,6 +17,7 @@ from datetime import datetime
 
 import psutil
 
+import quiet
 import system
 
 NO_WINDOW = 0x08000000
@@ -78,7 +79,7 @@ def apply_ops(ops, run_elevated):
     for o in ops:
         (local if o.get("root") == "HKCU" and "ps" not in o else admin).append(o)
     if admin:
-        el = []
+        el, own = [], []                      # own — какой исходной настройке принадлежит каждая операция
         for o in admin:
             if "ps" in o:          # команда PowerShell (компоненты Windows, настройки Defender)
                 el.append({"type": "run", "ps": True, "cmd": ["powershell", "-NoProfile", "-Command",
@@ -94,12 +95,15 @@ def apply_ops(ops, run_elevated):
                 el.append({"type": "reg_del", "root": o["root"], "key": o["key"], "name": o["name"]})
             else:
                 el.append({"type": "reg_set", "root": o["root"], "key": o["key"], "name": o["name"], "kind": o["kind"], "value": o["value"]})
+            own += [o] * (len(el) - len(own))
         res = run_elevated(el)
         bad = [r.get("error") for r in res if not r.get("ok")]
         bad += [(r.get("out") or "").strip()[-200:] or f"код {r.get('code')}" for o, r in zip(el, res)
                 if o.get("ps") and r.get("ok") and r.get("code")]
         if bad:
-            raise RuntimeError("; ".join(b for b in bad if b)[:300])
+            err = RuntimeError("; ".join(b for b in bad if b)[:300])
+            err.done = [o for o, r in zip(own, res) if "ps" in o and r.get("ok") and not r.get("code")]     # что всё-таки применилось
+            raise err
     for o in local:
         if o.get("delete"):
             reg_del_local(o["root"], o["key"], o["name"])
@@ -257,14 +261,27 @@ def driver_disabled(service):
     return "drv:" + service in load(TWEAK_BAK, {})
 
 
+def _changed(saved):
+    """Отличается ли сейчас хоть что-то от сохранённого исходного состояния."""
+    for s in saved.get("ops") or []:
+        if "service" in s:
+            if svc_start(s["service"]) != s["start"]:
+                return True
+        else:
+            ok, _, v = reg_get(s["root"], s["key"], s["name"])
+            if bool(ok) != bool(s["exists"]) or (ok and v != s["value"]):
+                return True
+    return False
+
+
 def _apply_or_forget(before, ops, run_elevated):
-    """Применить; если не вышло (отменили UAC, ошибка) — убрать только что сохранённые копии,
-    иначе в «Что изменил ScanHub» висит «можно откатить» то, что не менялось."""
+    """Применить; если не вышло (отменили UAC, ошибка) — убрать только что сохранённые копии того, что не изменилось,
+    иначе в «Что изменил ScanHub» висит «можно откатить» то, что не менялось. Если часть успела примениться — её копия остаётся."""
     try:
         apply_ops(ops, run_elevated)
     except Exception:
         bak = load(TWEAK_BAK, {})
-        new = [k for k in bak if k not in before]
+        new = [k for k in bak if k not in before and not _changed(bak[k])]
         if new:
             for k in new:
                 bak.pop(k, None)
@@ -430,11 +447,21 @@ def security_apply(ids, run_elevated):
             ops.append({"ps": t["ps"]})
             if t.get("ps_revert") and ("security:" + t["id"]) not in bak:
                 bak["security:" + t["id"]] = {"ps": t["ps_revert"], "when": datetime.now().isoformat(timespec="seconds")}
-    _apply_or_forget(before, ops, run_elevated)
-    if bak:
+
+    def keep(items):
         cur = load(TWEAK_BAK, {})
-        cur.update({k: v for k, v in bak.items() if k.startswith("security:") and k not in cur})
+        cur.update({k: v for k, v in items.items() if k.startswith("security:") and k not in cur})
         save(TWEAK_BAK, cur)
+    try:
+        _apply_or_forget(before, ops, run_elevated)
+    except Exception as e:                     # часть команд могла сработать — для них «вернуть как было» должно остаться
+        done = {o.get("ps") for o in getattr(e, "done", [])}
+        ok = {"security:" + t["id"] for t in SECURITY if t["id"] in ids and t.get("ps") and t["ps"] in done}
+        if ok:
+            keep({k: v for k, v in bak.items() if k in ok})
+        raise
+    if bak:
+        keep(bak)
     return security_status()
 
 
@@ -639,7 +666,7 @@ def ctx_set(item_id, enable, run_elevated):
 
 
 def restart_explorer():
-    subprocess.run(["taskkill", "/F", "/IM", "explorer.exe"], capture_output=True, creationflags=NO_WINDOW)
+    quiet.run(["taskkill", "/F", "/IM", "explorer.exe"])
     time.sleep(1)
     subprocess.Popen(["explorer.exe"])
     return True

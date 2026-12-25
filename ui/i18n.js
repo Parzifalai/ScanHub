@@ -31,14 +31,17 @@ const I18N_UNITS = [
 const I18N_EN = [[/(\d),(\d+)(?=\s?(?:[GMKT]B|ms|W)\b)/g, "$1.$2"],          // «4,5 GB» → «4.5 GB», даже если «ГБ» уже перевёл словарь
                  [/(?<![\d.,])1 (day|hour|minute|file|folder|program|threat|item|step|time|driver|app)s\b/g, "1 $1"],
                  [/(?<![\d.,])1 entries\b/g, "1 entry"]];
+const I18N_NAMES = /\u2068[^\u2069]*\u2069|[A-Za-z]:\\[^\s"<>|]*|[^\s\\/:*?"<>|«»()]*[А-Яа-яЁё][^\s\\/:*?"<>|«»()]*\.[A-Za-z][A-Za-z0-9]{1,4}(?![\wА-Яа-яЁё])/g;
 function tr(s){
   if (!I18N || !s || !CYR.test(s)) return s;
   const t = s.trim();
   if (I18N[t] != null) return s.replace(t, I18N[t]);
-  let r = s.replace(I18N_RX, m => I18N[m] ?? m);
+  const keep = [];                                             // пути и имена файлов — не текст: «проверка.txt» не должна стать «check.txt»
+  let r = s.replace(I18N_NAMES, m => { keep.push(m); return `\uE000${keep.length - 1}\uE001` });
+  r = r.replace(I18N_RX, m => I18N[m] ?? m);
   if (CYR.test(r)) for (const [rx, to] of I18N_UNITS) r = r.replace(rx, to);
   for (const [rx, to] of I18N_EN) r = r.replace(rx, to);
-  return r;
+  return keep.length ? r.replace(/\uE000(\d+)\uE001/g, (_, i) => keep[i]) : r;
 }
 function trNode(node){
   if (!I18N) return;

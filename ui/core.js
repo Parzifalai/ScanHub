@@ -298,7 +298,8 @@ function devCard(t){
   if (s.error) notes.push(`<div class="note bad">${esc(s.error)} <a data-dismiss="${t.id}">скрыть</a></div>`);
   if (s.check_error) notes.push(`<div class="note warn">Не удалось проверить обновления: ${esc(s.check_error)}</div>`);
   if (t.missing) notes.push(...t.missing.map(m => `<div class="note warn">Нужен ${esc(m.label)}: <a data-link="${esc(m.url)}">скачать</a></div>`));
-  if (sys && sys.realtime === false) notes.push(`<div class="note warn">Защита в реальном времени выключена</div>`);
+  if (sys && otherAv(sys)) notes.push(`<div class="note info">Компьютер защищает <span data-noi18n>${esc(otherAv(sys))}</span> — Defender при этом выключается сам, это нормально</div>`);
+  else if (sys && sys.realtime === false) notes.push(`<div class="note warn">Защита в реальном времени выключена</div>`);
   if (isService(t) && !t.ready) notes.push(`<div class="note info">Получи бесплатный ключ: <a data-link="${esc(src.signup)}">регистрация</a> → <a data-link="${esc(src.key_page)}">страница ключа</a>, затем вставь его в <a data-settings>⚙ Настройки</a>.</div>`);
   if (s.held && Object.keys(s.held).length) notes.push(`<div class="note warn"><b>Придержаны версии:</b><br>${Object.values(s.held).map(esc).join("<br>")}
       <div class="sub" style="margin-top:4px">Стоит предыдущая, проверенная версия. Обычно в следующем релизе это исправляют, и ScanHub обновится сам.</div>
@@ -405,6 +406,11 @@ function toast(title, text = "", kind = "ok", ms = 5000, onclick = null){
     document.addEventListener("visibilitychange", f);
   } else setTimeout(close, ms);
 }
+// другой антивирус (Kaspersky, ESET…) включён — тогда Defender отключается сам, и это не «защита выключена»
+const otherAv = d => [].concat(d?.other_av || []).filter(Boolean).join(", ");
+// имя файла или папки в сообщении: невидимые знаки ⁨…⁩ говорят переводчику, что это имя трогать нельзя
+const nm = s => "\u2068" + s + "\u2069";
+const uiReady = () => typeof PAGE !== "undefined";            // разделы подключаются последними: на медленном ПК таймеры успевают раньше
 const verdictKind = v => ({threat: "err", suspicious: "warn", error: "warn"}[v] || "ok");
 const LAUNCH_NAMES = {cleanmgr: "Очистка диска Windows", storagesense: "Контроль памяти", wu: "Windows Update",
   wu_optional: "Необязательные обновления", defender: "Безопасность Windows", startup: "Автозагрузка в Параметрах",
@@ -423,8 +429,6 @@ function taskToast(name, t, args = {}){
                : ["Системные файлы в порядке", "повреждений нет"] },
     drivers: () => ["Сведения о драйверах обновлены", (r.problems || []).length ? `устройств с ошибками: ${r.problems.length}` : "все устройства работают"],
     driver_updates: () => [(r || []).length ? `Найдено обновлений драйверов: ${r.length}` : "Новых драйверов нет", (r || []).length ? "установить можно в Windows Update" : ""],
-    cleanup_scan: () => ["Анализ диска готов", ""],
-    cleanup_run: () => [`Освобождено ${fmtB(r.freed || 0)}`, r.skipped ? `пропущено занятых файлов: ${r.skipped}` : "временные файлы удалены"],
     autoruns: () => ["Автозагрузка проверена", `записей: ${(r || []).length}, подозрительных: ${(r || []).filter(i => i.level === "bad").length}`],
     network: () => ["Сеть проверена", `соединений: ${(r.connections || []).length}`],
     hosts_set: () => [on ? "Блокировка майнинг-доменов включена" : "Блокировка майнинг-доменов выключена", r.domains ? `доменов в списке: ${r.domains}` : ""],
@@ -559,7 +563,7 @@ async function follow(id, quiet, silent){
           if (rows.length === b.jobs.length && rows.every(o => o.status !== "running")) {
             b.notified = true;
             const w = verdictOf(rows);
-            const what = b.quick ? (rows[0]?.mode_label || "Проверка") : b.label || (b.target ? b.target.split("\\").pop() : "Проверка");
+            const what = b.quick ? (rows[0]?.mode_label || "Проверка") : b.label || (b.target ? nm(b.target.split("\\").pop()) : "Проверка");
             const adv = !b.quick && typeof adviceOf === "function" ? adviceOf(rows, b) : null;     // общий итог «можно запускать?»
             if (adv) toast(adv.title, `${what} · сканеров: ${rows.length}`, {"i-bad": "err", "i-warn": "warn"}[adv.cls] || "ok", adv.cls === "i-bad" ? 12000 : 6000);
             else toast(w === "threat" ? "Найдены угрозы!" : w === "suspicious" ? "Есть подозрения" : w === "error" ? "Не все проверки прошли" : "Проверка завершена: угроз нет",

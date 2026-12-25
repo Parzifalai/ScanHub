@@ -265,7 +265,7 @@ function computeTodo(){
       : `У тебя ${SELFUPD.current}. Скачай архив новой версии со страницы выпуска и распакуй поверх папки ScanHub (папку data не трогай — там твои ключи и история).`,
     b: SELFUPD.asset ? ["Обновить", `data-self-update="1"`] : ["Открыть страницу", `data-link="${esc(SELFUPD.url || "")}"`]});
   const d = tool("defender")?.system;
-  if (d && d.realtime === false) add("bad", "Защита Windows выключена", "Защита в реальном времени Microsoft Defender отключена — включи её.", ["Открыть", `data-launch="defender"`]);
+  if (d && d.realtime === false && !otherAv(d)) add("bad", "Защита Windows выключена", "Защита в реальном времени Microsoft Defender отключена — включи её.", ["Открыть", `data-launch="defender"`]);
   const c = (M?.now?.disks || []).find(x => x.mount === "C:");
   if (c && c.percent >= 85) add(c.percent >= 92 ? "bad" : "warn", `На диске C: свободно всего ${fmtB(c.total - c.used)} (${100 - Math.round(c.percent)}%)`,
     "Когда место кончается, Windows тормозит и не может поставить обновления. Начни с мусора и Корзины, потом посмотри, что занимает место.", ["Освободить место", `data-go-page="clean:junk"`]);
@@ -459,10 +459,10 @@ function adviceOf(rows, b){
     }
   }
   if (yara?.verdict?.[0] === "threat") (yara.found || []).forEach(f => (signer(f.path) ? weak : medium).push(`${name(f.path)}: правила YARA — ${f.name || "совпадение с признаками вредоноса"}`));
-  // CIRCL: запись «вредоносный» с доверием ниже 50 — из сомнительной базы, сама по себе не приговор
+  // CIRCL: доверие выше 50 — файл есть в нескольких обычных источниках, ниже 50 — сервис в файле не уверен. Одна отметка — не приговор
   for (const d of circl?.details || []) if (d.malicious) {
-    if ((d.trust ?? 100) >= 50) strong.push(`${d.name}: в базе известных файлов CIRCL отмечен как вредоносный`);
-    else soft(d.file, `${d.name}: в базе CIRCL отмечен как вредоносный (доверие к этой записи низкое — ${d.trust}/100)`, medium);
+    if ((d.trust ?? 50) >= 50) weak.push(`${d.name}: в базе известных файлов CIRCL есть отметка «вредоносный», но сам файл известен и встречается в обычных программах`);
+    else soft(d.file, `${d.name}: в базе CIRCL отмечен как вредоносный, доверие к файлу низкое — ${d.trust}/100`, medium);
   }
   for (const p of pend) { const n = flags[lc(p.f)]; n >= 3 ? medium.push(`${p.txt} — тревог по этому файлу от разных сервисов: ${n}`) : weak.push(p.txt + p.why) }
   // насколько полной была проверка
@@ -528,7 +528,7 @@ function detailsHtml(r){
     return `<p class="det-lead">MetaDefender сверяет отпечаток файла с базами 20+ антивирусных движков OPSWAT. Как и на VirusTotal, одно срабатывание — обычно ложная тревога.</p>` + D.map(d => vtBlock(d, "MetaDefender")).join("");
   if (r.tool === "circl" && D.length)
     return `<p class="det-lead">CIRCL hashlookup — база известных файлов (NIST NSRL: файлы из дистрибутивов программ, сборки Windows и Linux). Он не ищет вирусы, а подтверждает, что файл оригинальный.</p>` +
-      D.map(d => `<div class="det-file"><div class="det-h"><b>${esc(d.name)}</b><span class="pill ${d.malicious ? "bad" : d.known ? "ok" : ""}">${d.malicious ? "вредоносный" : d.known ? "известный файл" : "нет в базе"}</span></div>
+      D.map(d => `<div class="det-file"><div class="det-h"><b>${esc(d.name)}</b><span class="pill ${d.malicious ? "warn" : d.known ? "ok" : ""}">${d.malicious ? "есть отметка" : d.known ? "известный файл" : "нет в базе"}</span></div>
         ${d.known ? `<div class="sub">${esc([d.product, d.source ? "база " + d.source : "", d.trust != null ? `доверие ${d.trust}/100` : ""].filter(Boolean).join(" · "))}</div>` : `<div class="sub">Это нормально для новых версий, игр и небольших программ.</div>`}
         ${extA(d.link, "Запись в CIRCL")}</div>`).join("");
   if (r.tool === "hybrid" && D.length)
@@ -598,7 +598,7 @@ function renderSimpleResult(){
   const plain = r => r.status === "running" ? `проверяет… ${r.started ? el(r) : ""}${r.progress ? " · " + progOf(r.progress).t : ""}${progOf(r.progress).f != null ? ` · ${Math.round(progOf(r.progress).f * 100)}%${etaText(r.started, progOf(r.progress).f) ? ", " + etaText(r.started, progOf(r.progress).f) : ""}` : ""}` :
     (r.tool === "virustotal" || r.tool === "metadefender") && vtSum(r) ? vtSum(r) :
     // CIRCL не ищет вирусы — он только подтверждает, что файл оригинальный из известного дистрибутива
-    r.tool === "circl" ? ((r.details || []).some(d => d.malicious) ? "в базе известных файлов отмечен как вредоносный" :
+    r.tool === "circl" ? ((r.details || []).some(d => d.malicious) ? "файл есть в базе известных, там стоит отметка «вредоносный» — одна она ничего не доказывает" :
       (r.details || []).some(d => d.known) ? ((r.details || []).length > 1 ? `известных оригинальных файлов: ${r.details.filter(d => d.known).length} из ${r.details.length}` : "известный оригинальный файл, не подменён")
       : r.verdict?.[0] === "error" ? "не смог проверить" : "нет в базе известных файлов — это нормально для новых версий и небольших программ") :
     r.tool === "signature" && r.verdict?.[0] === "clean" ? r.verdict[1] :

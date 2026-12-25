@@ -32,6 +32,9 @@ def _load():
     return _D
 
 
+NAMES = re.compile(r'[A-Za-z]:\\[^\s"<>|]*|[^\s\\/:*?"<>|«»()]*[А-Яа-яЁё][^\s\\/:*?"<>|«»()]*\.[A-Za-z][A-Za-z0-9]{1,4}(?![\wА-Яа-яЁё])')
+
+
 def tr(s):
     """Русская строка → английская (что не нашлось в словаре, остаётся как есть)."""
     d = _load()
@@ -48,10 +51,17 @@ def tr(s):
             if (before and CYR.match(before[-1])) or (after and CYR.match(after[0])):
                 return k
         return d.get(k, k)
+    keep = []                                      # пути и имена файлов не переводим
+
+    def hide(m):
+        keep.append(m.group(0))
+        return f"\ue000{len(keep) - 1}\ue001"
+    s = NAMES.sub(hide, s)
     r = _RX.sub(one, s) if _RX else s
     if CYR.search(r):
         for rx, to in UNITS:
             r = re.sub(rx, to, r)
+    r = re.sub("\ue000(\\d+)\ue001", lambda m: keep[int(m.group(1))], r)
     return re.sub(r"(?<![\d.,])1 (day|hour|minute|file|folder|program|threat|item|step|time|driver|app)s\b", r"1 \1", r)
 
 

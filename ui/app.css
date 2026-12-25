@@ -1250,11 +1250,14 @@ button.round{width:58px;height:58px;padding:0;border-radius:50%;display:grid;pla
 .rings .r-dot{fill:var(--c);stroke:none}
 .rings .r-dash{stroke:var(--ring);stroke-width:1;stroke-dasharray:1 7}
 .rings .r-prog{stroke:var(--c);stroke-width:5;stroke-linecap:round;opacity:0;transition:stroke-dashoffset .8s ease,opacity .4s}
-.rings .r-spin{transform-origin:140px 140px;animation:shOrbit 30s linear infinite}
+/* 2.6: в покое щит и шарик агента стоят. Их вечное движение заставляло перерисовывать всё окно и ело больше одного ядра.
+   Двигаются, пока идёт проверка или когда на них навели мышь */
+.rings .r-spin{transform-origin:140px 140px;animation:shOrbit 30s linear infinite paused}
+.shield-wrap.hover .r-spin,.shield-wrap[data-state="scan"] .r-spin,.shield-wrap.hover .shield{animation-play-state:running}
 @keyframes shOrbit{to{transform:rotate(360deg)}}
 .shield-tilt{position:relative;transition:transform .5s cubic-bezier(.2,.8,.2,1);will-change:transform}
 .shield-wrap.hover .shield-tilt{transition:transform .12s linear}
-.shield-wrap .shield{display:block;width:150px;height:172px;filter:drop-shadow(0 18px 26px rgba(0,0,0,.55)) drop-shadow(0 0 28px var(--cg));animation:shFloat 7s ease-in-out infinite}
+.shield-wrap .shield{display:block;width:150px;height:172px;filter:drop-shadow(0 18px 26px rgba(0,0,0,.55)) drop-shadow(0 0 28px var(--cg));animation:shFloat 7s ease-in-out infinite paused}
 @keyframes shFloat{50%{transform:translateY(-5px)}}
 .shield .glint{opacity:0;transition:opacity .3s}
 .shield-wrap.hover .glint{opacity:1}
@@ -1599,9 +1602,10 @@ body.side-mini .fold-chev{transform:scaleX(-1)}
 .side-ai .t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .side-ai kbd{font:600 11px/18px var(--din);color:var(--dim);border:1px solid var(--line2);border-radius:6px;padding:0 6px;background:rgba(5,9,20,.4);white-space:nowrap}
 .orb{position:relative;width:26px;height:26px;border-radius:50%;flex:none;background:var(--orb);
-  box-shadow:0 0 14px rgba(120,120,255,.55),inset 0 -3px 6px rgba(10,20,80,.55);animation:orbBreath 4.5s ease-in-out infinite}
+  box-shadow:0 0 14px rgba(120,120,255,.55),inset 0 -3px 6px rgba(10,20,80,.55);animation:orbBreath 4.5s ease-in-out infinite paused}
 .orb::after{content:"";position:absolute;inset:-3px;border-radius:50%;background:conic-gradient(from 0deg,transparent 0 55%,rgba(190,195,255,.85) 75%,transparent 95%);
-  -webkit-mask:radial-gradient(circle,transparent 60%,#000 63%);mask:radial-gradient(circle,transparent 60%,#000 63%);animation:rot 3.4s linear infinite}
+  -webkit-mask:radial-gradient(circle,transparent 60%,#000 63%);mask:radial-gradient(circle,transparent 60%,#000 63%);animation:rot 3.4s linear infinite paused}
+.side-ai:hover .orb,.side-ai:hover .orb::after,.ai-hero:hover .orb,.ai-hero:hover .orb::after{animation-play-state:running}
 @keyframes orbBreath{50%{box-shadow:0 0 24px rgba(140,135,255,.85),inset 0 -3px 6px rgba(10,20,80,.55);transform:scale(1.07)}}
 .ai-mark{background:var(--orb);box-shadow:0 0 14px rgba(120,120,255,.5);border-radius:50%}
 

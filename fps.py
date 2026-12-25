@@ -12,6 +12,7 @@ import array
 import csv
 import ctypes
 import ctypes.wintypes as wt
+import quiet
 import json
 import os
 import statistics
@@ -214,10 +215,10 @@ def _finish():
         new = [x for x in (a.summary() for a in S["apps"].values()) if x]
         if new:
             old = _sessions()
-            json.dump((sorted(new, key=lambda x: -x["frames"]) + old)[:30], open(SESSIONS, "w", encoding="utf-8"), ensure_ascii=False)
+            quiet.save_json(SESSIONS, (sorted(new, key=lambda x: -x["frames"]) + old)[:30])
         S["last_new"] = new
         try:
-            json.dump({"stop": True}, open(OVERLAY, "w", encoding="utf-8"))
+            quiet.save_json(OVERLAY, {"stop": True})
         except OSError:
             pass
 

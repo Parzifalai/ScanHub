@@ -6,7 +6,7 @@
 import ctypes
 import sys
 
-VERSION = "2.5.3"
+VERSION = "2.6.0"
 # репозиторий на GitHub (владелец/имя), где выходят новые версии ScanHub; пусто — проверка обновлений ScanHub выключена
 UPDATE_REPO = "Parzifalai/ScanHub"
 
@@ -32,6 +32,7 @@ if sys.version_info < MIN_PY or sys.platform != "win32":
         ctypes.windll.user32.MessageBoxW(None, msg, "ScanHub", 0x10)
     sys.exit(msg)
 
+import quiet  # noqa: F401  — раньше остальных: чистит окружение для Windows PowerShell
 import fnmatch
 import glob
 import hashlib
@@ -297,20 +298,24 @@ def authenticode(path):
     """Цифровая подпись exe: (статус, владелец сертификата — CN и O).
     UnknownError бывает и у настоящих подписей без интернета (не проверить отзыв), и у самодельных сертификатов.
     Поэтому при UnknownError цепочка строится заново без проверки отзыва: дошла до доверенного корня — «ValidOffline»,
-    нет (самоподписанный «CN=Doctor Web» и т. п.) — «Untrusted»."""
+    единственная беда — срок сертификата — «Expired», иначе (самоподписанный «CN=Doctor Web» и т. п.) — «Untrusted».
+    «NoAnswer» — Windows не смогла проверить подпись: это не значит, что с файлом что-то не так."""
     ps = ("$s = Get-AuthenticodeSignature -LiteralPath $env:SCANHUB_ARG; $c = $s.SignerCertificate; $st = [string]$s.Status; "
           "if ($st -eq 'UnknownError' -and $c) { $ch = New-Object Security.Cryptography.X509Certificates.X509Chain; "
-          "$ch.ChainPolicy.RevocationMode = 'NoCheck'; $st = if ($ch.Build($c)) { 'ValidOffline' } else { 'Untrusted' } }; "
+          "$ch.ChainPolicy.RevocationMode = 'NoCheck'; $st = if ($ch.Build($c)) { 'ValidOffline' } "
+          "elseif (@($ch.ChainStatus | Where-Object { $_.Status -ne 'NotTimeValid' }).Count -eq 0) { 'Expired' } else { 'Untrusted' } }; "
           "$o = if ($c -and $c.Subject -match '(?:^|,\\s*)O=(\"[^\"]*\"|[^,]*)') { $matches[1].Trim('\"') } else { '' }; "
           "[pscustomobject]@{status=$st; signer=$(if ($c) { $c.GetNameInfo('SimpleName', $false) + ' / ' + $o } else { '' })} "
           "| ConvertTo-Json -Compress")
-    try:
-        out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
-                             env={**os.environ, "SCANHUB_ARG": path}, timeout=60, creationflags=NO_WINDOW).stdout
-        d = json.loads(out)
-        return d.get("status") or "Unknown", d.get("signer") or ""
-    except Exception:
-        return "Unknown", ""
+    for _ in range(2):                          # на медленном ПК первый запуск PowerShell может не уложиться в предел
+        r = quiet.run(["powershell", "-NoProfile", "-Command", quiet.UTF8 + ps], timeout=180, env={**os.environ, "SCANHUB_ARG": path})
+        try:
+            d = json.loads(r.stdout.decode("utf-8", "replace"))
+        except ValueError:
+            continue
+        if d.get("status"):
+            return d["status"], d.get("signer") or ""
+    return "NoAnswer", ""
 
 
 def check_signer(m, path):
@@ -319,8 +324,14 @@ def check_signer(m, path):
     if not want:
         return None
     status, signer = authenticode(path)
+    if status == "NoAnswer":
+        raise RuntimeError("Windows не смогла проверить цифровую подпись файла — без проверки не ставлю. С самим файлом, скорее всего, всё в порядке: "
+                           "закрой тяжёлые программы и попробуй ещё раз")
     if want.lower() not in signer.lower():
         raise RuntimeError(f"файл подписан не тем, кем нужно: «{signer or 'без подписи'}» ({status})")
+    if status == "Expired":
+        raise RuntimeError(f"автор ({want}) подписал эту сборку просроченным сертификатом, поэтому Windows ей не доверяет, и ScanHub её не ставит. "
+                           "Подождём новую сборку; если программа нужна сейчас — скачай её с сайта автора сам")
     if status not in ("Valid", "ValidOffline"):
         raise RuntimeError(f"подпись {want} недействительна: {status}")
     return f"подпись {want}: {'действительна' if status == 'Valid' else 'действительна, отзыв сертификата не проверен (нет связи)'}"
@@ -564,7 +575,7 @@ def install(tid, progress=lambda s: None, force=False):
 def run_setup(m, d):
     for cmd in m["setup"]:
         cmd = [os.path.expandvars(c.replace("{dir}", d).replace("{python}", sys.executable.replace("pythonw", "python"))) for c in cmd]
-        r = subprocess.run(cmd, cwd=d, capture_output=True, text=True, creationflags=NO_WINDOW)
+        r = quiet.run(cmd, timeout=1800, cwd=d, text=True)
         if r.returncode:
             raise RuntimeError(f"подготовка упала: {' '.join(cmd)}\n{r.stdout[-1500:]}{r.stderr[-1500:]}")
 
@@ -757,6 +768,8 @@ def _minersearch_verdict(t0, job):
 
 
 def verdict(m, mode, code, lines=()):
+    if m["id"] == "defender" and system.defender_code(code, lines) == -2:
+        return ["error", "Defender не смог проверить"]
     if mode.get("count_regex"):
         found = [int(x) for l in lines for x in re.findall(mode["count_regex"], l)]
         if found:
@@ -878,7 +891,7 @@ def start_job(tid, mode_id, target, batch=None):
                   "Start-Process cmd.exe -Verb RunAs -WorkingDirectory $a.dir -ArgumentList ('/k ' + $a.line)")
             line = subprocess.list2cmdline(cmd)
             r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
-                               env={**os.environ, "SCANHUB_ARG": json.dumps({"dir": install_dir, "line": line})},
+                               env={**os.environ, "SCANHUB_ARG": json.dumps({"dir": install_dir, "line": line})}, timeout=600,
                                creationflags=NO_WINDOW)
             ok = r.returncode == 0
             job["lines"].append("Открыто в окне консоли администратора." if ok else "Запуск отменён (UAC).")
@@ -982,7 +995,7 @@ def start_job(tid, mode_id, target, batch=None):
                   "if ($a.args.Count) { $p.ArgumentList = $a.args }; Start-Process @p")
             arg = json.dumps({"exe": cmd[0], "dir": os.path.dirname(exe), "args": cmd[1:]})
             r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True,
-                               env={**os.environ, "SCANHUB_ARG": arg}, creationflags=NO_WINDOW)
+                               env={**os.environ, "SCANHUB_ARG": arg}, timeout=600, creationflags=NO_WINDOW)
             ok = r.returncode == 0
             job["lines"].append("Запущено с правами администратора." if ok else
                                 "Запуск отменён или не удался: " + (r.stderr.strip() or r.stdout.strip()))
@@ -1182,6 +1195,7 @@ def self_update_apply():
     if (a.get("size") or 0) > 300 * 2 ** 20:
         raise RuntimeError("архив выпуска слишком большой")
     up = os.path.join(DATA, "update")
+    quiet.recover_update(ROOT)
     shutil.rmtree(up, ignore_errors=True)
     os.makedirs(up, exist_ok=True)
     zpath = os.path.join(up, "update.zip")
@@ -1199,7 +1213,9 @@ def self_update_apply():
                 _upd("download", 3 + 77 * got / total, f"скачиваю: {got / 2 ** 20:.1f} из {total / 2 ** 20:.1f} МБ")
     _upd("verify", 81, "сверяю контрольную сумму с GitHub")
     want = (a.get("digest") or "").lower()
-    if want.startswith("sha256:") and want[7:] != h.hexdigest():
+    if not want.startswith("sha256:"):
+        raise RuntimeError("GitHub не дал контрольную сумму архива — без сверки не ставлю. Скачай новую версию со страницы выпуска")
+    if want[7:] != h.hexdigest():
         raise RuntimeError("архив не совпал с контрольной суммой GitHub — не ставлю")
     with zipfile.ZipFile(zpath) as z:
         names = [n for n in z.namelist() if not n.endswith("/")]
@@ -1208,30 +1224,26 @@ def self_update_apply():
         strip = top.pop() + "/" if len(top) == 1 and all("/" in n for n in names) else ""
         if not any(n == strip + "scanhub.py" for n in names):
             raise RuntimeError("в архиве нет ScanHub — не ставлю")
-        copied = 0
+        # 2.6: сначала распаковываем и проверяем всё в стороне, потом меняем файлы с возможностью вернуть прежние
+        files, new = [], os.path.join(up, "new")
         for n in names:
             rel = n[len(strip):]
             parts = rel.replace("\\", "/").split("/")
             if not rel or ".." in parts or parts[0] in UPDATE_KEEP or ":" in rel:
                 continue
-            dst = os.path.join(ROOT, *parts)
+            dst = os.path.join(new, *parts)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            data = z.read(n)
-            try:
-                with open(dst, "wb") as f:
-                    f.write(data)
-            except PermissionError:                     # ScanHub.exe может быть занят — старый откладываем в сторону
-                old = dst + ".old"
+            data = z.read(n)                            # zip сверяет CRC каждого файла: битый архив — ошибка здесь, до замены
+            if parts[-1].endswith(".py"):
                 try:
-                    os.remove(old)
-                except OSError:
-                    pass
-                os.replace(dst, old)
-                with open(dst, "wb") as f:
-                    f.write(data)
-            copied += 1
-            if copied % 10 == 0:
-                _upd("install", 84 + 14 * copied / max(1, len(names)), f"ставлю новые файлы: {copied} из {len(names)}")
+                    compile(data, rel, "exec")
+                except (SyntaxError, ValueError):
+                    raise RuntimeError(f"в новой версии повреждён файл {rel} — не ставлю")
+            with open(dst, "wb") as f:
+                f.write(data)
+            files.append(os.path.join(*parts))
+    quiet.swap_files(ROOT, up, files, lambda i: i % 10 or _upd("install", 86 + 12 * i / max(1, len(files)), f"ставлю новые файлы: {i} из {len(files)}"))
+    copied = len(files)
     shutil.rmtree(up, ignore_errors=True)
     _upd("restart", 100, "перезапускаю ScanHub")
     # новая копия сервера ждёт, пока освободится порт, и поднимается сама; окно увидит новую версию и перезагрузится
@@ -1331,9 +1343,8 @@ def system_info(m):
     if hit and time.time() - hit[0] < 120:
         return hit[1]
     try:
-        out = subprocess.run(["powershell", "-NoProfile", "-Command", m["source"]["status_ps"]],
-                             capture_output=True, text=True, timeout=30, creationflags=NO_WINDOW).stdout
-        info = json.loads(out)
+        out = quiet.run(["powershell", "-NoProfile", "-Command", quiet.UTF8 + m["source"]["status_ps"]], timeout=120).stdout
+        info = json.loads(out.decode("utf-8", "replace"))
     except Exception:
         info = None
     _sys_cache[m["id"]] = (time.time(), info)
@@ -1413,8 +1424,7 @@ def pick(kind):
             "else fd.askopenfilename(title='Файл для проверки')\n"
             "sys.stdout.write(p or '')")
     py = sys.executable.replace("pythonw.exe", "python.exe")
-    out = subprocess.run([py, "-I", "-c", code], capture_output=True, text=True, encoding="utf-8",
-                         creationflags=NO_WINDOW).stdout.strip()
+    out = quiet.run([py, "-I", "-c", code], timeout=3600, text=True, encoding="utf-8").stdout.strip()
     if out:
         PICKED.add(os.path.normpath(out))
     return os.path.normpath(out) if out else ""
@@ -1599,7 +1609,7 @@ def _sensors_set(enable):
     res = deepscan.run_elevated(ops, timeout=300)
     metrics.METRICS.sensors_on = None          # перепроверить при следующем такте
     if enable:
-        subprocess.run(["schtasks", "/Run", "/TN", metrics.SENSORS_TASK], capture_output=True, creationflags=NO_WINDOW)
+        quiet.run(["schtasks", "/Run", "/TN", metrics.SENSORS_TASK])
     return {"enabled": metrics.sensors_installed(), "steps": [{"ok": r.get("ok"), "code": r.get("code"),
                                                                "out": (r.get("out") or r.get("error") or "")[-300:]} for r in res]}
 
@@ -1929,8 +1939,6 @@ def _task_fn(name, args):
         "drivers": system.drivers,
         "driver_updates": system.driver_updates,
         "health": system.health,
-        "cleanup_scan": system.cleanup_scan,
-        "cleanup_run": lambda: system.cleanup_run(args.get("ids", [])),
         "apps": system.installed_apps,
         "hosts": system.hosts_status,
         "hosts_set": lambda: _hosts_set(bool(args.get("enable"))),
@@ -1977,7 +1985,7 @@ def _upd_ignore(pid):
     d = updates.ignore_list()
     if updates.ignored(a):
         d.pop(pid, None)
-        json.dump(d, open(updates.IGNORE, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        quiet.save_json(updates.IGNORE, d, indent=1)
         a.pop("ignored", None)
     else:
         updates.ignore_add(pid, a["available"], "ты попросил не предлагать это обновление")
@@ -2376,7 +2384,7 @@ def journal_backfill():
     for f in sorted(glob.glob(os.path.join(bak, "path-*.json"))):
         add("envpath_fix", stamp_t(f), ["прежнее значение PATH (" + ("для тебя" if "-user-" in f else "для всех") + ")"], [f], True)
     for d in sorted(glob.glob(os.path.join(bak, "shortcuts", "*"))):
-        names = os.listdir(d) if os.path.isdir(d) else []
+        names = [n for n in os.listdir(d) if n.lower().endswith(".lnk")] if os.path.isdir(d) else []
         if names:
             add("shortcuts_remove", stamp_t(d + "-000000") if not re.search(r"\d{6}$", d) else stamp_t(d), names, [], False,
                 f"Копии ярлыков лежат в {d} — перетащи нужный обратно на рабочий стол или в меню «Пуск».")
@@ -2441,8 +2449,9 @@ def journal_undo(cid, run_el):
     elif kind == "@shortcuts":                      # ярлыки: копии лежат в data\backups\shortcuts\<время>
         bak = (e.get("result") or {}).get("backup") or ""
         mine, admin = [], []
+        saved = load_json(os.path.join(bak, pcclean.LNK_MAP), {})      # 2.6: где лежал каждый ярлык (одинаковые имена не путаются)
         for p in a.get("paths", []):
-            src = os.path.join(bak, os.path.basename(p))
+            src = os.path.join(bak, os.path.basename(saved.get(p) or p))
             if os.path.exists(src) and not os.path.exists(p):
                 (mine if p.lower().startswith(os.path.expanduser("~").lower()) else admin).append((src, p))
         for src, dst in mine:
@@ -2480,7 +2489,7 @@ def admin_console(what):
          "её починит следующая сборка Windows.")
     subprocess.run(["powershell", "-NoProfile", "-Command",
                     "Start-Process cmd.exe -Verb RunAs -ArgumentList ('/k chcp 65001 >nul & ' + $env:SH_LINE)"],
-                   env={**os.environ, "SH_LINE": line}, creationflags=NO_WINDOW)
+                   env={**os.environ, "SH_LINE": line}, timeout=600, creationflags=NO_WINDOW)
 
 
 # ---------------------------------------------------------------- «Сделай сам»: действия ИИ-агента
@@ -2979,6 +2988,19 @@ def start_ultra(sel):
 
 # ---------------------------------------------------------------- HTTP
 
+def _other_session(port):
+    """Подключение пришло из сеанса другого пользователя Windows? Не удалось узнать — считаем своим, чтобы не сломать обычный запуск."""
+    try:
+        import psutil
+        k32 = ctypes.windll.kernel32
+        sid = lambda pid: (lambda v: v.value if k32.ProcessIdToSessionId(int(pid), ctypes.byref(v)) else None)(ctypes.c_ulong())
+        pid = next((c.pid for c in psutil.net_connections("tcp") if c.laddr and c.laddr.port == port and c.raddr and c.raddr.port == PORT), None)
+        theirs, ours = sid(pid) if pid else None, sid(os.getpid())
+        return theirs is not None and ours is not None and theirs != ours
+    except Exception:
+        return False
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -3002,6 +3024,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
         # защита от DNS-rebinding и запросов с чужих сайтов
         if self.headers.get("Host") not in (f"{HOST}:{PORT}", f"localhost:{PORT}"):
             self.send(403, {"error": "bad host"})
+            return False
+        # путь только вида «/api/…»: «//api/…» и «http://…» разбираются по-разному и могли бы обойти проверку ключа ниже
+        if not self.path.startswith("/") or self.path.startswith("//") or "\\" in self.path:
+            self.send(400, {"error": "bad path"})
+            return False
+        origin = self.headers.get("Origin")
+        if (origin and origin not in (f"http://{HOST}:{PORT}", f"http://localhost:{PORT}")) or \
+                (self.headers.get("Sec-Fetch-Site") == "cross-site" and self.path.startswith("/api/")):
+            self.send(403, {"error": "bad origin"})
             return False
         if self.path.startswith("/api/agent/"):
             return True                                # ключ ответа агента проверяется в самом обработчике
@@ -3030,6 +3061,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         q = dict(urllib.parse.parse_qsl(u.query))
         if u.path in ("/", "/index.html"):
+            if _other_session(self.client_address[1]):      # в странице лежит ключ: другому вошедшему пользователю этого ПК её не отдаём
+                return self.send(403, {"error": "ScanHub открыт другим пользователем этого компьютера"})
             WIN_SEEN[0] = time.time()                 # окно открылось (для запасного пути через Edge)
             # язык окна по умолчанию — сохранённый в настройках, а если его не выбирали — язык Windows
             html = open(UI_FILE, encoding="utf-8").read().replace("__TOKEN__", TOKEN).replace("__VERSION__", VERSION) \
@@ -3304,7 +3337,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 quiet = {"check_summary", "pc_summary", "ultra_summary", "deep_summary", "runtimes", "app_links", "health_history",
                          "browsers", "quarantine_list", "noise", "hardware", "devices", "phone_status", "phone_last", "hwcheck",
                          "changes", "diag", "junk_scan", "disk_analyze", "dups", "empty", "media", "file_why", "fixplan"}
-                titles = {"junk_clean": "очистка мусора", "cleanup_run": "очистка", "recycle": "перенос в Корзину", "shred": "надёжное удаление",
+                titles = {"junk_clean": "очистка мусора", "recycle": "перенос в Корзину", "shred": "надёжное удаление",
                           "uninstall": "удаление программы", "force_remove": "удаление программы", "force_remove_many": "удаление программ",
                           "appx_remove": "удаление приложения", "winget": "обновление программ", "sysfiles": "проверка системных файлов",
                           "net_diag": "проверка сети", "phone_scan": "проверка телефона", "phone_install": "загрузка Platform Tools",
@@ -3759,14 +3792,14 @@ def protect_folder():
     if os.path.exists(mark):
         return
     try:
-        out = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True, creationflags=NO_WINDOW).stdout
+        out = quiet.run(["whoami", "/user", "/fo", "csv", "/nh"], text=True).stdout
         sid = out.strip().split(",")[-1].strip('"')
         if not sid.startswith("S-1-5-21-"):
             return
         grant = ["icacls", ROOT, "/grant:r", f"*{sid}:(OI)(CI)F", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F", "/Q"]
         # сначала явные права, и только потом — отключить унаследованные: при сбое на втором шаге доступ не теряется
-        if subprocess.run(grant, capture_output=True, creationflags=NO_WINDOW).returncode == 0 and \
-                subprocess.run(["icacls", ROOT, "/inheritance:r", "/Q"], capture_output=True, creationflags=NO_WINDOW).returncode == 0:
+        if quiet.run(grant).returncode == 0 and \
+                quiet.run(["icacls", ROOT, "/inheritance:r", "/Q"]).returncode == 0:
             open(mark, "w").write(now())
     except Exception:
         pass
@@ -3912,8 +3945,7 @@ def uninstall_self(delete_folder):
                 {"type": "rmtree", "path": os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "ScanHub")}]
     if delete_folder:
         # часть отчётов сканеров создана от администратора — отдаём их своей учётной записи, иначе папка удалится не целиком
-        sid = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True,
-                             creationflags=NO_WINDOW).stdout.strip().split(",")[-1].strip('"')
+        sid = quiet.run(["whoami", "/user", "/fo", "csv", "/nh"], text=True).stdout.strip().split(",")[-1].strip('"')
         if sid.startswith("S-1-5-21-"):
             ops += [{"type": "run", "cmd": ["icacls", ROOT, "/grant", f"*{sid}:(OI)(CI)F", "/T", "/C", "/Q"], "timeout": 300}]
     if ops:
@@ -4176,6 +4208,15 @@ def main():
                 except Exception as e:
                     print(f"  ошибка: {e}")
         return
+    if quiet.recover_update(ROOT):             # прошлое обновление оборвалось — прежние файлы вернулись, запускаемся уже с ними
+        report.record("обновление ScanHub", RuntimeError("прошлое обновление оборвалось — вернул прежнюю версию"))
+        subprocess.Popen([sys.executable, os.path.join(ROOT, "scanhub.py")], cwd=ROOT, close_fds=True, creationflags=NO_WINDOW)
+        return
+    for old in glob.glob(os.path.join(ROOT, "*.old")):      # отодвинутый при обновлении ScanHub.exe
+        try:
+            os.remove(old)
+        except OSError:
+            pass
     if "--after-update" in sys.argv:            # перезапуск после обновления: ждём, пока старый сервер освободит порт
         try:
             prev = int(open(PORT_FILE, encoding="utf-8").read().strip())

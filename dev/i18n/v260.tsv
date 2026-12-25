@@ -1,0 +1,33 @@
+Defender не смог проверить	Defender couldn't check it
+Defender при другом антивирусе выключается сам — это нормально	Defender turns itself off when another antivirus is active — that's normal
+Defender при другом антивирусе выключается сам — это нормально.	Defender turns itself off when another antivirus is active — that's normal.
+Defender при этом выключается сам, это нормально	Defender turns itself off in that case, which is normal
+GitHub не дал контрольную сумму архива — без сверки не ставлю. Скачай новую версию со страницы выпуска	GitHub gave no checksum for the archive, so I won't install it unverified. Download the new version from the release page
+ScanHub открыт другим пользователем этого компьютера	ScanHub was opened by another user of this computer
+Windows не ответила за	Windows didn't answer within
+Windows не смогла проверить цифровую подпись файла — без проверки не ставлю. С самим файлом, скорее всего, всё в порядке: закрой тяжёлые программы и попробуй ещё раз	Windows couldn't check the file's digital signature, so I won't install it. The file itself is most likely fine: close heavy programs and try again
+Вернул прежнюю версию — ScanHub работает как раньше.	The previous version is back, ScanHub works as before.
+Если Defender нашёл угрозу или на VirusTotal ругаются 3 антивируса и больше	If Defender finds a threat or 3 or more antiviruses on VirusTotal flag it
+Известный файл, есть отметка	Known file, has a mark
+Компьютер защищает	The PC is protected by
+Проверить статус	Check status
+Файлы и папки тоже можно обсуждать: нажми ⊕ или укажи путь.	You can discuss files and folders too: press ⊕ or enter a path.
+Часть прежних файлов вернуть не вышло — перезапусти ScanHub, он попробует ещё раз.	Some of the previous files couldn't be restored. Restart ScanHub and it will try again.
+автор	the author
+в базе CIRCL отмечен как вредоносный, доверие к файлу низкое	marked as malicious in the CIRCL database, trust in the file is low
+в базе известных файлов CIRCL есть отметка «вредоносный», но сам файл известен и встречается в обычных программах	has a “malicious” mark in the CIRCL known-files database, but the file itself is known and appears in ordinary software
+в новой версии повреждён файл	the new version has a damaged file
+всё сразу	everything at once
+всё сразу, около	everything at once, about
+есть отметка	has a mark
+есть отметка «вредоносный» — одна она ничего не доказывает	has a “malicious” mark, which proves nothing on its own
+мин — компьютер сейчас сильно занят. Подожди немного и повтори.	min: the computer is very busy right now. Wait a little and try again.
+не удалось заменить файл	couldn't replace the file
+не удалось сохранить копию записи — ничего не удаляю	couldn't save a copy of the entry, so I'm not deleting anything
+не удалось сохранить копию записи — она оставлена на месте	couldn't save a copy of the entry, so it was left in place
+не удалось сохранить копию — раздел оставлен на месте	couldn't save a copy, so the key was left in place
+обновление ScanHub	ScanHub update
+подписал эту сборку просроченным сертификатом, поэтому Windows ей не доверяет, и ScanHub её не ставит. Подождём новую сборку; если программа нужна сейчас — скачай её с сайта автора сам	signed this build with an expired certificate, so Windows doesn't trust it and ScanHub won't install it. Let's wait for a new build; if you need the program now, download it from the author's site yourself
+программа будет отложена и не будет установлена	the program is put on hold and not installed
+прошлое обновление оборвалось — вернул прежнюю версию	the last update was interrupted, the previous version is back
+файл есть в базе известных, там стоит отметка «вредоносный» — одна она ничего не доказывает	the file is in the known-files database and has a “malicious” mark there, which proves nothing on its own

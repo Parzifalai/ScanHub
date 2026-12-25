@@ -258,7 +258,7 @@ def about(app, path=""):
     elif "\\windowsapps\\" in p:
         ru, en = (f"Приложение из Microsoft Store{': ' + title if title else ''}.", f"A Microsoft Store app{': ' + title if title else ''}.")
     elif re.search(r"\\windows\\(system32|syswow64|systemapps)?", p) and "\\windows\\temp" not in p:
-        ru, en = (f"Компонент Windows{': ' + vi['desc'] if vi.get('desc') else ''}.", f"A Windows component{': ' + vi['desc'] if vi.get('desc') else ''}.")
+        ru, en = (f"Компонент Windows{': ' + vi['desc'] if vi.get('desc') else ''}.", "A Windows component" + (f": {vi['desc']}" if vi.get("desc") and not re.search("[А-Яа-яЁё]", vi["desc"]) else "") + ".")   # на русской Windows описание русское
     elif re.search(r"\\temp\\|\\tmp\\", p):
         ru, en = ("Программа из временной папки — обычно установщик или распакованная на время утилита.",
                   "A program from a temporary folder — usually an installer or a temporarily unpacked utility.")

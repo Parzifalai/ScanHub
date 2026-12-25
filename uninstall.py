@@ -419,6 +419,27 @@ def _exists(i):
         return False
 
 
+def _reg_backup(reg, prefix):
+    """Копия раздела реестра перед удалением. Возвращает путь к копии или None — тогда удалять нельзя.
+    Чтение HKLM прав администратора не требует, поэтому копия делается до окна UAC."""
+    os.makedirs(pcclean.BACKUPS, exist_ok=True)
+    bak = os.path.join(pcclean.BACKUPS, f"{prefix}-{pcclean.stamp()}-{os.urandom(3).hex()}.reg")
+    try:
+        r = subprocess.run(["reg", "export", reg, bak, "/y"], capture_output=True, creationflags=NO_WINDOW, timeout=60)
+        if r.returncode == 0 and os.path.getsize(bak) > 60:      # пустой .reg — только заголовок
+            return bak
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return None
+
+
+def _reg_delete(reg):
+    try:
+        return subprocess.run(["reg", "delete", reg, "/f"], capture_output=True, creationflags=NO_WINDOW, timeout=60).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def remove_leftovers(items, run_elevated):
     """items: [{"kind": "folder"|"regkey"|"service", "path", "admin"}] (уже сверены сервером с найденными остатками).
     Сначала службы — пока служба работает, её файлы заняты и папка не удаляется. В конце — честная перепроверка:
@@ -439,16 +460,15 @@ def remove_leftovers(items, run_elevated):
             if not re.match(r"^HK(CU|LM)\\Software\\", path, re.I) or path.count("\\") < 2:
                 continue
             reg = path.replace("HKCU\\", "HKEY_CURRENT_USER\\").replace("HKLM\\", "HKEY_LOCAL_MACHINE\\")
-            bak = os.path.join(pcclean.BACKUPS, f"reg-{pcclean.stamp()}-{len(ops)}.reg")
+            if not _reg_backup(reg, "reg"):
+                errors.append(f"{path}: не удалось сохранить копию — раздел оставлен на месте")
+                continue
             if path.upper().startswith("HKCU"):
-                subprocess.run(["reg", "export", reg, bak, "/y"], capture_output=True, creationflags=NO_WINDOW)
-                r = subprocess.run(["reg", "delete", reg, "/f"], capture_output=True, creationflags=NO_WINDOW)
-                if r.returncode == 0:
+                if _reg_delete(reg):
                     ok += 1
                 else:
                     errors.append(f"{path}: не удалось удалить ключ")
             else:
-                ops.append({"type": "run", "cmd": ["reg", "export", reg, bak, "/y"], "timeout": 60})
                 ops.append({"type": "run", "cmd": ["reg", "delete", reg, "/f"], "timeout": 60, "count": True})
     if ops:
         try:
@@ -485,7 +505,7 @@ def delete_on_reboot(items, run_elevated):
 def force_remove_many(keys, run_elevated):
     """Несколько записей удалённых программ сразу: HKLM — одним окном UAC, с резервной копией каждой."""
     os.makedirs(pcclean.BACKUPS, exist_ok=True)
-    el, local, names = [], [], []
+    el, local, names, nobak = [], [], [], []
     for key in keys:
         p = find(key)
         if not p:
@@ -494,17 +514,20 @@ def force_remove_many(keys, run_elevated):
         hive = "HKEY_CURRENT_USER" if tag == "HKCU" else "HKEY_LOCAL_MACHINE"
         path = UNINST if tag != "HKLM32" else r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
         reg = f"{hive}\\{path}\\{sub}"
-        bak = os.path.join(pcclean.BACKUPS, f"uninstall-entry-{pcclean.stamp()}-{len(names)}.reg")
-        cmds = [["reg", "export", reg, bak, "/y"], ["reg", "delete", reg, "/f"]]
-        (local if tag == "HKCU" else el).extend(cmds)
+        if not _reg_backup(reg, "uninstall-entry"):
+            nobak.append(p["name"])
+            continue
+        (local if tag == "HKCU" else el).append(reg)
         names.append((key, p["name"]))
-    for c in local:
-        subprocess.run(c, capture_output=True, creationflags=NO_WINDOW)
+    for reg in local:
+        _reg_delete(reg)
     if el:
-        run_elevated([{"type": "run", "cmd": c, "timeout": 60} for c in el])
+        run_elevated([{"type": "run", "cmd": ["reg", "delete", reg, "/f"], "timeout": 60} for reg in el])
     removed = [n for k, n in names if find(k) is None]
     failed = [n for k, n in names if n not in removed]
-    return {"removed": len(removed), "names": removed, "failed": failed, "errors": [f"{n}: запись не удалилась (окно UAC отменено?)" for n in failed]}
+    return {"removed": len(removed), "names": removed, "failed": failed + nobak,
+            "errors": [f"{n}: запись не удалилась (окно UAC отменено?)" for n in failed] +
+                      [f"{n}: не удалось сохранить копию записи — она оставлена на месте" for n in nobak]}
 
 
 def force_remove(key, run_elevated):
@@ -517,12 +540,12 @@ def force_remove(key, run_elevated):
     path = UNINST if tag != "HKLM32" else r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
     reg = f"{hive}\\{path}\\{sub}"
     os.makedirs(pcclean.BACKUPS, exist_ok=True)
-    bak = os.path.join(pcclean.BACKUPS, f"uninstall-entry-{pcclean.stamp()}.reg")
     left = leftovers(p)
+    bak = _reg_backup(reg, "uninstall-entry")
+    if not bak:
+        raise RuntimeError("не удалось сохранить копию записи — ничего не удаляю")
     if tag == "HKCU":
-        subprocess.run(["reg", "export", reg, bak, "/y"], capture_output=True, creationflags=NO_WINDOW)
-        subprocess.run(["reg", "delete", reg, "/f"], capture_output=True, creationflags=NO_WINDOW)
+        _reg_delete(reg)
     else:
-        run_elevated([{"type": "run", "cmd": ["reg", "export", reg, bak, "/y"], "timeout": 60},
-                      {"type": "run", "cmd": ["reg", "delete", reg, "/f"], "timeout": 60}])
+        run_elevated([{"type": "run", "cmd": ["reg", "delete", reg, "/f"], "timeout": 60}])
     return {"name": p["name"], "removed": find(key) is None, "backup": bak, "leftovers": left}

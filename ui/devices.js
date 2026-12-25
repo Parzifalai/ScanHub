@@ -23,7 +23,7 @@ function pDevices(dev){
     const none = !g.items.length ? `<div class="sub">${g.id === "mic" ? "Микрофон не найден. Если он есть (в ноутбуке или наушниках) — проверь, что наушники вставлены до конца, и загляни в «Параметры звука»." : g.id === "speaker" ? "Устройств вывода звука нет — Windows не видит ни динамиков, ни наушников." : "Не найдено."}</div>` : "";
     return `<div class="devg" data-devg="${g.id}"><div class="devg-h"><span class="devg-ic" aria-hidden="true">${DEV_ICON[g.id] || "•"}</span><b>${esc(g.title)}</b>${devChip(g.lvl)}<div class="grow"></div>
         ${test ? `<button class="small${g.lvl !== "ok" ? " primary" : ""}" data-dtest="${test}">Проверить</button>` : ""}${st ? `<button class="small ghost" data-launch="${st[0]}">${esc(st[1])}</button>` : ""}</div>
-      ${none}${g.items.map(d => `<div class="devi"><span class="dot dot-${d.state}"></span><span class="devi-n">${esc(d.name)}${d.n > 1 ? ` <span class="sub-inline">×${d.n}</span>` : ""}
+      ${none}${g.items.map(d => `<div class="devi"><span class="dot dot-${d.state}"></span><span class="devi-n"><span>${esc(d.name)}${d.n > 1 ? ` <span class="sub-inline">×${d.n}</span>` : ""}</span>
           <span class="sub">${[d.link, d.kind, d.text].filter(Boolean).map(esc).join(" · ")}${d.battery != null ? ` · заряд ${d.battery}%` : ""}</span>
           ${d.hint ? `<span class="dev-hint">${esc(d.hint)}</span>` : ""}${dev ? `<span class="mono sub">${esc(d.id)}</span>` : ""}</span>
           ${d.state === "bad" ? `<span class="acts"><button class="small" data-launch="devmgmt">Диспетчер устройств</button>${aiBtn(d.name + ": " + d.text, d.hint || "", {source: "Здоровье ПК · Устройства"})}</span>` : ""}</div>`).join("")}
@@ -77,13 +77,22 @@ const mediaErr = (e, what) => /NotAllowed|Permission/i.test(e?.name || e?.messag
   : /NotReadable|TrackStart/i.test(e?.name || "") ? `${what === "микрофону" ? "Микрофон" : "Камера"} сейчас занят другой программой (Discord, Zoom, Telegram…) или выключен кнопкой на корпусе. Закрой ту программу и попробуй снова.`
   : `Не получилось включить: ${esc(e?.message || e)}`;
 
+// пока Windows включала микрофон или камеру, проверку могли закрыть — тогда сразу выключаем, иначе лампочка камеры горела бы дальше
+async function dtestStream(box, what){
+  const s = await navigator.mediaDevices.getUserMedia(what);
+  if (DT.el !== box) { s.getTracks().forEach(t => t.stop()); return false }
+  DT.stream = s;
+  return true;
+}
+
 // микрофон: уровень в реальном времени, вердикт по пику, запись 3 с и прослушивание
 async function micTest(box, deviceId){
   box.innerHTML = `<div class="dt-h"><b>Проверка микрофона</b><div class="grow"></div>${dclose}</div><div class="sub">Скажи что-нибудь обычным голосом — полоса должна прыгать.</div><div class="sub" id="micState">Включаю микрофон…</div>`;
   try {
-    DT.stream = await navigator.mediaDevices.getUserMedia({audio: deviceId ? {deviceId: {exact: deviceId}} : true});
-  } catch (e) { box.querySelector("#micState").innerHTML = mediaErr(e, "микрофону"); return }
+    if (!await dtestStream(box, {audio: deviceId ? {deviceId: {exact: deviceId}} : true})) return;
+  } catch (e) { if (DT.el !== box) return; box.querySelector("#micState").innerHTML = mediaErr(e, "микрофону"); return }
   const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "audioinput" && d.deviceId !== "communications");
+  if (DT.el !== box || !DT.stream) return;
   const curId = DT.stream.getAudioTracks()[0]?.getSettings().deviceId;
   box.innerHTML = `<div class="dt-h"><b>Проверка микрофона</b><div class="grow"></div>${devs.length > 1 ? `<select id="micSel">${devs.map(d => `<option value="${esc(d.deviceId)}" ${d.deviceId === curId ? "selected" : ""}>${esc(d.label || "Микрофон")}</option>`).join("")}</select>` : ""}${dclose}</div>
     <div class="sub">Скажи что-нибудь обычным голосом — полоса должна прыгать.</div>
@@ -303,8 +312,8 @@ function mouseState(){
 // камера: картинка и её размер
 async function camTest(box){
   box.innerHTML = `<div class="dt-h"><b>Проверка камеры</b><div class="grow"></div>${dclose}</div><div class="sub" id="camSt">Включаю камеру…</div>`;
-  try { DT.stream = await navigator.mediaDevices.getUserMedia({video: {width: {ideal: 1920}, height: {ideal: 1080}}}) }
-  catch (e) { box.querySelector("#camSt").innerHTML = mediaErr(e, "камере"); return }
+  try { if (!await dtestStream(box, {video: {width: {ideal: 1920}, height: {ideal: 1080}}})) return }
+  catch (e) { if (DT.el !== box) return; box.querySelector("#camSt").innerHTML = mediaErr(e, "камере"); return }
   const s = DT.stream.getVideoTracks()[0]?.getSettings() || {};
   box.innerHTML = `<div class="dt-h"><b>Проверка камеры</b><div class="grow"></div>${dclose}</div>
     <video id="camV" autoplay muted playsinline class="camv"></video>

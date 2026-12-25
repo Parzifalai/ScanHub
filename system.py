@@ -11,9 +11,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
 
+import quiet
 import psutil
 
 NO_WINDOW = 0x08000000
@@ -41,17 +43,41 @@ BAD_ARGS = re.compile(r"(-enc\b|-encodedcommand|-w(indowstyle)?\s+h(idden)?|iex\
                       r"downloadstring|downloadfile|frombase64|http[s]?://|\\temp\\|\\appdata\\)", re.I)
 
 
+class SlowWindows(RuntimeError):
+    pass
+
+
+_PS_SLOTS = threading.BoundedSemaphore(max(3, min(8, os.cpu_count() or 4)))      # на слабом ПК десяток PowerShell разом душат друг друга
+
+
 def ps(script, timeout=180, env=None):
-    """Выполнить PowerShell-скрипт и вернуть разобранный JSON (или None)."""
+    """Выполнить PowerShell-скрипт и вернуть разобранный JSON (или None). На медленном ПК один запуск PowerShell занимает
+    до минуты, поэтому меньше трёх минут не ждём; ожидание очереди в предел времени не входит."""
+    timeout = max(timeout, 180)
     full = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; $ErrorActionPreference='SilentlyContinue'; " + script
-    r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", full],
-                       capture_output=True, timeout=timeout, creationflags=NO_WINDOW,
-                       env={**os.environ, **(env or {})})
+    try:
+        with _PS_SLOTS:
+            r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", full],
+                               capture_output=True, timeout=timeout, creationflags=NO_WINDOW,
+                               env={**os.environ, **(env or {})})
+    except subprocess.TimeoutExpired:
+        raise SlowWindows(f"Windows не ответила за {round(timeout / 60)} мин — компьютер сейчас сильно занят. Подожди немного и повтори.") from None
     out = r.stdout.decode("utf-8", "replace").strip()
     try:
         return json.loads(out) if out else None
     except ValueError:
         return None
+
+
+def defender_code(code, lines):
+    """MpCmdRun отвечает кодом 2 и когда нашёл угрозу, и когда сам не смог проверить (нет файла, Defender выключен, занят).
+    Возвращает 2 — угроза, -2 — проверка не удалась, иначе код как есть. Если непонятно — считаем угрозой: лучше перестраховаться."""
+    if code != 2:
+        return code
+    text = "\n".join(lines) if not isinstance(lines, str) else lines
+    if re.search(r"found\s+[1-9]\d*\s+threat|^\s*Threat\s+(information|:)|^\s*Threat\s*:", text, re.I | re.M):
+        return 2
+    return -2 if re.search(r"failed with hr|CmdTool:\s*Failed|hr\s*=\s*0x8", text, re.I) else 2
 
 
 def as_list(x):
@@ -330,7 +356,8 @@ def health():
     d = ps(r"""
 $o = [ordered]@{}
 $m = Get-MpComputerStatus
-$o.defender = @{realtime=$m.RealTimeProtectionEnabled; sig_age=$m.AntivirusSignatureAge; quick_age=$m.QuickScanAge; tamper=$m.IsTamperProtected; enabled=$m.AntivirusEnabled}
+$av=@(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction SilentlyContinue | Where-Object { $_.displayName -notmatch 'Defender' -and (([int]$_.productState -shr 12) -band 1) } | ForEach-Object { [string]$_.displayName }); 
+$o.defender = @{realtime=$m.RealTimeProtectionEnabled; sig_age=$m.AntivirusSignatureAge; quick_age=$m.QuickScanAge; tamper=$m.IsTamperProtected; enabled=$m.AntivirusEnabled; other_av=$av}
 $o.firewall = @(Get-NetFirewallProfile | ForEach-Object { @{name=[string]$_.Name; on=[bool]$_.Enabled} })
 $pol = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
 $o.uac = @{lua=$pol.EnableLUA; prompt=$pol.ConsentPromptBehaviorAdmin}
@@ -452,65 +479,6 @@ def _browser_caches():
     return {k: [p for pat in v for p in glob.glob(pat) if os.path.isdir(p)] for k, v in pats.items()}
 
 
-def cleanup_scan():
-    la = os.environ.get("LOCALAPPDATA", "")
-    cats = [
-        {"id": "temp", "label": "Временные файлы (TEMP)", "paths": [os.environ.get("TEMP", "")], "safe": True},
-        {"id": "wintemp", "label": "Временные файлы Windows", "paths": [os.path.join(WINDIR, "Temp")], "safe": True},
-        {"id": "crash", "label": "Дампы падений программ", "paths": [la + r"\CrashDumps"], "safe": True},
-        {"id": "inet", "label": "Кэш Windows (INetCache)", "paths": [la + r"\Microsoft\Windows\INetCache"], "safe": True},
-        {"id": "wu", "label": "Загрузки Windows Update", "paths": [os.path.join(WINDIR, r"SoftwareDistribution\Download")],
-         "safe": False, "note": "чистит «Очистка диска Windows»"},
-    ]
-    for name, paths in _browser_caches().items():
-        if paths:
-            cats.append({"id": "browser:" + name, "label": f"Кэш: {name}", "paths": paths, "safe": True,
-                         "note": "закрой " + ("Discord" if name == "Discord" else "браузер") + " перед очисткой"})
-    for c in cats:
-        c["size"] = sum(dir_size(p, 15) for p in c["paths"] if p and os.path.isdir(p))
-    rb = ps(r"$s=(New-Object -ComObject Shell.Application).NameSpace(10); $t=0; $n=0; "
-            r"foreach($i in $s.Items()){ $t += $i.ExtendedProperty('Size'); $n++ }; @{size=$t; count=$n} | ConvertTo-Json -Compress")
-    big = []
-    home = os.path.expanduser("~")
-    for name in ("Downloads", "Desktop", "Videos", "Documents"):
-        p = os.path.join(home, name)
-        if os.path.isdir(p):
-            big.append({"path": p, "size": dir_size(p, 20)})
-    for p in (r"C:\hiberfil.sys", r"C:\pagefile.sys"):
-        try:
-            big.append({"path": p, "size": os.stat(p).st_size, "system": True})
-        except OSError:
-            pass
-    return {"categories": cats, "recycle": rb or {"size": 0, "count": 0}, "big": big}
-
-
-def cleanup_run(ids, older_hours=24):
-    """Удалить содержимое выбранных категорий (только файлы старше older_hours; занятые пропускаются)."""
-    allowed = {c["id"]: c for c in cleanup_scan()["categories"] if c["safe"]}
-    freed, errors, cutoff = 0, 0, time.time() - older_hours * 3600
-    for cid in ids:
-        c = allowed.get(cid)
-        if not c:
-            continue
-        for base in c["paths"]:
-            for root, dirs, files in os.walk(base, topdown=False, onerror=lambda e: None):
-                for f in files:
-                    p = os.path.join(root, f)
-                    try:
-                        st = os.lstat(p)
-                        if st.st_mtime < cutoff:
-                            os.remove(p)
-                            freed += st.st_size
-                    except OSError:
-                        errors += 1
-                for d in dirs:
-                    try:
-                        os.rmdir(os.path.join(root, d))
-                    except OSError:
-                        pass
-    return {"freed": freed, "skipped": errors}
-
-
 # ================================================================ hosts: блокировка майнинг-доменов
 
 def hosts_status():
@@ -616,7 +584,7 @@ def watch_explain(text):
 
 
 def watch_status():
-    r = subprocess.run(["schtasks", "/Query", "/TN", WATCH_TASK], capture_output=True, creationflags=NO_WINDOW)
+    r = quiet.run(["schtasks", "/Query", "/TN", WATCH_TASK])
     alerts = []
     try:
         alerts = json.load(open(os.path.join(DATA, "watch_alerts.json"), encoding="utf-8"))[:20]
@@ -640,7 +608,7 @@ def watch_set(enable):
         r = subprocess.run(["schtasks", "/Create", "/TN", WATCH_TASK, "/SC", "MINUTE", "/MO", "15", "/TR", tr, "/F"],
                            capture_output=True, creationflags=NO_WINDOW)
     else:
-        r = subprocess.run(["schtasks", "/Delete", "/TN", WATCH_TASK, "/F"], capture_output=True, creationflags=NO_WINDOW)
+        r = quiet.run(["schtasks", "/Delete", "/TN", WATCH_TASK, "/F"])
     if r.returncode:
         raise RuntimeError((r.stderr or r.stdout).decode("cp866", "replace").strip())
     return watch_status()
@@ -718,7 +686,7 @@ def watch_once():
         import diag
         for e in diag.new_events_since(last)[:5]:
             found.append(f"{e['title']} — {_cut(e['text'], 260)}")
-    json.dump({"events_from": now_iso}, open(st_path, "w", encoding="utf-8"))
+    quiet.save_json(st_path, {"events_from": now_iso})
     if found:
         path = os.path.join(DATA, "watch_alerts.json")
         try:
@@ -726,7 +694,7 @@ def watch_once():
         except (OSError, ValueError):
             alerts = []
         alerts.insert(0, {"time": time.strftime("%Y-%m-%d %H:%M"), "found": found})
-        json.dump(alerts[:100], open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        quiet.save_json(path, alerts[:100], indent=1)
         toast("ScanHub: " + ("подозрение на майнер" if sus or net["pool_dns"] else "что-то не так"), found[0][:180])
     return found
 
@@ -791,7 +759,7 @@ def mem_full():
         raise RuntimeError("полная очистка не включена — нажми «Включить полную очистку» (один раз попросит UAC)")
     before = _mem()
     t0 = time.time()
-    subprocess.run(["schtasks", "/Run", "/TN", MEMCLEAN_TASK], capture_output=True, creationflags=NO_WINDOW)
+    quiet.run(["schtasks", "/Run", "/TN", MEMCLEAN_TASK])
     res = None
     path = MEMCLEAN_LEGACY if memclean_outdated() else MEMCLEAN_JSON     # старый скрипт пишет по-старому
     while time.time() - t0 < 45:

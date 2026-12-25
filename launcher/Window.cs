@@ -150,6 +150,15 @@ class HostForm : Form
         cw.DocumentTitleChanged += delegate { Text = cw.DocumentTitle; };
         cw.WebMessageReceived += OnMessage;
         cw.NavigationCompleted += delegate { Tell(); };
+        // 2.6: в окне открывается только сам ScanHub; любой другой адрес — в обычном браузере
+        cw.NavigationStarting += delegate (object s, CoreWebView2NavigationStartingEventArgs a)
+        {
+            Uri to;
+            if (Uri.TryCreate(a.Uri, UriKind.Absolute, out to) && to.Scheme == "http" && (to.Host == "127.0.0.1" || to.Host == "localhost")) return;
+            if (a.Uri == "about:blank") return;
+            a.Cancel = true;
+            if (a.Uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) Process.Start(a.Uri);
+        };
         // ссылки «открыть на сайте» — в обычном браузере, а не новым окном внутри ScanHub
         cw.NewWindowRequested += delegate (object s, CoreWebView2NewWindowRequestedEventArgs a)
         {

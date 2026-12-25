@@ -8,6 +8,7 @@ import tempfile
 import time
 import uuid
 
+import quiet
 import services
 import system
 
@@ -149,14 +150,10 @@ def _signed_by(path, who):
         key = (os.path.normcase(os.path.abspath(path)), os.path.getmtime(path), os.path.getsize(path))
     except OSError:
         return False
-    if key not in _SIG_CACHE:
+    if not _SIG_CACHE.get(key, ("",))[0]:             # неудачную проверку не запоминаем — в следующий раз спросим снова
         ps = ("$s = Get-AuthenticodeSignature -LiteralPath $env:SCANHUB_ARG; "
               "[string]$s.Status + '|' + [string]$s.SignerCertificate.Subject")
-        try:
-            out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=60,
-                                 env={**os.environ, "SCANHUB_ARG": path}, creationflags=NO_WINDOW).stdout.strip()
-        except Exception:
-            out = ""
+        out = quiet.run(["powershell", "-NoProfile", "-Command", ps], timeout=180, text=True, env={**os.environ, "SCANHUB_ARG": path}).stdout.strip()
         st, _, subj = out.partition("|")
         _SIG_CACHE[key] = (st, subj)
     st, subj = _SIG_CACHE[key]
@@ -446,7 +443,7 @@ def broker_main(blob):
         time.sleep(0.3)
     _rm_tree(bdir)
     # ничего не оставляем работать с правами администратора: сканеры и утилиты, запущенные помощником, — вместе с ним
-    subprocess.run(["taskkill", "/PID", str(os.getpid()), "/T", "/F"], capture_output=True, creationflags=NO_WINDOW)
+    quiet.run(["taskkill", "/PID", str(os.getpid()), "/T", "/F"])
 
 
 def run_elevated(ops, timeout=1800, on_started=None, on_progress=None, ctl=None):
@@ -628,7 +625,7 @@ def _exec_ops(ops, prog=None, ctl=None):
                         except OSError:
                             cmd = "stop"
                     if cmd in ("skip", "stop") or time.time() - t0 > op.get("timeout", 1800):
-                        subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, creationflags=NO_WINDOW)
+                        quiet.run(["taskkill", "/PID", str(p.pid), "/T", "/F"])
                         try:
                             os.remove(ctl)
                         except OSError:
@@ -686,7 +683,7 @@ def _exec_ops(ops, prog=None, ctl=None):
                 try:
                     p.wait(timeout=op.get("timeout", 1200))
                 except subprocess.TimeoutExpired:
-                    subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, creationflags=NO_WINDOW)
+                    quiet.run(["taskkill", "/PID", str(p.pid), "/T", "/F"])
                     p.wait()
                 results.append({"ok": True, "code": p.returncode, "out": ""})
             elif op["type"] == "run":
@@ -1011,7 +1008,7 @@ def corrupt_summary(hist=None):
          "cosmetic": cosmetic}
     try:
         os.makedirs(DATA_DIR, exist_ok=True)
-        json.dump(r, open(cache_f, "w", encoding="utf-8"), ensure_ascii=False)
+        quiet.save_json(cache_f, r)
     except OSError:
         pass
     return r
@@ -1551,6 +1548,7 @@ class DeepScan:
     def s_defender(self, s):
         exe = os.path.expandvars(r"%ProgramFiles%\Windows Defender\MpCmdRun.exe")
         code, lines = self.run_tool([exe, "-Scan", "-ScanType", "1"], timeout=3600)
+        code = system.defender_code(code, lines)
         if code == 2:
             s["findings"] += [l.strip() for l in lines if "Threat" in l or "угроз" in l.lower()][:10]
         if code not in (0, 2):

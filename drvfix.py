@@ -160,7 +160,7 @@ def match(infs, devs):
             continue
         for d in devs:
             keys = [x.lower() for x in d["номера_оборудования"]] + [d["номер_для_поиска"].lower()]
-            if any(k and k in text for k in keys):
+            if any(k and re.search(re.escape(k) + r"(?![0-9a-z_])", text) for k in keys):
                 hits.setdefault(inf, []).append(d)
     return hits
 

@@ -18,6 +18,7 @@ import time
 
 import deepscan
 import services
+import quiet
 import system
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -44,7 +45,7 @@ def ignore_add(pid, version, why=""):
     d = ignore_list()
     d[pid] = {"version": version, "why": why, "when": time.strftime("%Y-%m-%d")}
     os.makedirs(DATA, exist_ok=True)
-    json.dump(d, open(IGNORE, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    quiet.save_json(IGNORE, d, indent=1)
 
 
 def ignored(a):
@@ -126,7 +127,7 @@ class Updater:
         """Пропустить программу, которая сейчас скачивается/проверяется/ставится."""
         self.job["skip"] = True
         if self.proc and self.proc.poll() is None:
-            subprocess.run(["taskkill", "/PID", str(self.proc.pid), "/T", "/F"], capture_output=True, creationflags=NO_WINDOW)
+            quiet.run(["taskkill", "/PID", str(self.proc.pid), "/T", "/F"])
         if self.job.get("phase") == "elevated":
             with open(self.ctl, "w") as f:
                 f.write(word)
@@ -255,9 +256,10 @@ class Updater:
         code, out = self.run_cmd([mp, "-Scan", "-ScanType", "3", "-File", f, "-DisableRemediation"], 1800)
         if self.job.get("skip") or self.stopped():
             return
+        code = system.defender_code(code, out)
         if code == 2:
             return self.set(a, "held", "Microsoft Defender нашёл угрозу в установщике — не ставлю")
-        a["notes"].append("Defender: угроз нет" if code == 0 else f"Defender не проверил (код {code})")
+        a["notes"].append("Defender: угроз нет" if code == 0 else "Defender не смог проверить" if code == -2 else f"Defender не проверил (код {code})")
         key = self.ctx["config"]().get("virustotal_key")
         if key:
             self.emit("  сверяю с VirusTotal по хэшу (сам файл никуда не отправляется)…")

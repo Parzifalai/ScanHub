@@ -4,6 +4,37 @@
 
 The text of the newest version's section goes into the GitHub release description, and ScanHub shows it in the “Update ScanHub” window.
 
+## 2.6.0
+
+**False alarms**
+- An ordinary file is no longer shown as “Dangerous” because of a single mark in the CIRCL database. Such a mark proves nothing on its own, so it's now just a note.
+- If Defender couldn't check a file, ScanHub says so. It used to look like a detected threat.
+- When another antivirus (Kaspersky, ESET and others) protects the PC, Home no longer says “Protection is off”.
+
+**Keeping your data safe**
+- The duplicate finder no longer takes the same file seen through a link for a copy. Deleting such a “copy” used to erase the only file.
+- Removing empty folders doesn't follow links into other folders.
+- A registry key is deleted only if its copy was definitely saved. Each key now has its own copy.
+- Shortcuts with the same name no longer overwrite each other in the backup.
+- If a setting was only partly applied, “undo” stays available for it.
+- The ScanHub update checks all new files first. If the replacement fails or the PC shuts down, the previous version comes back.
+
+**On other computers**
+- Scanners also install when ScanHub is started from PowerShell 7. It used to say the file was signed by someone else.
+- On slow computers checks wait longer for Windows and don't all start at once.
+- HiJackThis+: if the author signed a build with an expired certificate, ScanHub explains it and doesn't install that build.
+
+**Speed and window**
+- An open idle window barely loads the CPU: about 12% of one core instead of 130%. The shield and the AI agent's orb move during a scan and under the mouse.
+- Fixed a window error on slow startup.
+- The ultra scan time is the same everywhere.
+- The English translation no longer changes file names.
+- The microphone and camera turn off even if you close the test before they start.
+
+**Security**
+- ScanHub's local server checks requests more strictly and doesn't serve its window to another user of the same PC.
+- Only ScanHub itself opens in the ScanHub window; other addresses open in your regular browser.
+
 ## 2.5.3
 
 **Fixes**

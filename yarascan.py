@@ -7,6 +7,7 @@
 """
 import hashlib
 import io
+import quiet
 import json
 import os
 import re
@@ -112,7 +113,7 @@ def update_rules(emit=print, package="core", token=None):
     os.replace(COMPILED + ".tmp", COMPILED)
     m = {"version": tag, "date": date, "package": package, "sha256": got, "rules": count,
          "elastic_files": el_files, "skipped": skipped[:30], "updated": datetime.now().isoformat(timespec="seconds")}
-    json.dump(m, open(META, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    quiet.save_json(META, m, indent=1)
     _cache.clear()
     emit(f"Готово: {count} правил за {time.time() - t0:.1f} с" + (f", пропущено файлов Elastic: {len(skipped)}" if skipped else ""))
     return m
