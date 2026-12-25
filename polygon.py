@@ -126,7 +126,13 @@ def run(path, name, kind, limit, stopped=lambda: False, neighbours=True, emit=la
     while True:
         res = _run(path, name, kind, limit, stopped, neighbours, emit, args, skip)
         rep, bad = res[0], res[0].get("detail", "")
-        if rep.get("reason") != "unimplemented_syscall" or not re.fullmatch(r"Nt\w{3,60}", bad) or bad in skip or len(skip) >= 12 or time.time() > end or stopped():
+        if rep.get("stop") == "break" and rep.get("reason") != "unimplemented_syscall" and len(rep.get("last", ())) == 3:
+            # эмулятор встал на одном вопросе к Windows: в следующий раз отвечаем на него «не поддерживается»
+            n, cls, count = rep["last"]
+            bad = f"{n}:{cls}" if n.startswith(("NtQueryInformation", "NtSetInformation")) else f"{n}#{count}"
+        elif rep.get("reason") != "unimplemented_syscall":
+            return res
+        if not re.fullmatch(r"Nt\w{3,60}([:#]\d{1,10})?", bad) or bad in skip or len(skip) >= 12 or time.time() > end or stopped():
             return res
         skip.append(bad)
 
@@ -200,7 +206,8 @@ def read_report(p):
         return {**num, "events": ev, "stop": str(r.get("stop", ""))[:20], "reason": str(r.get("reason", ""))[:60], "detail": str(r.get("detail", ""))[:200],
                 "error": str(r["error"])[:300] if r.get("error") else None,
                 "repeats": {str(k): v for k, v in r["repeats"].items() if isinstance(v, int)} if isinstance(r.get("repeats"), dict) else {},
-                "dumps": [x for x in r.get("dumps", ())[:40] if isinstance(x, dict)], "say": str(r.get("say", ""))[:3000]}
+                "dumps": [x for x in r.get("dumps", ())[:40] if isinstance(x, dict)], "say": str(r.get("say", ""))[:3000],
+                "last": r["last"] if isinstance(r.get("last"), list) and len(r["last"]) == 3 and isinstance(r["last"][0], str) and all(isinstance(x, int) for x in r["last"][1:]) else []}
     except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
         return None
 

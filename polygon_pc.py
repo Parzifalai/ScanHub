@@ -17,8 +17,8 @@ HOME = rf"C:\Users\{USER}"
 PCNAME = "DESKTOP-K7Q2M1A"
 SID = "S-1-5-21-1004336348-1177238915-682003330-1001"
 READ64 = winreg.KEY_READ | winreg.KEY_WOW64_64KEY
-VERSION = 4                                       # поменялось содержимое реестра — собрать заново
-SYSTEM_DIRS = ("System32", "SysWOW64", "Fonts", "Globalization", "WinSxS", "SystemResources", "Cursors", "Microsoft.NET", "assembly", "INF")
+VERSION = 5                                       # поменялось содержимое реестра — собрать заново
+SYSTEM_DIRS = ("System32", "SysWOW64", "Fonts", "Globalization", "WinSxS", "SystemResources", "Cursors", "Microsoft.NET", "assembly", "INF", "Registration")
 SYSTEM_FILES = ("explorer.exe", "notepad.exe", "WindowsShell.Manifest", "win.ini", "system.ini")
 ENV = {
     "ALLUSERSPROFILE": r"C:\ProgramData", "APPDATA": HOME + r"\AppData\Roaming", "CommonProgramFiles": r"C:\Program Files\Common Files",
@@ -140,7 +140,8 @@ def _system(h):
     for k, n in ((r"Control\Nls", 4), (sm, 0), (sm + r"\KnownDLLs", 0), (sm + r"\Memory Management", 0), (r"Control\ProductOptions", 0),
                  (r"Control\TimeZoneInformation", 0), (r"Control\Lsa", 0), (r"Control\Lsa\FipsAlgorithmPolicy", 0), (r"Control\SecurityProviders", 2),
                  (r"Control\Terminal Server", 0), (r"Control\Windows", 0), (r"Control\Keyboard Layouts", 1), (r"Control\Cryptography", 9),
-                 (r"Control\FileSystem", 0), (r"Services\WinSock2", 5), (r"Services\Winsock", 4), (r"Services\crypt32", 1)):
+                 (r"Control\FileSystem", 0), (r"Services\WinSock2", 5), (r"Services\Winsock", 4), (r"Services\crypt32", 1), (r"Control\NetworkProvider", 1), (r"Services\LanmanWorkstation\NetworkProvider", 0),
+                 (r"Services\RDPNP\NetworkProvider", 0), (r"Services\P9NP\NetworkProvider", 0), (r"Services\WebClient\NetworkProvider", 0)):
         _copy(winreg.HKEY_LOCAL_MACHINE, c + k, h, d + k, n)
     for name in ("PendingFileRenameOperations", "PendingFileRenameOperations2"):
         try:

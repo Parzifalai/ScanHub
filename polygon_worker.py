@@ -125,6 +125,9 @@ class Watch:
         self.last_sys = time.time()
         if self.pend:
             self.settle()
+        self.last_call = name, self.app.read_register(self.R.rdx) & 0xFFFFFFFF, self.cnt[name]
+        if self.skip_calls and (f"{name}:{self.last_call[1]}" in self.skip_calls or f"{name}#{self.last_call[2]}" in self.skip_calls):
+            return self.ret(0xC0000003 if "Information" in name else 0xC0000002)
         if name in self.skip_calls:                        # эмулятор его не знает: отвечаем «не поддерживается», и программа идёт дальше
             return self.ret(0 if name.startswith(("NtUser", "NtGdi")) else 0xC0000002)
         f = self.handlers.get(name)
@@ -723,7 +726,7 @@ class Watch:
         self.snapshot()
         st = app.process.exit_status
         res.update(sec=round(sec, 2), exit=None if st is None else st & 0xFFFFFFFF, stop=stop or ("exit" if st is not None else "break"),
-                   reason=str(app.last_stop_reason), detail=str(app.last_stop_detail)[:300], instructions=app.executed_instructions,
+                   reason=str(app.last_stop_reason), detail=str(app.last_stop_detail)[:300], last=list(getattr(self, "last_call", ())), instructions=app.executed_instructions,
                    calls=sum(self.cnt.values()), counts=dict(self.cnt.most_common(60)), events=self.ev, wow=self.wow,
                    dumps=[{k: d[k] for k in ("file", "kind", "size")} for d in self.dumps],
                    modules=[m[0] for m in self.mods][:200], say="".join(getattr(self, "say", ()))[:3000], errors={k: v for k, v in self.cnt.items() if k[0] == "!"},
