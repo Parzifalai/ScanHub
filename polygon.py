@@ -115,7 +115,7 @@ def _neighbours(path, guest_dir):
                 if len(out) >= 250:
                     break
             elif e.is_dir(follow_symlinks=False) and os.path.isfile(os.path.join(e.path, low + ".manifest")):      # так устроены Chrome и Edge
-                out += [(os.path.join(e.path, x), guest_dir + low + "/" + x.lower(), "ro") for x in os.listdir(e.path) if x.lower().endswith((".dll", ".manifest"))][:60]
+                out += [(os.path.join(e.path, x), guest_dir + x.lower(), "ro") for x in os.listdir(e.path) if x.lower().endswith((".dll", ".manifest"))][:60]
     except OSError:
         pass
     return out
@@ -123,10 +123,14 @@ def _neighbours(path, guest_dir):
 
 def run(path, name, kind, limit, stopped=lambda: False, neighbours=True, emit=lambda s: None, args=""):
     """Прогон; если эмулятор споткнулся о незнакомый вызов Windows — ещё раз, уже без него. → (отчёт, приманки, диск, снимки памяти)"""
-    skip, end = [], time.time() + limit * 1.5
+    skip, parts, end = [], [], time.time() + limit * 1.5
     while True:
-        res = _run(path, name, kind, limit, stopped, neighbours, emit, args, skip)
+        res = _run(path, name, kind, limit, stopped, neighbours, emit, args, skip, parts)
         rep, bad = res[0], res[0].get("detail", "")
+        need = re.search(r"side-by-side assembly: ([\w.\-]{1,80}), version=([\d.]{1,40})", rep.get("error") or "")
+        if need and need.groups() not in parts and len(parts) < 4 and not stopped():
+            parts.append(need.groups())                    # программа требует описание своей библиотеки: составляем его сами
+            continue
         if rep.get("stop") == "break" and rep.get("reason") != "unimplemented_syscall" and len(rep.get("last", ())) == 3:
             # эмулятор встал на одном вопросе к Windows: в следующий раз отвечаем на него «не поддерживается»
             n, cls, count = rep["last"]
@@ -149,7 +153,7 @@ def silent_args(path):
     return ""
 
 
-def _run(path, name, kind, limit, stopped, neighbours, emit, args, skip):
+def _run(path, name, kind, limit, stopped, neighbours, emit, args, skip, parts=()):
     tpl = pc.template(_base(), emit)
     d = tempfile.mkdtemp(prefix="run_", dir=BASE)
     try:
@@ -167,6 +171,16 @@ def _run(path, name, kind, limit, stopped, neighbours, emit, args, skip):
         job = {"pkg": pkg_dir(), "sample": sample, "name": low, "guest": gdir + low, "root": root, "out": out, "env": pc.ENV, "cwd": gdir,
                "limit": limit, "decoys": list(decoys), "mounts": pc.mounts() + (_neighbours(path, gdir) if neighbours else [])}
         job["skip"] = skip
+        for i, (n, ver) in enumerate(parts):
+            with open(path, "rb") as f:
+                head = f.read(4096)
+            pe = int.from_bytes(head[60:64], "little")
+            f = os.path.join(d, f"part{i}.manifest")
+            with open(f, "w", encoding="utf-8") as h:
+                h.write('<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><assemblyIdentity type="win32" '
+                        f'name="{n}" version="{ver}" processorArchitecture="{"x86" if head[pe + 4:pe + 6] == bytes((0x4C, 1)) else "amd64"}"/></assembly>')
+            g = gdir + n.lower() + ".manifest"
+            job["mounts"] = [m for m in job["mounts"] if m[1] != g] + [(f, g, "ro")]
         if args:
             job["command_line"] = "\"" + gdir.replace("/", "\\") + low + "\" " + args
         host = HOSTS.get(os.path.splitext(low)[1]) if kind == "script" else None

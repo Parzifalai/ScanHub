@@ -5353,6 +5353,7 @@
 "Скрипт": "A script",
 "Скрипт запускает добычу криптовалюты (в нём адрес пула)": "The script starts cryptocurrency mining (it contains a pool address)",
 "Скрипт из папки пользователя запускается скрытно": "A script from the user folder starts quietly",
+"Скрипт не доработал до конца, поэтому главное здесь — разбор его текста.": "The script didn't run to the end, so what matters here is the analysis of its text.",
 "Скрипт отключает защиту Windows или добавляет исключения": "The script turns off Windows protection or adds exclusions",
 "Скрипт прячет своё окно": "The script hides its window",
 "Скрипт с подозрительными аргументами": "A script with suspicious arguments",
