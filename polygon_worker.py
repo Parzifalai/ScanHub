@@ -340,7 +340,8 @@ class Watch:
         if low.startswith("\\connect"):                       # окно консоли
             return
         write = acc & 0x50000116
-        if write and re.search(r"physicaldrive\d|\\device\\harddisk\d+\\(?:dr|partition0)|^(?:\\\\\.\\)?(?:[a-z]:|volume\{[^\\]*)$", low):
+        if (write and re.search(r"physicaldrive\d|\\device\\harddisk\d+\\(?:dr|partition0)", low)
+                or acc & 0x50000006 and re.search(r"^(?:\\\\\.\\)?(?:[a-z]:|volume\{[^\\]*)$", low)):      # chkdsk просит у тома только «свойства»: это не запись
             self.note("raw_disk", p)
         if write and low.startswith(("\\device", "\\\\.\\", "\\pipe")):
             self.note("device", p)

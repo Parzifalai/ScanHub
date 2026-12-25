@@ -560,7 +560,6 @@
 "certutil/bitsadmin/msiexec/regsvr32 + адрес",
 "check: [\"Что это за файл и откуда он?\", \"Можно ли его запускать?\", \"Что значит эта тревога?\", \"Как удалить его безопасно?\"]",
 "deep: [\"С чего начать?\", \"Что из найденного важно?\", \"Что можно не трогать?\", \"Как убрать находку?\"]",
-"denied|отказано",
 "document.body.classList.add(\"ai-open\");               // на широком экране панель стоит рядом и не закрывает страницу",
 "document.documentElement.style.setProperty(\"--hdr-h\", (document.querySelector(\"header\")?.offsetHeight || 57) + \"px\");   // под шапкой с кнопками окна",
 "else AI.msgs.push({role: \"error\", content: \"Агент не ответил: \" + (j.error || \"ошибка\")})",
