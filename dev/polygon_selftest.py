@@ -7,6 +7,7 @@ import base64
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -70,6 +71,75 @@ def judge_tests():
     L = []
     check("не заработал — «не удалось проверить», а не «чисто»", J.conclude(c, ["none"], L.append, 1)[1][0] == "unknown")
     check("слова «безопасен» в хорошем итоге нет", "Плохого не увидел" == J.conclude(c, ["full"], L.append, 1)[1][1])
+
+
+def make_ole(streams):
+    """Маленький файл OLE: каждый поток не короче 4096 байт, чтобы обойтись без мини-потоков."""
+    S, secs, ents = 512, [], []
+    for n, b in streams.items():
+        b = b.ljust(4096, b"\0")
+        ents.append((n, 2, len(secs), len(b)))
+        k = (len(b) + S - 1) // S
+        for i in range(k):
+            secs.append((b[i * S:(i + 1) * S].ljust(S, b"\0"), len(secs) + 1 if i < k - 1 else 0xFFFFFFFE))
+    d = b""
+    for n, t, start, size in [("Root Entry", 5, 0xFFFFFFFE, 0)] + ents:
+        u = n.encode("utf-16le") + b"\0\0"
+        d += u.ljust(64, b"\0") + struct.pack("<HBB", len(u), t, 1) + b"\xff" * 12 + b"\0" * 36 + struct.pack("<IQ", start, size)
+    first = len(secs)
+    d = d.ljust((len(d) + S - 1) // S * S, b"\0")
+    for i in range(0, len(d), S):
+        secs.append((d[i:i + S], len(secs) + 1 if i + S < len(d) else 0xFFFFFFFE))
+    fat = [x[1] for x in secs] + [0xFFFFFFFD]
+    head = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\0" * 16 + struct.pack("<HHHHH", 62, 3, 0xFFFE, 9, 6) + b"\0" * 6
+    head += struct.pack("<IIIIIIIII", 0, 1, first, 0, 4096, 0xFFFFFFFE, 0, 0xFFFFFFFE, 0) + struct.pack("<I", len(secs)) + b"\xff" * 432
+    return head + b"".join(x[0] for x in secs) + struct.pack("<128I", *fat, *[0xFFFFFFFF] * (128 - len(fat)))
+
+
+def squeeze(t):
+    """Макрос в том виде, в каком он лежит в документе: кусок без повторов, только признаки «дальше обычные буквы»."""
+    b = b"".join(b"\0" + t[i:i + 8] for i in range(0, len(t), 8))
+    return b"\1" + struct.pack("<H", 0xB000 | len(b) - 1) + b
+
+
+def inside_tests():
+    tar = os.path.join(os.environ["SystemRoot"], "System32", "tar.exe")
+    with tempfile.TemporaryDirectory() as d:
+        src = os.path.join(d, "src")
+        os.makedirs(src)
+        with open(os.path.join(src, "hello.bat"), "w") as f:
+            f.write("@echo off\necho hi\n")
+        with open(os.path.join(src, "readme.txt"), "w") as f:
+            f.write("просто текст")
+        for ext, form, more in (("zip", "zip", []), ("7z", "7zip", []), ("iso", "iso9660", []), ("tar", "ustar", []),
+                                ("zip", "zip", ["--options", "zip:encryption=aes256", "--passphrase", "infected"])):
+            p = os.path.join(d, ("p." if more else "a.") + ext)
+            r = subprocess.run([tar, "-cf", p, "--format", form, *more, "-C", src, "."], capture_output=True)
+            if r.returncode:
+                print("  пропуск: этот Windows не умеет создавать", form)
+                continue
+            got = [os.path.basename(x) for x in P.unpack(p, os.path.basename(p), d)[1]]
+            check(f"вскрывается {ext}{' с паролем' if more else ''}", got == ["hello.bat"], got)
+        txt = b'Attribute VB_Name = "M"\r\nSub AutoOpen()\r\nx = Shell("calc.exe", 0)\r\nEnd Sub\r\n'
+        quiet = b'Attribute VB_Name = "M"\r\nSub Total()\r\nRange("A1").Value = 5\r\nEnd Sub\r\n'
+        for name, body, want in (("макрос, который сам запускает программу", txt, "suspicious"), ("обычный макрос с расчётом", quiet, "clean")):
+            p = os.path.join(d, "doc.doc")
+            with open(p, "wb") as f:
+                f.write(make_ole({"VBA": b"", "Module1": b"\7" * 40 + squeeze(body)}))
+            L = []
+            v = P._analyze(p, L.append, lambda: False, False, lambda s: None)[1][0]
+            check(name, v == want, f"{v} {L}")
+        for name, cmd, depth, notes, want in (
+                ("ярлык под видом документа", "C:\\Windows\\System32\\cmd.exe /c echo hi", 0, ["minimized"], "suspicious"),
+                ("ярлык в архиве запускает скрипт", "C:\\Windows\\System32\\wscript.exe a.js", 1, [], "suspicious"),
+                ("обычный ярлык программы", "C:\\Program Files\\App\\app.exe", 0, [], "clean"),
+                ("ярлык командной строки разработчика", "C:\\Windows\\System32\\cmd.exe /k vcvars64.bat", 1, [], "clean")):
+            c = J.Case()
+            J.contents(c, "a.lnk", [("link", cmd)], notes, depth, lambda s: None)
+            check(name, c.verdict()[0] == want, c.acts)
+        with open(os.path.join(d, "bad.7z"), "wb") as f:
+            f.write(b"7z\xbc\xaf\x27\x1c" + os.urandom(5000))
+        check("битый архив не ломает проверку", P._analyze(os.path.join(d, "bad.7z"), lambda s: None, lambda: False, False, lambda s: None)[1][0] == "unknown")
 
 
 def script_tests():
@@ -168,6 +238,7 @@ def sims(folder):
 if __name__ == "__main__":
     judge_tests()
     script_tests()
+    inside_tests()
     report_tests()
     box_tests()
     pc_tests()

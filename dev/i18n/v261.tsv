@@ -139,3 +139,15 @@ Windows не отпустила файлы поддельного ПК	Windows d
 Не удалось скачать	Could not download
 Часть команд в скрипте была спрятана, но их удалось прочитать.	Some commands in the script were hidden, but they could still be read.
 отключала восстановление Windows при сбое загрузки	turned off Windows recovery after a failed startup
+ярлык тайком запускает команду, а не открывает файл	the shortcut secretly runs a command instead of opening a file
+макрос в документе сам запускает команды, как только его откроют	a macro in the document runs commands by itself as soon as it is opened
+документ при открытии подгружает шаблон из интернета	the document loads a template from the internet when opened
+Часть содержимого закрыта паролем, внутрь не попасть.	Part of the contents is locked with a password and could not be opened.
+Содержимое не открылось: формат незнаком или файл повреждён.	The contents could not be opened: unknown format or damaged file.
+Содержимое прочиталось не до конца.	The contents could only be read partially.
+Внутри слишком много файлов, взял не все.	Too many files inside, not all were taken.
+Команда в ярлыке спрятана за сотнями пробелов.	The command in the shortcut is hidden behind hundreds of spaces.
+Ярлык открывает окно свёрнутым, чтобы его не заметили.	The shortcut opens its window minimized so that nobody notices it.
+Слишком глубокая вложенность, дальше не разбираю.	Nested too deeply, not looking any further.
+Макросов и программ внутри нет.	There are no macros or programs inside.
+Программ и скриптов внутри нет, запускать нечего.	There are no programs or scripts inside, nothing to run.

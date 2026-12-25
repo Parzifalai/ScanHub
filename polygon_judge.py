@@ -11,7 +11,7 @@ import system
 import yarascan
 
 SHORT, LONG = 60, 180                                     # пределы прогона, секунды
-SCRIPTS = (".ps1", ".psm1", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".hta")
+SCRIPTS = (".ps1", ".psm1", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".hta", ".vba")
 DOC_EXT = r"(?:pdf|docx?|xlsx?|pptx?|jpe?g|png|gif|txt|mp3|mp4|avi|zip|rar|rtf|csv)"
 
 # код: (вес, вид, группа, фраза, приём по ATT&CK). Вид: decisive — решает сам, core — серьёзный, mod — только усиливает
@@ -36,6 +36,9 @@ A = {
     "FAKE_NAME": (60, "core", "masq", "настоящий тип файла спрятан за вторым расширением", "T1036"),
     "LOADER": (40, "core", "load", "скачала программу из интернета и сразу её запустила", "T1105"),
     "HIDDEN_RUN": (40, "core", "load", "выложила программу во временную папку и запустила её", "T1204"),
+    "LINK_RUN": (45, "core", "load", "ярлык тайком запускает команду, а не открывает файл", "T1204"),
+    "MACRO_RUN": (50, "core", "load", "макрос в документе сам запускает команды, как только его откроют", "T1204"),
+    "TEMPLATE": (40, "core", "load", "документ при открытии подгружает шаблон из интернета", "T1221"),
     "KEYLOG": (45, "core", "spy", "следит за нажатиями клавиш и что-то отправляет в интернет", "T1056"),
     "DRIVER": (40, "core", "defense", "пыталась загрузить драйвер в ядро Windows", "T1068"),
     "CRITICAL": (60, "core", "defense", "сделала так, чтобы при её закрытии Windows падала", "T1499"),
@@ -104,8 +107,16 @@ def kind_of(path):
             if sub not in (2, 3):
                 return "foreign", "драйвер или часть системы, а не обычная программа"
             return ("dll", "библиотека") if flags & 0x2000 else ("exe", "программа, " + ("64 бита" if mach == 0x8664 else "32 бита"))
-    if head[:4] == b"PK\3\4":
-        return "zip", "архив или документ"
+        f.seek(0x8001)
+        iso = f.read(5) == b"CD001"
+    low = path.lower()
+    if head[:8] == b"\x4c\0\0\0\1\x14\2\0":
+        return "link", "ярлык"
+    if head[:8] == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
+        return "zip", "установщик MSI" if low.endswith((".msi", ".msp")) else "документ старого вида"
+    if iso or head[:4] in (b"PK\3\4", b"Rar!", b"MSCF") or head[:6] == b"7z\xbc\xaf\x27\x1c" or head[257:262] == b"ustar" \
+            or head[:2] == b"\x1f\x8b" and low.endswith((".gz", ".tgz")):
+        return "zip", "образ диска" if iso else "архив или документ"
     if path.lower().endswith(SCRIPTS):
         return "script", "скрипт"
     return "other", "не программа"
@@ -243,9 +254,9 @@ def passport(case, path, name, emit, main=True):
     emit(f"Файл: {name} — {about}, " + (f"{size / 1048576:.1f} МБ" if size > 100000 else f"{size / 1024:.0f} КБ"))
     if re.search(r"[\u202a-\u202e\u2066-\u2069]", name):
         case.add("FAKE_NAME", "в имени спрятан знак, который переворачивает буквы")
-    if kind in ("exe", "script") and re.search(r"\." + DOC_EXT + r"[\s_]*\.[a-z0-9]{2,4}$", name, re.I):
+    if kind in ("exe", "script", "link") and re.search(r"\." + DOC_EXT + r"[\s_]*\.[a-z0-9]{2,4}$", name, re.I):
         case.add("FAKE_NAME", name)
-    if kind in ("exe", "dll"):
+    if kind in ("exe", "dll") or name.lower().endswith(".msi"):
         s = system.signatures([path]).get(path, {})
         if s.get("status") == "Valid":
             trusted = True
@@ -258,6 +269,7 @@ def passport(case, path, name, emit, main=True):
         else:
             case.add("UNSIGNED")
             emit("Подписи издателя нет.")
+    if kind in ("exe", "dll"):
         for code, ev in hunter.masquerade_signals(name, path):
             case.add(code, ev)
         for code, ev in hunter.fp_signals(hunter.fingerprint_file(path), path):
@@ -273,7 +285,10 @@ def passport(case, path, name, emit, main=True):
         yara_hits(case, data, name, "YARA_FILE", trusted)
         if kind == "script":
             told = False
-            for i, t in enumerate(text_layers(data[:4 << 20])):
+            layers = text_layers(data[:4 << 20])
+            if name.lower().endswith(".vba") and AUTO_RE.search(layers[0]) and (m := next(filter(None, map(MACRO_RE.search, layers)), None)):
+                case.add("MACRO_RUN", m.group(0)[:80])
+            for i, t in enumerate(layers):
                 known = len(case.acts)
                 for code, ev in hunter.script_signals(t):
                     if code != "SCR_DEFENDER":
@@ -285,6 +300,28 @@ def passport(case, path, name, emit, main=True):
                     told = True
                     emit("Часть команд в скрипте была спрятана, но их удалось прочитать.")
     return kind, trusted
+
+
+AUTO_RE = re.compile(r"\bsub\s+(?:auto_?(?:open|exec|close|new)|(?:document|workbook)_(?:open|close|activate|beforeclose)|\w+_(?:layout|gotfocus|mousemove))\b", re.I)
+MACRO_RE = re.compile(r"\bshell\s*[(\"]|\bshell\s+\w|createobject\s*\([^\n)]{0,60}(?:wscript|shell|xmlhttp|adodb|winhttp)|urldownloadtofile|getobject\s*\([^\n)]{0,20}winmgmts"
+                      r"|virtualalloc|rtlmovememory|createthread|powershell|mshta|callbyname", re.I)
+LINK_HOSTS = {"powershell", "pwsh", "cmd", "mshta", "wscript", "cscript", "rundll32", "regsvr32", "certutil", "bitsadmin", "forfiles", "conhost", "curl", "wmic", "ssh", "pcalua"}
+OPEN_RE = re.compile(r"\s/k\b|\s-noe(?:x|xi|xit)?\b|\s\"?[a-z]:\\program files", re.I)          # окно остаётся открытым или запускается установленная программа: так устроены честные ярлыки
+
+
+def contents(case, name, cmds, notes, depth, emit):
+    """Команды, найденные без запуска: в ярлыке, в установщике, ссылка на чужой шаблон в документе."""
+    for kind, cmd in cmds:
+        if kind == "template":
+            if not re.match(r"https?://[^/]*\.(?:sharepoint\.com|office\.com|microsoft\.com)/", cmd, re.I):
+                case.add("TEMPLATE", cmd[:160])
+            continue
+        judge_command(case, cmd)
+        if kind == "link":
+            emit("Ярлык запускает: " + cmd[:300])
+            sly = "hidden_args" in notes or "minimized" in notes or hunter.HIDDEN_RE.search(cmd) or re.search(r"\." + DOC_EXT + r"\.lnk$", name, re.I)
+            if hunter.base_name(hunter.exe_from_command(cmd)) in LINK_HOSTS and (sly or depth) and not OPEN_RE.search(cmd):
+                case.add("LINK_RUN", cmd[:160])
 
 
 # ------------------------------------------------------------------ поступки
