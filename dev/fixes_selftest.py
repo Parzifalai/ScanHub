@@ -219,6 +219,20 @@ def t_update():
     check("обновление: обрыв оставил смесь файлов", _state(root) != OLD)
     check("обновление: следующий запуск вернул прежнюю версию", quiet.recover_update(root) and _state(root) == OLD, _state(root))
     check("обновление: второй раз возвращать нечего", quiet.recover_update(root) is False)
+    # обрыв, после которого новые модули не загружаются: прежние должны вернуться раньше, чем ScanHub начнёт их загружать
+    root = os.path.join(T, "u5")
+    os.makedirs(os.path.join(root, "data", "update", "old"))
+    for f in ("scanhub.py", "quiet.py"):
+        shutil.copy2(os.path.join(ROOT_DIR, f), root)
+    mk("u5", "atomtraits.py", data=b"def broken(")
+    mk("u5", "data", "update", "old", "atomtraits.py", data=b"ok = 1")
+    mk("u5", "data", "update", "swap.json", data=json.dumps({"pid": 0, "files": ["atomtraits.py"]}).encode())
+    r = subprocess.run([sys.executable, "-I", os.path.join(root, "scanhub.py")], capture_output=True, timeout=60)
+    check("обновление: смесь файлов чинится до загрузки модулей", r.returncode == 0 and open(os.path.join(root, "atomtraits.py"), "rb").read() == b"ok = 1", r.stderr[-300:])
+    mk("u5", "data", "update", "swap.json", data=json.dumps({"pid": 0, "files": ["atomtraits.py"]}).encode())
+    undo, quiet._undo = quiet._undo, lambda *a: ["atomtraits.py"]
+    check("обновление: вернулось не всё — без вечного перезапуска, копия цела", quiet.recover_update(root) is False and os.path.exists(os.path.join(root, "data", "update", "swap.json")))
+    quiet._undo = undo
     root, work, files = _update_case("u4")
     exe = os.path.join(root, "a.py")
     import ctypes

@@ -605,8 +605,7 @@ def watch_set(enable):
     if enable:
         pyw = sys.executable.replace("python.exe", "pythonw.exe")
         tr = f'"{pyw}" "{os.path.join(ROOT, "scanhub.py")}" --watch-once'
-        r = subprocess.run(["schtasks", "/Create", "/TN", WATCH_TASK, "/SC", "MINUTE", "/MO", "15", "/TR", tr, "/F"],
-                           capture_output=True, creationflags=NO_WINDOW)
+        r = quiet.run(["schtasks", "/Create", "/TN", WATCH_TASK, "/SC", "MINUTE", "/MO", "15", "/TR", tr, "/F"])
     else:
         r = quiet.run(["schtasks", "/Delete", "/TN", WATCH_TASK, "/F"])
     if r.returncode:
@@ -727,8 +726,7 @@ def _mem():
 def memclean_installed():
     if not os.path.exists(MEMCLEAN_SCRIPT):
         return False
-    return subprocess.run(["schtasks", "/Query", "/TN", MEMCLEAN_TASK], capture_output=True,
-                          creationflags=NO_WINDOW).returncode == 0
+    return quiet.run(["schtasks", "/Query", "/TN", MEMCLEAN_TASK]).returncode == 0
 
 
 def mem_quick():

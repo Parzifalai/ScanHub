@@ -95,7 +95,7 @@ def swap_files(root, work, files, tell=lambda n: None):
 
 
 def recover_update(root):
-    """Обновление оборвалось посреди замены файлов — вернуть прежние. Возвращает True, если что-то возвращалось."""
+    """Обновление оборвалось посреди замены файлов — вернуть прежние. Возвращает True, если прежняя версия вернулась целиком."""
     work = os.path.join(root, "data", "update")
     note = os.path.join(work, "swap.json")
     try:
@@ -109,6 +109,7 @@ def recover_update(root):
             return False                               # замена идёт прямо сейчас
     except Exception:
         pass
-    if not _undo(root, work, d["files"]):
-        os.remove(note)
+    if _undo(root, work, d["files"]):
+        return False                                   # вернулось не всё: копия цела, повторим при следующем запуске
+    os.remove(note)
     return True

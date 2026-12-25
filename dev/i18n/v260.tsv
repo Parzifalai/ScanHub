@@ -31,3 +31,4 @@ Windows не смогла проверить цифровую подпись ф�
 программа будет отложена и не будет установлена	the program is put on hold and not installed
 прошлое обновление оборвалось — вернул прежнюю версию	the last update was interrupted, the previous version is back
 файл есть в базе известных, там стоит отметка «вредоносный» — одна она ничего не доказывает	the file is in the known-files database and has a “malicious” mark there, which proves nothing on its own
+прошлое обновление ещё не убрано до конца — перезапусти компьютер и попробуй снова	the previous update isn't cleaned up yet: restart the computer and try again

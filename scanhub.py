@@ -32,7 +32,20 @@ if sys.version_info < MIN_PY or sys.platform != "win32":
         ctypes.windll.user32.MessageBoxW(None, msg, "ScanHub", 0x10)
     sys.exit(msg)
 
-import quiet  # noqa: F401  — раньше остальных: чистит окружение для Windows PowerShell
+import os
+
+# модули приложения — только из его папки (процесс администратора запускается с -I: без текущей папки и переменных PYTHON*)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import quiet  # noqa: E402  — раньше остальных: чистит окружение для Windows PowerShell
+
+if __name__ == "__main__" and quiet.recover_update(os.path.dirname(os.path.abspath(__file__))):
+    # Прошлое обновление оборвалось, прежние файлы вернулись. Перезапускаемся до загрузки остальных модулей:
+    # старые и новые файлы вперемешку могли бы и не загрузиться
+    import subprocess
+    subprocess.Popen([sys.executable, os.path.abspath(__file__), *sys.argv[1:]], close_fds=True, creationflags=0x08000000)
+    sys.exit(0)
+
 import fnmatch
 import glob
 import hashlib
@@ -57,9 +70,6 @@ import webbrowser
 import zipfile
 from datetime import datetime
 from email.utils import parsedate_to_datetime
-
-# модули приложения — только из его папки (процесс администратора запускается с -I: без текущей папки и переменных PYTHON*)
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import atomtraits
 import hwcheck
@@ -1196,6 +1206,8 @@ def self_update_apply():
         raise RuntimeError("архив выпуска слишком большой")
     up = os.path.join(DATA, "update")
     quiet.recover_update(ROOT)
+    if os.path.exists(os.path.join(up, "swap.json")):       # прежние файлы ещё не вернулись — их копию стирать нельзя
+        raise RuntimeError("прошлое обновление ещё не убрано до конца — перезапусти компьютер и попробуй снова")
     shutil.rmtree(up, ignore_errors=True)
     os.makedirs(up, exist_ok=True)
     zpath = os.path.join(up, "update.zip")
@@ -1327,8 +1339,7 @@ def stop_job(jid):
     if job and job["status"] == "running":
         job["stop"] = True
     if job and job.get("pid") and job["status"] == "running":
-        subprocess.run(["taskkill", "/PID", str(job["pid"]), "/T", "/F"], capture_output=True,
-                       creationflags=NO_WINDOW)
+        quiet.run(["taskkill", "/PID", str(job["pid"]), "/T", "/F"], 30)
 
 
 # ---------------------------------------------------------------- системная информация
@@ -4207,10 +4218,6 @@ def main():
                     install(tid, lambda s: None)
                 except Exception as e:
                     print(f"  ошибка: {e}")
-        return
-    if quiet.recover_update(ROOT):             # прошлое обновление оборвалось — прежние файлы вернулись, запускаемся уже с ними
-        report.record("обновление ScanHub", RuntimeError("прошлое обновление оборвалось — вернул прежнюю версию"))
-        subprocess.Popen([sys.executable, os.path.join(ROOT, "scanhub.py")], cwd=ROOT, close_fds=True, creationflags=NO_WINDOW)
         return
     for old in glob.glob(os.path.join(ROOT, "*.old")):      # отодвинутый при обновлении ScanHub.exe
         try:
