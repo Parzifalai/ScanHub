@@ -151,3 +151,8 @@ Windows не отпустила файлы поддельного ПК	Windows d
 Слишком глубокая вложенность, дальше не разбираю.	Nested too deeply, not looking any further.
 Макросов и программ внутри нет.	There are no macros or programs inside.
 Программ и скриптов внутри нет, запускать нечего.	There are no programs or scripts inside, nothing to run.
+Внутри:	Inside:
+Ярлык запускает:	The shortcut runs:
+документ старого вида	old-format document
+образ диска	disk image
+установщик MSI	MSI installer
