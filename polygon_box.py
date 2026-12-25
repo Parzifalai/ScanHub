@@ -1,7 +1,8 @@
 """Клетка для наблюдателя «Полигона»: отдельный процесс с низким уровнем доверия и жёсткими пределами.
 
 Файл и так живёт только внутри эмулятора. Клетка нужна на случай ошибки в самом эмуляторе: процесс не может писать никуда,
-кроме своей временной папки, запускать другие программы, занять всю память или пережить ScanHub.
+кроме своей временной папки, запускать другие программы, занять всю память или пережить ScanHub. На Windows 8 и новее это ещё и
+AppContainer: документы и пароли хозяина ПК ему не прочитать, в интернет не выйти.
 Прав администратора не требует.
 """
 import ctypes
@@ -35,6 +36,14 @@ class EXT(ctypes.Structure):
                 ("pj", ctypes.c_size_t)]
 
 
+class SIEX(ctypes.Structure):
+    _fields_ = [("si", SI), ("attrs", ctypes.c_void_p)]
+
+
+class CAPS(ctypes.Structure):
+    _fields_ = [("sid", ctypes.c_void_p), ("caps", ctypes.c_void_p), ("n", w.DWORD), ("r", w.DWORD)]
+
+
 class SIDATTR(ctypes.Structure):
     _fields_ = [("sid", ctypes.c_void_p), ("attr", w.DWORD)]
 
@@ -60,9 +69,69 @@ def _need(ok, what):
         raise OSError(f"{what}: {ctypes.WinError(ctypes.get_last_error())}")
 
 
+CAGE = "ScanHub.Polygon"
+ICACLS = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "icacls.exe")      # полный путь: рядом с проверяемым файлом может лежать чужой icacls
+HOME = os.path.dirname(os.path.abspath(__file__))
+
+
+def _sid():
+    """Номер клетки: выводится из её имени."""
+    p = ctypes.c_void_p()
+    f = ctypes.WinDLL("userenv").DeriveAppContainerSidFromAppContainerName
+    f.argtypes, f.restype = [w.LPCWSTR, ctypes.POINTER(ctypes.c_void_p)], ctypes.c_long
+    if f(CAGE, ctypes.byref(p)):
+        raise OSError("клетка недоступна")
+    return p
+
+
+def sid_text():
+    p, s = _sid(), w.LPWSTR()
+    f = adv.ConvertSidToStringSidW
+    f.argtypes = [ctypes.c_void_p, ctypes.POINTER(w.LPWSTR)]
+    _need(f(p, ctypes.byref(s)), "номер клетки")
+    out = s.value
+    k32.LocalFree(ctypes.cast(s, ctypes.c_void_p))
+    adv.FreeSid.argtypes = [ctypes.c_void_p]
+    adv.FreeSid(p)
+    return out
+
+
+def forget():
+    """Убрать запись о клетке из Windows: при удалении ScanHub."""
+    try:
+        ctypes.WinDLL("userenv").DeleteAppContainerProfile(ctypes.c_wchar_p(CAGE))
+    except (OSError, AttributeError):
+        pass
+
+
+_open = set()
+
+
+def let(path, write=False):
+    """Пустить клетку в папку или файл: иначе она не видит вообще ничего, кроме системных библиотек."""
+    if path in _open:
+        return
+    real = os.path.normcase(os.path.realpath(path))
+    if not write and not real.startswith(os.path.normcase(os.path.realpath(HOME)) + os.sep):
+        if "POLYGON_LET" in os.environ:                    # облачная проверка: там Python стоит отдельно
+            pass
+        else:
+            raise OSError("права меняем только внутри папки ScanHub")
+    mark = ("(OI)(CI)" if os.path.isdir(path) else "") + ("(M)" if write else "(RX)")
+    r = subprocess.run([ICACLS, path, "/grant", f"*{sid_text()}:{mark}", "/q"], capture_output=True, creationflags=0x08000000)
+    if r.returncode:
+        raise OSError("не удалось открыть папку для клетки")
+    if not write:
+        _open.add(path)
+
+
 def low_dir(path):
     """Разрешить процессу с низким уровнем доверия писать в эту папку."""
-    r = subprocess.run(["icacls", path, "/setintegritylevel", "(OI)(CI)L"], capture_output=True, creationflags=0x08000000)
+    try:
+        let(path, True)
+    except (OSError, AttributeError):
+        pass                                               # Windows без AppContainer: останется клетка попроще
+    r = subprocess.run([ICACLS, path, "/setintegritylevel", "(OI)(CI)L"], capture_output=True, creationflags=0x08000000)
     if r.returncode:
         raise OSError("не удалось подготовить временную папку")
 
@@ -82,8 +151,47 @@ def _token():
     return new
 
 
-def run(args, cwd, env, limit, stopped=lambda: False):
-    """Запустить и дождаться. → (код или None, если остановили снаружи). Если клетку собрать нельзя — исключение, без неё не запускаем."""
+def _spawn(tok, args, cmd, block, cwd, pi, reads):
+    """Запуск в AppContainer. False — здесь так нельзя, и нужен старый способ."""
+    sid = attrs = None
+    try:
+        for p in reads:
+            let(p)
+        sid, old = _sid(), ctypes.c_void_p()
+        make = ctypes.WinDLL("userenv").CreateAppContainerProfile
+        make.argtypes, make.restype = [w.LPCWSTR] * 3 + [ctypes.c_void_p, w.DWORD, ctypes.POINTER(ctypes.c_void_p)], ctypes.c_uint32
+        if make(CAGE, CAGE, "ScanHub", None, 0, ctypes.byref(old)) not in (0, 0x800700B7):      # второе — «уже есть»
+            return False
+        size = ctypes.c_size_t()
+        k32.InitializeProcThreadAttributeList(None, 1, 0, ctypes.byref(size))
+        attrs = ctypes.create_string_buffer(size.value)
+        if not k32.InitializeProcThreadAttributeList(attrs, 1, 0, ctypes.byref(size)):
+            return False
+        caps = CAPS(sid, None, 0, 0)                       # ни одного разрешения: ни сети, ни документов, ни устройств
+        k32.UpdateProcThreadAttribute.argtypes = [ctypes.c_void_p, w.DWORD, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_void_p]
+        if not k32.UpdateProcThreadAttribute(attrs, 0, 0x20009, ctypes.byref(caps), ctypes.sizeof(caps), None, None):
+            return False
+        x = SIEX()
+        x.si.cb, x.attrs = ctypes.sizeof(x), ctypes.addressof(attrs)
+        return bool(adv.CreateProcessAsUserW(tok, args[0], cmd, None, None, False, 0x4 | 0x400 | 0x08000000 | 0x4000 | 0x80000, block, cwd,
+                                             ctypes.cast(ctypes.byref(x), ctypes.POINTER(SI)), ctypes.byref(pi)))
+    except (OSError, AttributeError):
+        return False
+    finally:
+        if attrs is not None:
+            k32.DeleteProcThreadAttributeList(attrs)
+        if sid:
+            adv.FreeSid.argtypes = [ctypes.c_void_p]
+            adv.FreeSid(sid)
+
+
+last = {"container": False}                                # каким способом запустили в последний раз: для проверки
+
+
+def run(args, cwd, env, limit, stopped=lambda: False, reads=()):
+    """Запустить и дождаться. → (код или None, если остановили снаружи). Если клетку собрать нельзя — исключение, без неё не запускаем.
+
+    reads — что клетке можно читать, кроме рабочей папки: Python, эмулятор, сам наблюдатель."""
     tok, job, pi = _token(), None, PI()
     try:
         job = k32.CreateJobObjectW(None, None)
@@ -98,8 +206,13 @@ def run(args, cwd, env, limit, stopped=lambda: False):
         si.cb = ctypes.sizeof(si)
         block = ctypes.create_unicode_buffer("".join(f"{k}={v}\0" for k, v in sorted(env.items(), key=lambda t: t[0].upper())) + "\0")
         cmd = ctypes.create_unicode_buffer(subprocess.list2cmdline(args))
-        _need(adv.CreateProcessAsUserW(tok, args[0], cmd, None, None, False, 0x4 | 0x400 | 0x08000000 | 0x4000, block, cwd,
-                                       ctypes.byref(si), ctypes.byref(pi)), "запуск наблюдателя")
+        last["container"] = _spawn(tok, args, cmd, block, cwd, pi, [os.path.dirname(os.path.abspath(args[0])), *reads])
+        if not last["container"]:
+            for p in (cwd, *reads):                        # с правом для полной клетки старый способ эти папки не видит
+                subprocess.run([ICACLS, p, "/remove", "*" + sid_text(), "/t", "/q"], capture_output=True, creationflags=0x08000000)
+                _open.discard(p)
+            _need(adv.CreateProcessAsUserW(tok, args[0], cmd, None, None, False, 0x4 | 0x400 | 0x08000000 | 0x4000, block, cwd,
+                                           ctypes.byref(si), ctypes.byref(pi)), "запуск наблюдателя")
         if not k32.AssignProcessToJobObject(job, pi.p):
             k32.TerminateProcess(pi.p, 1)
             _need(False, "пределы процесса")
@@ -122,4 +235,4 @@ def run(args, cwd, env, limit, stopped=lambda: False):
 def clean_env(tmp):
     """Окружение наблюдателя: ничего личного, ключей ScanHub в нём нет."""
     keep = {k: os.environ[k] for k in ("SystemRoot", "windir", "SystemDrive", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE") if k in os.environ}
-    return {**keep, "TEMP": tmp, "TMP": tmp, "PATH": os.path.join(keep.get("SystemRoot", r"C:\Windows"), "System32"), "PYTHONUTF8": "1"}
+    return {**keep, "LOCALAPPDATA": tmp, "TEMP": tmp, "TMP": tmp, "PATH": os.path.join(keep.get("SystemRoot", r"C:\Windows"), "System32"), "PYTHONUTF8": "1"}

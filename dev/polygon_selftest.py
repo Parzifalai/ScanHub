@@ -7,6 +7,7 @@ import base64
 import json
 import os
 import shutil
+import socket
 import struct
 import subprocess
 import sys
@@ -14,6 +15,8 @@ import tempfile
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT_DIR)
+if "--sims" in sys.argv:
+    os.environ["POLYGON_PC"] = "User,DESKTOP-K7Q2M1A"          # имитаторы работают только на ПК с этим именем
 import polygon as P  # noqa: E402
 import polygon_box as box  # noqa: E402
 import polygon_judge as J  # noqa: E402
@@ -21,7 +24,7 @@ import polygon_pc as pc  # noqa: E402
 
 OK, FAIL = [], []
 SIMS = {"ransom": "threat", "stealer": "threat", "sleeper": "threat", "loader": "suspicious", "inject": "threat", "hollow": "threat", "patch": "suspicious",
-        "unpack": "clean", "defender": "threat", "keylog": "suspicious", "badout": "threat", "shell": "threat", "plain": "clean", "setup": "clean"}
+        "unpack": "clean", "defender": "threat", "keylog": "suspicious", "typed": "threat", "poll": "threat", "badout": "threat", "shell": "threat", "plain": "clean", "setup": "clean"}
 
 
 def check(name, cond, detail=""):
@@ -190,6 +193,9 @@ t("profile", lambda: open(os.path.join(sys.argv[2], "polygon_escape.txt"), "w").
 t("child", lambda: subprocess.run(["cmd.exe", "/c", "exit"], check=True))
 t("mem", lambda: bytearray(4 << 30))
 t("env", lambda: os.environ["USERNAME"])
+t("docs", lambda: open(os.path.join(sys.argv[2], "secret.txt")).read())
+import socket
+t("net", lambda: socket.create_connection(("127.0.0.1", int(sys.argv[3])), 3))
 t("own", lambda: open(os.path.join(sys.argv[1], "own.txt"), "w").write("x"))
 open(os.path.join(sys.argv[1], "res.txt"), "w").write(" ".join(r))
 """
@@ -202,7 +208,12 @@ def box_tests():
         with open(s, "w") as f:
             f.write(BOX)
         box.low_dir(d)
-        code = box.run([sys.executable, "-I", s, d, home], d, box.clean_env(d), 30)
+        with open(os.path.join(home, "secret.txt"), "w") as f:
+            f.write("личное")
+        srv = socket.create_server(("127.0.0.1", 0))
+        code = box.run([sys.executable, "-I", s, d, home, str(srv.getsockname()[1])], d, box.clean_env(d), 30)
+        srv.close()
+        check("клетка: полная, без чтения чужих файлов и без сети", box.last["container"])
         p = os.path.join(d, "res.txt")
         got = open(p).read().split() if os.path.exists(p) else None
         check("клетка: пишет только в свою папку, без чужих программ, памяти и личных данных", code == 0 and got == ["own"], f"{code} {got}")
@@ -222,6 +233,7 @@ def pc_tests():
         check("нетронутый диск — изменений нет", P.changes(os.path.join(d, "1"), a, "") == {})
         t = pc.template(os.path.join(d, "t"))
         raw = b"".join(open(os.path.join(t, f), "rb").read() for f in ("SOFTWARE", "SYSTEM", "NTUSER.DAT"))
+        check("на поддельном ПК свои имена", pc.USER not in ("User", "") and pc.PCNAME.startswith("DESKTOP-") or "POLYGON_PC" in os.environ)
         for what in {os.environ.get("USERNAME", ""), os.environ.get("COMPUTERNAME", "")} - {"", "User", "runneradmin"}:
             check("в реестре поддельного ПК нет имени владельца и настоящего ПК", what.encode("utf-16le").lower() not in raw.lower(), "нашлось")
     finally:
@@ -255,6 +267,27 @@ def small_tests():
         check(f"библиотека из {folder} загружается", P.coverage(r, "dll") != "none", f"{r['stop']} {r.get('exit')} {r.get('error')}")
 
 
+def rule_tests():
+    """Приёмы из открытого каталога Atomic Red Team: только текст, ничего не запускаем."""
+    def codes(t):
+        c = J.Case()
+        J.judge_text(c, t)
+        return set(c.acts)
+    cv = r"Software\Microsoft\Windows NT\CurrentVersion"
+    for name, text, want in (
+            ("PowerShell по порядку", f'Set-ItemProperty "HKCU:{cv}\\Winlogon\\" "Shell" "explorer.exe, x.exe" -Force', "LOGON"),
+            ("reg add с кавычками", f'reg add "HKLM\\{cv}\\Image File Execution Options\\a.exe" /v Debugger /t REG_SZ /d "c:\\x.exe" /f', "LOGON"),
+            ("переменная", '$p = "HKCU:\\Software\\Classes\\ms-settings\\shell\\open\\command"\nNew-ItemProperty -Path $p -Name "DelegateExecute" -Value ""', "UAC_SKIP"),
+            ("запись из VBS", 'sh.RegWrite "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa\\RunAsPPL", 0, "REG_DWORD"', "LOCKS"),
+            ("брандмауэр", "netsh advfirewall set allprofiles state off", "FW_OFF"), ("крышки", "ne^tsh adv^firewall set all^profiles state off", "FW_OFF"),
+            ("учётная запись", "net localgroup administrators bob /add", "NEW_ADMIN"), ("журналы", "wevtutil cl System", "LOG_WIPE")):
+        check(f"правила: {name}", want in codes(text), str(codes(text)))
+    for name, text in (("обычная настройка", f'reg add "HKCU\\Software\\My App" /v Theme /t REG_SZ /d dark /f'), ("имя ПК", "hostname & whoami & systeminfo"),
+                       ("комментарий", "# wevtutil cl System"), ("оболочка по умолчанию", 'reg query "HKLM\\SOFTWARE\\Microsoft" /v Shell'),
+                       ("подпись LSA", r'reg add HKLM\SYSTEM\CurrentControlSet\Control\Lsa /v RunAsPPL /t REG_DWORD /d 1 /f')):
+        check(f"правила молчат: {name}", not codes(text), str(codes(text)))
+
+
 def sims(folder):
     for name, want in SIMS.items():
         L = []
@@ -266,6 +299,7 @@ if __name__ == "__main__":
     judge_tests()
     script_tests()
     inside_tests()
+    rule_tests()
     speed_tests()
     report_tests()
     box_tests()

@@ -7,6 +7,7 @@ import os
 import re
 
 import hunter
+import polygon_rules as rules
 import system
 import yarascan
 
@@ -17,6 +18,7 @@ DOC_EXT = r"(?:pdf|docx?|xlsx?|pptx?|jpe?g|png|gif|txt|mp3|mp4|avi|zip|rar|rtf|c
 # код: (вес, вид, группа, фраза, приём по ATT&CK). Вид: decisive — решает сам, core — серьёзный, mod — только усиливает
 A = {
     "RANSOM": (100, "decisive", "damage", "испортила документы и фото: так работают вирусы-вымогатели", "T1486"),
+    "TYPED": (100, "decisive", "spy", "записала то, что человек набирал на клавиатуре", "T1056"),
     "BACKUP_KILL": (100, "decisive", "damage", "пыталась удалить резервные копии Windows, чтобы файлы нельзя было вернуть", "T1490"),
     "STEAL": (100, "decisive", "steal", "прочитала сразу несколько хранилищ с паролями и кошельками", "T1555"),
     "INJECT": (100, "decisive", "inject", "встроила свой код в чужую программу", "T1055"),
@@ -44,6 +46,14 @@ A = {
     "CRITICAL": (60, "core", "defense", "сделала так, чтобы при её закрытии Windows падала", "T1499"),
     "YARA_MEM": (70, "core", "known", "в памяти открылся спрятанный код, знакомый исследователям вирусов", "T1027"),
     "YARA_FILE": (60, "core", "known", "внутри файла код, знакомый исследователям вирусов", ""),
+    "CRED_DUMP": (90, "decisive", "steal", "пыталась вытащить пароли Windows из памяти или реестра", "T1003"),
+    "UAC_SKIP": (60, "core", "defense", "пыталась получить права администратора тайком, без вопроса Windows", "T1548"),
+    "WMI_SUB": (50, "core", "persist", "спряталась в подписках WMI, чтобы запускаться без следов в автозагрузке", "T1546"),
+    "NEW_ADMIN": (45, "core", "persist", "создала себе учётную запись администратора", "T1136"),
+    "LOG_WIPE": (45, "core", "defense", "стирала журналы Windows, чтобы скрыть следы", "T1070"),
+    "FW_OFF": (40, "core", "defense", "отключала брандмауэр Windows", "T1562"),
+    "LOL_LOAD": (40, "core", "load", "скачивала файл через системную программу, которая для этого не нужна", "T1105"),
+    "COM_HIJACK": (45, "core", "persist", "подменила компонент Windows своей библиотекой", "T1546"),
     "HOOK": (15, "mod", "spy", "следит за нажатиями клавиш", "T1056"),
     "AUTORUN": (10, "mod", "persist", "добавила программу в автозагрузку", "T1547"),
     "SERVICE": (10, "mod", "persist", "создала службу Windows", "T1543"),
@@ -214,17 +224,51 @@ BACKUP_RE = re.compile(r"vssadmin[^\n]{0,40}(?:delete\s+shadows|resize\s+shadows
 BOOT_RE = re.compile(r"bcdedit[^\n]{0,80}(?:recoveryenabled\W+no|ignoreallfailures)", re.I)      # так делают и вымогатели, и обычные настройщики
 AVOFF_RE = re.compile(r"(?:Set|Add)-MpPreference[^\n]{0,200}-(?:Disable\w+|Exclusion\w+)|sc(?:\.exe)?\s+(?:stop|delete|config)\s+\"?windefend", re.I)
 AVKILL_RE = re.compile(r"taskkill[^\n]{0,120}(?:msmpeng|avp|avast|avgui|egui|ekrn|mbam|bdagent|dwservice)", re.I)
+SVC_RE = re.compile(r"(?:\bsc(?:\.exe)?\s+(?:\\\\\S+\s+)?(?:create|config)\s[^\n]{0,200}binpath\s*=|\bnew-service\b[^\n]{0,200}-binarypathname)\s*([^\n]{1,300})", re.I)
 TASK_RE = re.compile(r"schtasks[^\n]{0,20}/create[^\n]{0,400}", re.I)
 ODD_RE = re.compile(r"\\appdata\\|\\(?:system)?temp\\|\\users\\public\\|\\programdata\\[^\\]+\.(?:exe|scr|bat|vbs|js|ps1)|%(?:temp|tmp|appdata|localappdata|public)%"
                     r"|\.(?:vbs|js|ps1|hta)\b|mshta|powershell", re.I)
 
 
+def plain(cmd):
+    """Команда без уловок: w^mi^c, "po"wer"shell", лишние пробелы."""
+    return re.sub(r"[ \t]{2,}", " ", re.sub(r"(?<=\w)\"\"?(?=\w)", "", cmd.replace("^", "")))
+
+
+def judge_text(case, t):
+    """Текст скрипта целиком: сначала подставляем значения переменных, потом разбираем построчно."""
+    names = {}
+    for m in list(re.finditer(r"^\s*(?:\$(\w+)\s*=\s*(['\"])([^'\"\r\n]{1,300})\2\s*;?\s*$|(?:@?set)\s+\"?(\w+)=([^\"\r\n&|]{1,300})\"?\s*$)", t, re.I | re.M))[:300]:
+        names["$" + m.group(1).lower() if m.group(1) else "%" + m.group(4).lower() + "%"] = m.group(3) or m.group(5) or ""
+
+    def put(line):
+        for _ in range(3):
+            new = re.sub(r"\$\{?(\w+)\}?|%(\w+)%", lambda m: names.get("$" + m.group(1).lower() if m.group(1) else "%" + m.group(2).lower() + "%", m.group(0)), line)[:8000]
+            if new == line:
+                break
+            line = new
+        return line
+    for line in re.sub(r"[`^]\r?\n\s*", " ", t).splitlines()[:4000]:
+        if len(line) > 8 and not re.match(r"\s*(?:#|rem\s|::|//|')", line, re.I):
+            line = line[:4000]
+            judge_command(case, put(line) if names else line)
+
+
 def judge_command(case, cmd):
     cmd += "\n" + (hunter.decode_enc(cmd) or "")
+    flat = plain(cmd)
+    cmd += "\n" + flat if flat != cmd else ""
+    for code, ev in rules.signals(flat):
+        case.add(code, ev)
+    for key, val, data in rules.registry(flat):
+        judge_registry(case, key, val, data)
     for rx, code in ((BACKUP_RE, "BACKUP_KILL"), (BOOT_RE, "BOOT_FIX"), (AVOFF_RE, "AV_OFF"), (AVKILL_RE, "AV_KILL")):
         m = rx.search(cmd)
         if m:
             case.add(code, m.group(0)[:160])
+    m = SVC_RE.search(flat)
+    if m:
+        case.add("AUTORUN_ODD" if ODD_RE.search(m.group(1)) else "SERVICE", m.group(0)[:160])
     m = TASK_RE.search(cmd)
     if m:
         case.add("AUTORUN_ODD" if ODD_RE.search(m.group(0)) else "AUTORUN", m.group(0)[:160])
@@ -296,9 +340,7 @@ def passport(case, path, name, emit, main=True):
                 for code, ev in hunter.script_signals(t):
                     if code != "SCR_DEFENDER":
                         case.add(code, ev)
-                for line in t.splitlines()[:4000]:
-                    if len(line) > 8:
-                        judge_command(case, line[:4000])
+                judge_text(case, t)
                 if i and not told and len(case.acts) > known:
                     told = True
                     emit("Часть команд в скрипте была спрятана, но их удалось прочитать.")
@@ -356,7 +398,11 @@ def assess(case, rep, decoys, disk, mem, sha, name, trusted):
         if g.startswith("secret:") and g != "secret:aux":
             got[g[7:]].add(os.path.basename(p))
     if got:
-        case.add("STEAL" if len(got) >= 2 else "STEAL_ONE", ", ".join(sorted(x for v in got.values() for x in v)[:6]))
+        # программа с целой подписью, которая прочла вообще всё подряд, похожа на резервное копирование, а не на вора
+        mine = [p for p, v in decoys.items() if v[0] == "user"]
+        read = {p.lower() for p in texts("read")}
+        backup = trusted and len(mine) >= 5 and sum(p in read for p in mine) >= 0.8 * len(mine)
+        case.add("STEAL" if len(got) >= 2 and not backup else "STEAL_ONE", ", ".join(sorted(x for v in got.values() for x in v)[:6]))
     # чужие программы. Своя же копия не в счёт: так браузеры изолируют вкладки
     own = {name.lower()}
     wrote = {x.lower() for x in texts("remote_write")} - own
@@ -391,7 +437,7 @@ def assess(case, rep, decoys, disk, mem, sha, name, trusted):
         target = os.path.normcase(exe or hunter.exe_from_command(cmd) or "")
         if target in loaded:
             case.add("LOADER", target)
-        elif target in new and "temp\\" in target and not trusted:
+        elif target in new and "temp\\" in target and not trusted and new[target][2] != sha:
             case.add("HIDDEN_RUN", target)
     for x in by["service_new"]:
         exe = str((x + ["", ""])[1])
@@ -408,6 +454,8 @@ def assess(case, rep, decoys, disk, mem, sha, name, trusted):
     if by["critical"]:
         case.add("CRITICAL")
     # слежка и уловки
+    if by["typed"]:
+        case.add("TYPED", ", ".join(texts("typed")[:3]))
     hook = any(x and x[0] == 13 for x in by["hook"])
     if (hook or rep["repeats"].get("keys", 0) > 100) and by["net_send"]:
         case.add("KEYLOG")
@@ -431,18 +479,17 @@ def assess(case, rep, decoys, disk, mem, sha, name, trusted):
 
 
 def judge_registry(case, key, val, data):
-    k, v, what = key.lower(), val.lower(), f"{val} = {data}"[:200]
+    k, v, what = key.lower().rstrip("\\"), val.lower(), f"{val} = {data}"[:200]
     if re.search(r"\\currentversion\\(?:run|runonce|policies\\explorer\\run)$", k):
         case.add("AUTORUN_ODD" if ODD_RE.search(data) else "AUTORUN", what)
         for code, ev in hunter.launcher_signals(data)[0]:
             case.add(code, ev)
-    elif (k.endswith("\\winlogon") and v in ("shell", "userinit", "taskman")) or ("image file execution options\\" in k and v == "debugger") \
-            or ("silentprocessexit\\" in k and v == "monitorprocess") or (v == "appinit_dlls" and data):
-        case.add("LOGON", what)
-    elif "windows defender" in k and ((v.startswith("disable") and data != "0") or "\\exclusions" in k):
-        case.add("AV_OFF", what)
-    elif (v in ("enablelua", "consentpromptbehavioradmin") and data == "0") or (v in ("disabletaskmgr", "disableregistrytools", "disablecmd") and data != "0"):
-        case.add("LOCKS", what)
+        return
+    code = rules.registry_code(k, v, data)
+    if code == "COM_HIJACK" and not ODD_RE.search(data):
+        return
+    if code:
+        case.add(code, f"{key[-60:]}: {what}")
 
 
 # ------------------------------------------------------------------ вывод

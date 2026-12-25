@@ -122,6 +122,23 @@ def _neighbours(path, guest_dir):
     return out
 
 
+def _near(found, folder):
+    """Клетка не видит папок хозяина ПК, поэтому соседние библиотеки кладём к ней копиями."""
+    out, left = [], 700 << 20
+    os.makedirs(folder)
+    for i, (src, guest, mode) in enumerate(found):
+        try:
+            left -= os.path.getsize(src)
+            if left < 0:
+                break
+            p = os.path.join(folder, f"{i}.bin")
+            shutil.copyfile(src, p)
+            out.append((p, guest, mode))
+        except OSError:
+            continue
+    return out
+
+
 def run(path, name, kind, limit, stopped=lambda: False, neighbours=True, emit=lambda s: None, args=""):
     """Прогон; если эмулятор споткнулся о незнакомый вызов Windows — ещё раз, уже без него. → (отчёт, приманки, диск, снимки памяти)"""
     skip, parts, end = ["NtUserDoInitMessagePumpHook", "NtUserDoUninitMessagePumpHook"], [], time.time() + limit * 1.5
@@ -170,7 +187,7 @@ def _run(path, name, kind, limit, stopped, neighbours, emit, args, skip, parts=(
         sample = os.path.join(root, "filesys", "c", "users", pc.USER.lower(), "downloads", low)
         shutil.copyfile(path, sample)
         job = {"pkg": pkg_dir(), "sample": sample, "name": low, "guest": gdir + low, "root": root, "out": out, "env": pc.ENV, "cwd": gdir,
-               "limit": limit, "decoys": list(decoys), "mounts": pc.mounts() + (_neighbours(path, gdir) if neighbours else [])}
+               "limit": limit, "decoys": list(decoys), "mounts": pc.mounts() + (_near(_neighbours(path, gdir), os.path.join(d, "near")) if neighbours else [])}
         job["skip"] = skip
         for i, (n, ver) in enumerate(parts):
             with open(path, "rb") as f:
@@ -198,7 +215,8 @@ def _run(path, name, kind, limit, stopped, neighbours, emit, args, skip, parts=(
         with open(os.path.join(d, "job.json"), "w", encoding="utf-8") as f:
             json.dump(job, f, ensure_ascii=False)
         box.low_dir(d)
-        code = box.run([_python(), "-I", "-X", "utf8", os.path.join(HERE, "polygon_worker.py"), os.path.join(d, "job.json")], d, box.clean_env(d), limit + 45, stopped)
+        code = box.run([_python(), "-I", "-X", "utf8", os.path.join(HERE, "polygon_worker.py"), os.path.join(d, "job.json")], d, box.clean_env(d), limit + 45, stopped,
+                       (os.path.join(HERE, "polygon_worker.py"), pkg_dir()))
         rep = read_report(os.path.join(out, "report.json"))
         if not rep:
             rep = {"error": "эмулятор завис" if code is None else "эмулятор закрылся с ошибкой", "events": [], "stop": "break", "repeats": {}}
@@ -462,7 +480,8 @@ def unpack(path, name, dst):
         with open(os.path.join(d, "job.json"), "w", encoding="utf-8") as f:
             json.dump({"file": src, "name": name, "out": out}, f)
         box.low_dir(d)
-        box.run([_python(), "-I", "-X", "utf8", os.path.join(HERE, "polygon_open.py"), os.path.join(d, "job.json")], d, box.clean_env(d), 60)
+        box.run([_python(), "-I", "-X", "utf8", os.path.join(HERE, "polygon_open.py"), os.path.join(d, "job.json")], d, box.clean_env(d), 60,
+                reads=(os.path.join(HERE, "polygon_open.py"),))
         idx = os.path.join(out, "~index.json")
         if os.path.islink(idx) or not os.path.isfile(idx) or os.path.getsize(idx) > 4 << 20:
             return into, [], [], ["closed"]

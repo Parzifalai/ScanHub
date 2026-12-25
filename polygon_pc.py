@@ -5,19 +5,37 @@
 Права администратора не нужны: файлы реестра создаёт RegLoadAppKey.
 """
 import ctypes
+import hashlib
 import os
 import random
+import uuid
 import shutil
 import time
 import winreg
 from ctypes import wintypes
 
-USER = "User"
+
+
+def _who():
+    """Имя хозяина и ПК у каждого ScanHub свои: код открыт, и одинаковые для всех имена выдавали бы поддельный ПК. Для проверок — POLYGON_PC."""
+    own = os.environ.get("POLYGON_PC", "").split(",")
+    if len(own) == 2:
+        return own[0], own[1], hashlib.sha256(b"test").digest()
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as k:
+            seed = winreg.QueryValueEx(k, "MachineGuid")[0]
+    except OSError:
+        seed = ""
+    h = hashlib.sha256(b"polygon" + seed.encode()).digest()      # из отпечатка настоящий номер ПК не восстановить
+    names = ("Marina", "Dmitry", "Olga", "Kevin", "Laura", "Timur", "Elena", "Mark", "Sofia", "Arthur", "Daniel", "Aliya", "Victor", "Emma", "Ruslan", "Julia")
+    return names[h[0] % len(names)], "DESKTOP-" + "".join("ABCDEFGHJKLMNPQRSTUVWXYZ0123456789"[b % 34] for b in h[1:8]), h
+
+
+USER, PCNAME, _H = _who()
 HOME = rf"C:\Users\{USER}"
-PCNAME = "DESKTOP-K7Q2M1A"
 SID = "S-1-5-21-1004336348-1177238915-682003330-1001"
 READ64 = winreg.KEY_READ | winreg.KEY_WOW64_64KEY
-VERSION = 8                                       # поменялось содержимое реестра — собрать заново
+VERSION = 9                                       # поменялось содержимое реестра — собрать заново
 SYSTEM_DIRS = ("System32", "SysWOW64", "Fonts", "Globalization", "WinSxS", "SystemResources", "Cursors", "Microsoft.NET", "assembly", "INF", "Registration")
 SYSTEM_FILES = ("explorer.exe", "notepad.exe", "WindowsShell.Manifest", "win.ini", "system.ini")
 ENV = {
@@ -101,7 +119,7 @@ def _software(h):
         for name, who, ver in APPS:
             for k, v in (("DisplayName", name), ("Publisher", who), ("DisplayVersion", ver), ("UninstallString", rf"C:\Program Files\{name.split(' ')[0]}\uninstall.exe")):
                 _put(h, d + cv + "\\Uninstall\\" + name, k, v)
-        _put(h, d + r"Microsoft\Cryptography", "MachineGuid", "5b3a1c52-6c0f-4a57-9a3e-0b1f6d2c7e44")
+        _put(h, d + r"Microsoft\Cryptography", "MachineGuid", str(uuid.UUID(bytes=_H[8:24], version=4)))
     pl = nt + r"\ProfileList"
     for name, val in (("ProfilesDirectory", r"%SystemDrive%\Users"), ("Default", r"%SystemDrive%\Users\Default"),
                       ("Public", r"%SystemDrive%\Users\Public"), ("ProgramData", r"%SystemDrive%\ProgramData")):
@@ -214,6 +232,10 @@ def _user(h):
         _put(h, cv + r"Explorer\Shell Folders", name, HOME + "\\" + val)
     for k in ("Run", "RunOnce", "Policies", "Uninstall", r"Explorer\RunMRU"):
         _put(h, cv + k)
+    # часть вымогателей и воров молча выходит на ПК с русским языком: показываем им английский
+    for name, val in (("Locale", "00000409"), ("LocaleName", "en-US"), ("sLanguage", "ENU"), ("sCountry", "United States"), ("iCountry", "1")):
+        _put(h, r"Control Panel\International", name, val)
+    _put(h, r"Keyboard Layout\Preload", "1", "00000409")
     _put(h, cv + "Internet Settings", "ProxyEnable", 0, winreg.REG_DWORD)
     # следы обычной жизни: на «пустом» ПК осторожный вредонос не работает
     for i, name in enumerate(("Договор.docx", "photo_2024.jpg", "setup.exe", "music.mp3", "Курсовая.docx", "invoice.pdf")):
@@ -228,7 +250,7 @@ def template(base, emit=lambda s: None):
             build += f".{winreg.QueryValueEx(k, 'UBR')[0]}"
         except OSError:
             pass
-    dst = os.path.join(base, f"registry_{VERSION}_{build}")
+    dst = os.path.join(base, f"registry_{VERSION}_{build}_{_H[:3].hex()}")
     if os.path.exists(os.path.join(dst, "ready")):
         return dst
     emit("Готовлю поддельный компьютер (один раз)…")
