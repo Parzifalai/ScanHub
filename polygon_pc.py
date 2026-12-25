@@ -17,7 +17,7 @@ HOME = rf"C:\Users\{USER}"
 PCNAME = "DESKTOP-K7Q2M1A"
 SID = "S-1-5-21-1004336348-1177238915-682003330-1001"
 READ64 = winreg.KEY_READ | winreg.KEY_WOW64_64KEY
-VERSION = 3                                       # поменялось содержимое реестра — собрать заново
+VERSION = 4                                       # поменялось содержимое реестра — собрать заново
 SYSTEM_DIRS = ("System32", "SysWOW64", "Fonts", "Globalization", "WinSxS", "SystemResources", "Cursors", "Microsoft.NET", "assembly", "INF")
 SYSTEM_FILES = ("explorer.exe", "notepad.exe", "WindowsShell.Manifest", "win.ini", "system.ini")
 ENV = {
@@ -95,7 +95,7 @@ def _software(h):
             _put(h, d + cv + "\\" + k)
         for k, n in ((r"Microsoft\OLE", 1), (r"Microsoft\Rpc", 2), (r"Microsoft\Cryptography\Defaults", 3), (r"Microsoft\Cryptography\OID", 4),
                      (r"Microsoft\.NETFramework", 3), (r"Microsoft\NET Framework Setup", 5), (r"Microsoft\Fusion", 3), (r"Microsoft\CTF", 2),
-                     (r"Microsoft\Windows Script Host", 1), (r"Microsoft\StrongName", 3), (r"Policies\Microsoft\Cryptography", 5)):
+                     (r"Microsoft\Windows Script Host", 2), (r"Microsoft\PowerShell", 4), (r"Microsoft\COM3", 1), (r"Microsoft\StrongName", 3), (r"Policies\Microsoft\Cryptography", 5)):
             _copy(lm, s + k, h, d + k, n)
         _put(h, d + r"Microsoft\Cryptography", "MachineGuid", "5b3a1c52-6c0f-4a57-9a3e-0b1f6d2c7e44")
     pl = nt + r"\ProfileList"
@@ -107,6 +107,31 @@ def _software(h):
     for x in (".exe", ".txt", ".lnk", "exefile", "txtfile", r"CLSID\{00021401-0000-0000-C000-000000000046}", r"CLSID\{0F87369F-A4E5-4CFC-BD3E-73E6154572DD}",
               r"CLSID\{4590F811-1D3A-11D0-891F-00AA004B2E24}", r"CLSID\{DC12A687-737F-11CF-884D-00AA004B2E24}"):
         _copy(lm, "SOFTWARE\\Classes\\" + x, h, "Classes\\" + x, 5)
+    _com(h)
+
+
+def _com(h):
+    """Части Windows, которыми пользуются скрипты: язык скриптов, работа с файлами, запуск программ, загрузка из сети."""
+    root = "SOFTWARE\\Classes\\"
+    ids = set()
+    for name in ("JScript", "VBScript", "JScript.Encode", "VBScript.Encode", "WScript.Shell", "WScript.Network", "Scripting.FileSystemObject", "Scripting.Dictionary",
+                 "Shell.Application", "MSXML2.XMLHTTP", "MSXML2.XMLHTTP.6.0", "MSXML2.ServerXMLHTTP", "MSXML2.ServerXMLHTTP.6.0", "Microsoft.XMLHTTP", "WinHttp.WinHttpRequest.5.1",
+                 "MSXML2.DOMDocument", "MSXML2.DOMDocument.6.0", "Microsoft.XMLDOM", "ADODB.Stream", "WbemScripting.SWbemLocator", "Schedule.Service", "htmlfile"):
+        _copy(winreg.HKEY_LOCAL_MACHINE, root + name, h, "Classes\\" + name, 3)
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, root + name + "\\CLSID", 0, READ64) as k:
+                ids.add(winreg.QueryValueEx(k, "")[0])
+        except OSError:
+            pass
+    ids |= {"{F414C260-6AC0-11CF-B6D1-00AA00BBBB58}", "{B54F3741-5B07-11CF-A4B0-00AA004A55E8}", "{06290BD5-48AA-11D2-8432-006008C3FBFC}"}
+    for x in ids:
+        for d in ("", "WOW6432Node\\"):
+            _copy(winreg.HKEY_LOCAL_MACHINE, root + d + "CLSID\\" + x, h, "Classes\\" + d + "CLSID\\" + x, 4)
+    for x in (".js", ".jse", ".vbs", ".vbe", ".wsf", ".bat", ".cmd", ".ps1", "JSFile", "JSEFile", "VBSFile", "VBEFile", "WSFFile", "batfile", "cmdfile"):
+        _copy(winreg.HKEY_LOCAL_MACHINE, root + x, h, "Classes\\" + x, 4)
+    # библиотеки типов: без них WScript.Shell и FileSystemObject не отвечают на имена функций
+    for x in ("{F935DC20-1CF0-11D0-ADB9-00C04FD58A0B}", "{420B2830-E718-11CF-893D-00A0C9054228}", "{50A7E9B0-70EF-11D1-B75A-00A0C90564FE}", "{00020430-0000-0000-C000-000000000046}"):
+        _copy(winreg.HKEY_LOCAL_MACHINE, root + "TypeLib\\" + x, h, "Classes\\TypeLib\\" + x, 5)
 
 
 def _system(h):

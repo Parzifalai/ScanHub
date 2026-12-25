@@ -690,6 +690,9 @@ class Watch:
         cb.on_syscall = self.syscall
         cb.on_suspicious_activity = lambda s: self.note("odd", s)
         cb.on_socket_activity = lambda act, addr: self.note("socket", act, addr)
+        if job.get("debug"):
+            self.say = []
+            cb.on_stdout = lambda s: self.say.append(s[:300]) if len(self.say) < 100 else None
         # вывод программы не слушаем: кривые байты в нём обрывали прогон, и вирус мог бы так прятаться
         self.apis()
         why = {"stop": None}
@@ -723,7 +726,7 @@ class Watch:
                    reason=str(app.last_stop_reason), detail=str(app.last_stop_detail)[:300], instructions=app.executed_instructions,
                    calls=sum(self.cnt.values()), counts=dict(self.cnt.most_common(60)), events=self.ev, wow=self.wow,
                    dumps=[{k: d[k] for k in ("file", "kind", "size")} for d in self.dumps],
-                   modules=[m[0] for m in self.mods][:200], errors={k: v for k, v in self.cnt.items() if k[0] == "!"},
+                   modules=[m[0] for m in self.mods][:200], say="".join(getattr(self, "say", ()))[:3000], errors={k: v for k, v in self.cnt.items() if k[0] == "!"},
                    repeats={k[0]: n for k, n in self.seen.most_common(40) if k[0] in ("keys", "bitblt", "encrypt", "clip_read", "clip_write")})
         return res
 

@@ -35,6 +35,10 @@ WHEELS = (
 )
 BUDGET, BUDGET_DEEP = 150, 600                            # на файл со всем, что в нём лежит, секунд
 MAX_RUNS, MAX_DEPTH, MAX_SAMPLE, MAX_REPORT = 5, 2, 300 << 20, 12 << 20
+_SYS = "c:/windows/system32/"
+HOSTS = {**dict.fromkeys((".bat", ".cmd"), ("cmd.exe", 'cmd.exe /d /c "{}"')),
+         **dict.fromkeys((".js", ".jse", ".vbs", ".vbe", ".wsf"), ("cscript.exe", 'cscript.exe //nologo "{}"')),
+         ".ps1": ("windowspowershell/v1.0/powershell.exe", 'powershell.exe -NoLogo -NonInteractive -ExecutionPolicy Bypass -File "{}"')}
 XOR = bytes(b ^ 0xA5 for b in range(256))
 _busy = threading.Lock()
 
@@ -101,10 +105,11 @@ def install(emit=print):
 def _neighbours(path, guest_dir):
     """Библиотеки рядом с программой: без них многие не запускаются. Только чтение и только они, а не вся папка."""
     out, me = [], os.path.basename(path).lower()
+    stem = os.path.splitext(me)[0]
     try:
         for e in sorted(os.scandir(os.path.dirname(path)), key=lambda e: e.name)[:3000]:
             low = e.name.lower()
-            if low != me and e.is_file(follow_symlinks=False) and (low.endswith((".dll", ".manifest")) or low == me + ".config"):
+            if low != me and e.is_file(follow_symlinks=False) and (low.endswith((".dll", ".manifest")) or low in (me + ".config", stem + ".runtimeconfig.json", stem + ".deps.json")):
                 out.append((e.path, guest_dir + low, "ro"))
                 if len(out) >= 250:
                     break
@@ -157,6 +162,11 @@ def _run(path, name, kind, limit, stopped, neighbours, emit, args, skip):
         job["skip"] = skip
         if args:
             job["command_line"] = "\"" + gdir.replace("/", "\\") + low + "\" " + args
+        host = HOSTS.get(os.path.splitext(low)[1]) if kind == "script" else None
+        if host:
+            job["guest"], job["command_line"] = _SYS + host[0], host[1].format(gdir.replace("/", "\\") + low)
+        if os.environ.get("POLYGON_DEBUG"):
+            job["debug"] = True
         if kind == "dll":
             job["guest"] = "c:/windows/system32/rundll32.exe"
             job["command_line"] = "rundll32.exe \"" + gdir.replace("/", "\\") + low + "\",#1"
@@ -190,7 +200,7 @@ def read_report(p):
         return {**num, "events": ev, "stop": str(r.get("stop", ""))[:20], "reason": str(r.get("reason", ""))[:60], "detail": str(r.get("detail", ""))[:200],
                 "error": str(r["error"])[:300] if r.get("error") else None,
                 "repeats": {str(k): v for k, v in r["repeats"].items() if isinstance(v, int)} if isinstance(r.get("repeats"), dict) else {},
-                "dumps": [x for x in r.get("dumps", ())[:40] if isinstance(x, dict)]}
+                "dumps": [x for x in r.get("dumps", ())[:40] if isinstance(x, dict)], "say": str(r.get("say", ""))[:3000]}
     except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
         return None
 

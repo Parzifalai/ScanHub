@@ -20,7 +20,7 @@ import polygon_pc as pc  # noqa: E402
 
 OK, FAIL = [], []
 SIMS = {"ransom": "threat", "stealer": "threat", "sleeper": "threat", "loader": "suspicious", "inject": "threat", "hollow": "threat", "patch": "suspicious",
-        "unpack": "clean", "defender": "threat", "keylog": "suspicious", "badout": "threat", "plain": "clean", "setup": "clean"}
+        "unpack": "clean", "defender": "threat", "keylog": "suspicious", "badout": "threat", "shell": "threat", "plain": "clean", "setup": "clean"}
 
 
 def check(name, cond, detail=""):
