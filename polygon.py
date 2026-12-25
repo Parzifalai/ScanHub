@@ -33,7 +33,7 @@ WHEELS = (
     ("https://files.pythonhosted.org/packages/89/3e/e33c10a7b0a728e83d492673612146ed7cd47c5d28c242969b4296cb6265/nanobind_backend-1.0.0-cp314-cp314-win_amd64.whl",
      "b0eabf671c91fdcd6a61d2177aa434731680442aa2317de54acfabeac4a4cc06"),
 )
-LIMIT, LIMIT_DEEP = 60, 180
+BUDGET, BUDGET_DEEP = 150, 600                            # на файл со всем, что в нём лежит, секунд
 MAX_RUNS, MAX_DEPTH, MAX_SAMPLE, MAX_REPORT = 5, 2, 300 << 20, 12 << 20
 XOR = bytes(b ^ 0xA5 for b in range(256))
 _busy = threading.Lock()
@@ -108,13 +108,36 @@ def _neighbours(path, guest_dir):
                 out.append((e.path, guest_dir + low, "ro"))
                 if len(out) >= 250:
                     break
+            elif e.is_dir(follow_symlinks=False) and os.path.isfile(os.path.join(e.path, low + ".manifest")):      # так устроены Chrome и Edge
+                out += [(os.path.join(e.path, x), guest_dir + low + "/" + x.lower(), "ro") for x in os.listdir(e.path) if x.lower().endswith((".dll", ".manifest"))][:60]
     except OSError:
         pass
     return out
 
 
-def run(path, name, kind, limit, stopped=lambda: False, neighbours=True, emit=lambda s: None):
-    """Один прогон. → (отчёт, приманки, что стало с диском, снимки памяти)"""
+def run(path, name, kind, limit, stopped=lambda: False, neighbours=True, emit=lambda s: None, args=""):
+    """Прогон; если эмулятор споткнулся о незнакомый вызов Windows — ещё раз, уже без него. → (отчёт, приманки, диск, снимки памяти)"""
+    skip, end = [], time.time() + limit * 1.5
+    while True:
+        res = _run(path, name, kind, limit, stopped, neighbours, emit, args, skip)
+        rep, bad = res[0], res[0].get("detail", "")
+        if rep.get("reason") != "unimplemented_syscall" or not re.fullmatch(r"Nt\w{3,60}", bad) or bad in skip or len(skip) >= 12 or time.time() > end or stopped():
+            return res
+        skip.append(bad)
+
+
+def silent_args(path):
+    """Установщики ждут нажатий. Если это обычный установщик, просим его поставиться молча: так видно, что внутри."""
+    with open(path, "rb") as f:
+        head = f.read(2 << 20)
+    if b"Inno Setup" in head:
+        return "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-"
+    if b"NullsoftInst" in head or b"Nullsoft Install" in head or b"Nullsoft.NSIS" in head:
+        return "/S"
+    return ""
+
+
+def _run(path, name, kind, limit, stopped, neighbours, emit, args, skip):
     tpl = pc.template(_base(), emit)
     d = tempfile.mkdtemp(prefix="run_", dir=BASE)
     try:
@@ -131,6 +154,9 @@ def run(path, name, kind, limit, stopped=lambda: False, neighbours=True, emit=la
         shutil.copyfile(path, sample)
         job = {"pkg": pkg_dir(), "sample": sample, "name": low, "guest": gdir + low, "root": root, "out": out, "env": pc.ENV, "cwd": gdir,
                "limit": limit, "decoys": list(decoys), "mounts": pc.mounts() + (_neighbours(path, gdir) if neighbours else [])}
+        job["skip"] = skip
+        if args:
+            job["command_line"] = "\"" + gdir.replace("/", "\\") + low + "\" " + args
         if kind == "dll":
             job["guest"] = "c:/windows/system32/rundll32.exe"
             job["command_line"] = "rundll32.exe \"" + gdir.replace("/", "\\") + low + "\",#1"
@@ -232,7 +258,7 @@ def analyze(path, emit=print, stopped=lambda: False, deep=False, progress=lambda
         emit(why_not())
         return 3, ["error", "Не для этого ПК"], None
     if not installed():
-        emit("Эмулятор не скачан — нажми «Скачать полигон».")
+        emit("Эмулятор не скачан — нажми «Скачать эмулятор».")
         return 3, ["error", "Не скачан"], None
     if os.path.getsize(path) > MAX_SAMPLE:
         emit("Файл больше 300 МБ: полигон такие не берёт.")
@@ -253,7 +279,7 @@ def _analyze(path, emit, stopped, deep, progress):
     _sweep()
     with tempfile.TemporaryDirectory(prefix="kids_", dir=_base(), ignore_cleanup_errors=True) as kids:
         todo, seen, n = [(path, os.path.basename(path), 0)], set(), 0
-        while todo and n < MAX_RUNS and not stopped():
+        while todo and n < MAX_RUNS and not stopped() and time.time() - t0 < (BUDGET_DEEP if deep else BUDGET):
             p, name, depth = todo.pop(0)
             try:
                 with open(p, "rb") as f:
@@ -281,9 +307,10 @@ def _analyze(path, emit, stopped, deep, progress):
                 continue
             n += 1
             progress(f"прогон {n}")
-            emit("Запускаю на поддельном ПК…")
+            args = silent_args(p) if kind == "exe" else ""
+            emit("Запускаю на поддельном ПК…" + (" Это установщик, прошу его поставиться без вопросов." if args else ""))
             try:
-                rep, decoys, disk, mem = run(p, name, kind, judge.LONG if deep else judge.SHORT, stopped, neighbours=depth == 0, emit=emit)
+                rep, decoys, disk, mem = run(p, name, kind, judge.LONG if deep else judge.SHORT // (2 if depth else 1), stopped, neighbours=depth == 0, emit=emit, args=args)
             except OSError as e:
                 emit(f"Прогон не начался: {e}")
                 cov.append("none")
@@ -297,6 +324,8 @@ def _analyze(path, emit, stopped, deep, progress):
             emit(f"Программа {how} ({rep.get('sec', 0):.0f} с, обращений к Windows: {rep.get('calls', 0)}).")
             if rep.get("error"):
                 emit("  причина: " + rep["error"])
+            elif c == "none":
+                emit("  код: " + " ".join(x for x in (f"{int(rep.get('exit') or 0):#x}", rep.get("reason", ""), rep.get("detail", "")) if x))
             if depth < MAX_DEPTH:
                 for g, (_, _, h, data) in new.items():
                     if data and h not in seen and b"ScanHub polygon: not a real" not in data[:200] and len(todo) < 8:
@@ -304,7 +333,7 @@ def _analyze(path, emit, stopped, deep, progress):
                         with open(q, "wb") as f:
                             f.write(data)
                         todo.append((q, os.path.basename(g), depth + 1))
-        if todo and n >= MAX_RUNS:
+        if todo and not stopped():
             cov.append("part")
             emit("\nВнутри оказалось больше программ, чем полигон проверяет за раз. Остальные не проверены.")
     if stopped():

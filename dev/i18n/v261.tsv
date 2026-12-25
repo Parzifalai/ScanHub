@@ -1,0 +1,135 @@
+(~250 МБ, один раз)	(~250 MB, once)
+32 бита	32-bit
+64 бита	64-bit
+64-битный процессор Intel или AMD и Python 3.14	a 64-bit Intel or AMD processor and Python 3.14
+SHA-256 сверена с закреплённой	SHA-256 matches the pinned value
+Windows не дала создать реестр поддельного ПК (код	Windows didn't allow creating the fake PC's registry (code
+Архив не открылся.	The archive couldn't be opened.
+В архиве:	In the archive:
+В папке нет программ без подписи и скриптов: полигону проверять нечего.	The folder has no unsigned programs or scripts, so there's nothing for the Test Range to check.
+ВЫВОД:	RESULT:
+Внутри оказалось больше программ, чем полигон проверяет за раз. Остальные не проверены.	There were more programs inside than the Test Range checks at once. The rest weren't checked.
+Внутри скрипта был спрятан ещё один: читаю и его.	Another script was hidden inside this one: reading it too.
+Готовлю поддельный компьютер (один раз)…	Preparing the fake computer (only once)…
+Готово: полигон можно запускать.	Done: the Test Range is ready to use.
+Договор	-
+Договор.docx	-
+Жду, пока закончится другая проверка на полигоне…	Waiting for another Test Range check to finish…
+Запускает незнакомую программу на поддельном компьютере внутри эмулятора Sogen и смотрит, что она делает: портит ли документы, читает ли пароли, лезет ли в чужие программы и автозагрузку. В настоящей Windows файл не запускается. Если программа долго ждёт, прежде чем начать, время на поддельном компьютере проматывается. Интернет ей не нужен и не даётся, файл никуда не отправляется. Скрипты Полигон читает и расшифровывает, но не запускает. «Плохого не увидел» не означает, что файл безопасен: часть программ в эмуляторе не работает, а хитрый вирус может притихнуть.	Runs an unknown program on a fake computer inside the Sogen emulator and watches what it does: whether it damages documents, reads passwords, or gets into other programs and startup. The file never runs in your real Windows. If the program waits a long time before starting, the fake computer's clock is moved forward. It doesn't need the internet and doesn't get it, and the file isn't sent anywhere. The Test Range reads and decodes scripts but doesn't run them. “Saw nothing bad” doesn't mean the file is safe: some programs don't work in the emulator, and a clever virus may lie low.
+Запускает файл на поддельном компьютере и показывает, что он там делает.	Runs a file on a fake computer and shows what it does there.
+Запускаю на поддельном ПК…	Running it on the fake PC…
+Курсовая.docx	-
+На поддельном ПК файл не заработал, поэтому о нём ничего не известно. Проверь его другими сканерами.	The file didn't work on the fake PC, so nothing is known about it. Check it with other scanners.
+Не для этого ПК	Not for this PC
+Не открывается	Can't be opened
+Нужно скачать эмулятор Sogen (~8 МБ, один раз)	The Sogen emulator needs to be downloaded (~8 MB, once)
+Остальные файлы папки проверяют другие сканеры.	Other scanners check the rest of the folder.
+Отчёт	-
+Плохого не увидел	Saw nothing bad
+Плохого не увидел, но посмотрел не всё. Это не значит, что файл безопасен.	Saw nothing bad, but didn't see everything. This doesn't mean the file is safe.
+Плохого не увидел. Это не обещание, что файл безопасен: хитрый вирус может понять, что за ним смотрят, и притихнуть.	Saw nothing bad. That's no promise that the file is safe: a clever virus may notice it's being watched and lie low.
+Подписи издателя нет.	No publisher signature.
+Подпись издателя:	Publisher signature:
+Подпись повреждена: файл меняли после подписи.	The signature is broken: the file was changed after signing.
+Полигон	Test Range
+Полигон ScanHub	ScanHub Test Range
+Полигону нужен обычный 64-битный ПК (Intel или AMD) и встроенный в ScanHub Python 3.14.	The Test Range needs a regular 64-bit PC (Intel or AMD) and the Python 3.14 built into ScanHub.
+Проверить подробно (до 3 минут на программу)	Check in detail (up to 3 minutes per program)
+Проверяю и то, что было внутри:	Also checking what was inside:
+Прогон не начался:	The run didn't start:
+Программ без подписи и скриптов проверю:	Unsigned programs and scripts to check:
+Пыталась выйти в интернет:	Tried to reach the internet:
+Свой движок ScanHub · проверка по поступкам	ScanHub's own engine · checks by behavior
+Скачанный файл не совпал с проверенным: ничего не установлено. Попробуй позже.	The downloaded file didn't match the verified one, so nothing was installed. Try again later.
+Скачать эмулятор	Download the emulator
+Скачиваю	Downloading
+Слишком большой	Too large
+Смета	-
+Узнал антивирус	Caught by antivirus
+Файл больше 300 МБ: полигон такие не берёт.	The file is larger than 300 MB: the Test Range doesn't take files like that.
+Файл не открывается:	The file can't be opened:
+Что увидел:	What it saw:
+Эмулятор не скачан — нажми «Скачать эмулятор».	The emulator isn't downloaded — click “Download the emulator”.
+Эмулятор скачан	Emulator downloaded
+Эмулятор уже скачан.	The emulator is already downloaded.
+аренда	-
+архив или документ	an archive or a document
+беру первые 5	taking the first 5
+библиотека	a library
+в архиве программ:	programs in the archive:
+в имени спрятан знак, который переворачивает буквы	the name hides a character that reverses letters
+в памяти открылся спрятанный код, знакомый исследователям вирусов	hidden code known to virus researchers was unpacked in memory
+внутри файла код, знакомый исследователям вирусов	the file contains code known to virus researchers
+встроила свой код в чужую программу	injected its code into another program
+выложила программу во временную папку и запустила её	dropped a program into the temporary folder and ran it
+добавила программу в автозагрузку	added a program to startup
+договор	-
+долго выжидала, прежде чем начать	waited a long time before starting
+дошла до конца сама	finished on its own
+драйвер или часть системы, а не обычная программа	a driver or a part of the system, not a regular program
+его уже забрал антивирус.	antivirus has already taken it.
+закрывала чужие программы	closed other programs
+закрыт паролем, внутрь не попасть	password-protected, can't look inside
+запуск наблюдателя	starting the observer
+изменила или удалила чужой документ	changed or deleted someone else's document
+испортила документы и фото: так работают вирусы-вымогатели	damaged documents and photos: that's how ransomware works
+испорчено приманок:	decoys damaged:
+лекция	-
+меняет защитные настройки Windows	changes Windows security settings
+на поддельном компьютере программа	on the fake computer, the program
+настоящий тип файла спрятан за вторым расширением	the real file type is hidden behind a second extension
+не программа	not a program
+не смогла заработать на поддельном ПК	couldn't work on the fake PC
+не удалось подготовить временную папку	couldn't prepare the temporary folder
+не успела закончить: время вышло	didn't finish: time ran out
+нет подписи издателя	no publisher signature
+ничего плохого	nothing bad
+оборвалась: эмулятор не справился	stopped midway: the emulator couldn't handle it
+оплата	-
+отключила в себе слежку Windows, чтобы антивирус не видел её действий	turned off Windows tracking in itself so that antivirus couldn't see its actions
+план	-
+подменила то, что запускается при входе в Windows	replaced what starts when you sign in to Windows
+подписан издателем, подпись цела	signed by the publisher, signature intact
+подпись издателя повреждена: файл меняли после подписи	the publisher's signature is broken: the file was changed after signing
+полезла писать прямо на диск, мимо файлов	tried to write directly to the disk, bypassing files
+положила файл под именем системной программы Windows	placed a file under the name of a Windows system program
+права процесса	process rights
+правила YARA не сработали:	YARA rules didn't work:
+правит системную библиотеку у себя в памяти	changes a system library in its own memory
+пределы процесса	process limits
+причина:	reason:
+проверяла, не следят ли за ней	checked whether it was being watched
+прогон	run
+программа для другого процессора	a program for a different processor
+проект	-
+прописала в автозагрузку программу из папки, куда их обычно не ставят	added a program to startup from a folder where programs aren't usually installed
+прочитала сразу несколько хранилищ с паролями и кошельками	read several password and wallet stores at once
+прочитала хранилище с паролями	read a password store
+пыталась загрузить драйвер в ядро Windows	tried to load a driver into the Windows kernel
+пыталась закрыть или остановить антивирус	tried to close or stop antivirus
+пыталась отключить Защитник Windows	tried to turn off Windows Defender
+пыталась писать в память чужой программы	tried to write to another program's memory
+пыталась удалить резервные копии Windows, чтобы файлы нельзя было вернуть	tried to delete Windows backups so that files couldn't be recovered
+разложила одинаковую записку по папкам с документами	left the same note in several document folders
+ремонт	-
+с, обращений к Windows:	s, calls to Windows:
+сделала свою копию в другой папке	made a copy of itself in another folder
+сделала своё и ждёт человека	did its work and is waiting for a person
+сделала так, чтобы при её закрытии Windows падала	made Windows crash if the program is closed
+семья	-
+скачала программу из интернета и сразу её запустила	downloaded a program from the internet and ran it right away
+скрипт	a script
+следит за нажатиями клавиш	watches keystrokes
+следит за нажатиями клавиш и что-то отправляет в интернет	watches keystrokes and sends something to the internet
+смета	-
+содержимое файла сжато или зашифровано	the file's contents are compressed or encrypted
+создала службу Windows	created a Windows service
+старая программа DOS	an old DOS program
+урезание прав	reducing rights
+уровень доверия	trust level
+эмулятор	emulator
+эмулятор завис	the emulator froze
+эмулятор закрылся с ошибкой	the emulator closed with an error
+код:	code:
+Это установщик, прошу его поставиться без вопросов.	This is an installer, asking it to install without questions.
+Windows не отпустила файлы поддельного ПК	Windows didn't release the fake PC's files

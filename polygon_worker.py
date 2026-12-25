@@ -36,7 +36,7 @@ class Watch:
         self.h, self.pend, self.exec, self.mods = {}, {}, {}, []
         self.dumps, self.dumped, self.t0, self.main = [], 0, time.time(), None
         self.payload, self.kids, self.fake_alloc, self.last_sys = {}, 0, 0x1F0000000, time.time()
-        self.net_left, self.code = {}, {}
+        self.net_left, self.code, self.skip_calls = {}, {}, set(job.get("skip", ()))
         self.decoys = set(job["decoys"])
 
     # ---- чтение памяти программы
@@ -125,6 +125,8 @@ class Watch:
         self.last_sys = time.time()
         if self.pend:
             self.settle()
+        if name in self.skip_calls:                        # эмулятор его не знает: отвечаем «не поддерживается», и программа идёт дальше
+            return self.ret(0 if name.startswith(("NtUser", "NtGdi")) else 0xC0000002)
         f = self.handlers.get(name)
         if not f:
             return None
@@ -617,6 +619,13 @@ class Watch:
         hook("WinHttpSetOption", [P] * 4, lambda p, w: 1)
         hook("WinHttpSetTimeouts", [P] * 5, lambda p, w: 1)
         hook("WinHttpCloseHandle", [P], lambda p, w: 1)
+
+        # окно с вопросом: нажимаем «Да» или «ОК» за человека
+        def box(p, w):
+            self.note("message", self.wz(p[1], 300, w), self.wz(p[2], 100, w))
+            return {1: 1, 2: 5, 3: 6, 4: 6, 5: 4, 6: 11}.get(p[3] & 0xF, 1)
+        hook("MessageBoxW MessageBoxA", [P] * 4, box)
+        hook("MessageBoxExW MessageBoxExA", [P] * 5, box)
 
         # подглядывание и пароли — только запись
         hook("CryptUnprotectData", [P] * 7, lambda p, w: self.note("dpapi"))

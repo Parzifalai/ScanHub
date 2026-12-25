@@ -172,8 +172,9 @@ def template(base, emit=lambda s: None):
     if os.path.exists(os.path.join(dst, "ready")):
         return dst
     emit("Готовлю поддельный компьютер (один раз)…")
+    final, dst = dst, f"{dst}_{os.getpid()}_{time.time_ns()}"
     for old in os.listdir(base) if os.path.isdir(base) else ():
-        if old.startswith("registry_"):
+        if old.startswith("registry_") and time.time() - os.path.getmtime(os.path.join(base, old)) > 600:
             shutil.rmtree(os.path.join(base, old), ignore_errors=True)
     os.makedirs(dst, exist_ok=True)
     for name, fill in (("SOFTWARE", _software), ("SYSTEM", _system), ("NTUSER.DAT", _user)):
@@ -183,8 +184,25 @@ def template(base, emit=lambda s: None):
             ctypes.WinDLL("advapi32").RegFlushKey(wintypes.HANDLE(h))
         finally:
             winreg.CloseKey(h)
-    open(os.path.join(dst, "ready"), "w").close()
-    return dst
+    # Windows отпускает файлы реестра не сразу: собираем в отдельной папке и ставим на место готовое
+    for i in range(40):
+        try:
+            tmp = dst + "_c"
+            shutil.rmtree(tmp, ignore_errors=True)
+            shutil.copytree(dst, tmp)
+            open(os.path.join(tmp, "ready"), "w").close()
+            if not os.path.exists(os.path.join(final, "ready")):
+                os.replace(tmp, final)
+            break
+        except (OSError, shutil.Error):
+            if os.path.exists(os.path.join(final, "ready")):
+                break
+            if i == 39:
+                raise OSError("Windows не отпустила файлы поддельного ПК")
+            time.sleep(0.25)
+    shutil.rmtree(dst, ignore_errors=True)
+    shutil.rmtree(dst + "_c", ignore_errors=True)
+    return final
 
 
 # ------------------------------------------------------------------ файлы и приманки
@@ -251,7 +269,12 @@ def files(root):
 
 def mounts():
     w = os.environ.get("SystemRoot", r"C:\Windows")
-    return [(os.path.join(w, n), "c:/windows/" + n.lower(), "ro") for n in SYSTEM_DIRS + SYSTEM_FILES if os.path.exists(os.path.join(w, n))]
+    out = [(os.path.join(w, n), "c:/windows/" + n.lower(), "ro") for n in SYSTEM_DIRS + SYSTEM_FILES if os.path.exists(os.path.join(w, n))]
+    for v, g in (("ProgramW6432", "c:/program files/dotnet"), ("ProgramFiles(x86)", "c:/program files (x86)/dotnet")):       # нужен программам на новом .NET
+        d = os.path.join(os.environ.get(v) or "?", "dotnet")
+        if os.path.isdir(d):
+            out.append((d, g, "ro"))
+    return out
 
 
 def host_path(root, guest):
