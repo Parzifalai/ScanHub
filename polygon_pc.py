@@ -17,7 +17,7 @@ HOME = rf"C:\Users\{USER}"
 PCNAME = "DESKTOP-K7Q2M1A"
 SID = "S-1-5-21-1004336348-1177238915-682003330-1001"
 READ64 = winreg.KEY_READ | winreg.KEY_WOW64_64KEY
-VERSION = 7                                       # поменялось содержимое реестра — собрать заново
+VERSION = 8                                       # поменялось содержимое реестра — собрать заново
 SYSTEM_DIRS = ("System32", "SysWOW64", "Fonts", "Globalization", "WinSxS", "SystemResources", "Cursors", "Microsoft.NET", "assembly", "INF", "Registration")
 SYSTEM_FILES = ("explorer.exe", "notepad.exe", "WindowsShell.Manifest", "win.ini", "system.ini")
 ENV = {
@@ -98,6 +98,9 @@ def _software(h):
                      (r"Microsoft\.NETFramework", 3), (r"Microsoft\NET Framework Setup", 5), (r"Microsoft\Fusion", 3), (r"Microsoft\CTF", 2),
                      (r"Microsoft\Windows Script Host", 2), (r"Microsoft\PowerShell", 4), (r"Microsoft\COM3", 1), (r"Microsoft\StrongName", 3), (r"Policies\Microsoft\Cryptography", 5)):
             _copy(lm, s + k, h, d + k, n)
+        for name, who, ver in APPS:
+            for k, v in (("DisplayName", name), ("Publisher", who), ("DisplayVersion", ver), ("UninstallString", rf"C:\Program Files\{name.split(' ')[0]}\uninstall.exe")):
+                _put(h, d + cv + "\\Uninstall\\" + name, k, v)
         _put(h, d + r"Microsoft\Cryptography", "MachineGuid", "5b3a1c52-6c0f-4a57-9a3e-0b1f6d2c7e44")
     pl = nt + r"\ProfileList"
     for name, val in (("ProfilesDirectory", r"%SystemDrive%\Users"), ("Default", r"%SystemDrive%\Users\Default"),
@@ -174,6 +177,30 @@ def _system(h):
         _put(h, d + "Services\\" + s, "Start", 2, winreg.REG_DWORD)
 
 
+APPS = (("Google Chrome", "Google LLC", "131.0.6778.205"), ("Mozilla Firefox (x64 ru)", "Mozilla", "133.0.3"), ("7-Zip 24.08 (x64)", "Igor Pavlov", "24.08"),
+        ("Steam", "Valve Corporation", "2.10.91.91"), ("Microsoft Office LTSC 2021 - ru-ru", "Microsoft Corporation", "16.0.14332"), ("VLC media player", "VideoLAN", "3.0.21"),
+        ("NVIDIA Graphics Driver 566.36", "NVIDIA Corporation", "566.36"), ("Realtek Audio Driver", "Realtek Semiconductor Corp.", "6.0.9549.1"),
+        ("Microsoft Visual C++ 2015-2022 Redistributable (x64)", "Microsoft Corporation", "14.40.33810.0"), ("Notepad++ (64-bit x64)", "Notepad++ Team", "8.7.4"),
+        ("qBittorrent", "The qBittorrent project", "5.0.2"), ("OBS Studio", "OBS Project", "30.2.3"), ("Zoom Workplace", "Zoom Communications, Inc.", "6.2.11"),
+        ("Epic Games Launcher", "Epic Games, Inc.", "1.3.128.0"), ("Python 3.12.8 (64-bit)", "Python Software Foundation", "3.12.8150.0"), ("Paint.NET", "dotPDN LLC", "5.1.2"))
+
+
+def _hardware(h):
+    """«Железо» обычного домашнего ПК."""
+    d = r"DESCRIPTION\System"
+    for name, val in (("SystemManufacturer", "ASUSTeK COMPUTER INC."), ("SystemProductName", "TUF GAMING B550-PLUS"), ("SystemFamily", "To be filled by O.E.M."), ("BIOSVendor", "American Megatrends Inc."),
+                      ("BIOSVersion", "3405"), ("BIOSReleaseDate", "12/13/2023"), ("BaseBoardManufacturer", "ASUSTeK COMPUTER INC."), ("BaseBoardProduct", "TUF GAMING B550-PLUS")):
+        _put(h, d + r"\BIOS", name, val)
+    _put(h, d, "Identifier", "AT/AT COMPATIBLE")
+    for name in ("SystemBiosVersion", "VideoBiosVersion"):
+        _put(h, d, name, ["ALASKA - 1072009", "3405", "American Megatrends - 50011"], winreg.REG_MULTI_SZ)
+    for i in range(8):
+        k = d + rf"\CentralProcessor\{i}"
+        for name, val in (("ProcessorNameString", "Intel(R) Core(TM) i7-4790 CPU @ 3.60GHz"), ("VendorIdentifier", "GenuineIntel"), ("Identifier", "Intel64 Family 6 Model 60 Stepping 3")):
+            _put(h, k, name, val)
+        _put(h, k, "~MHz", 3592, winreg.REG_DWORD)
+
+
 def _user(h):
     _copy(winreg.HKEY_USERS, r".DEFAULT\Control Panel", h, "Control Panel", 2)
     for name in ("TEMP", "TMP"):
@@ -210,7 +237,7 @@ def template(base, emit=lambda s: None):
         if old.startswith("registry_") and time.time() - os.path.getmtime(os.path.join(base, old)) > 600:
             shutil.rmtree(os.path.join(base, old), ignore_errors=True)
     os.makedirs(dst, exist_ok=True)
-    for name, fill in (("SOFTWARE", _software), ("SYSTEM", _system), ("NTUSER.DAT", _user)):
+    for name, fill in (("SOFTWARE", _software), ("SYSTEM", _system), ("NTUSER.DAT", _user), ("HARDWARE", _hardware)):
         h = _hive(os.path.join(dst, name))
         try:
             fill(h)
@@ -289,6 +316,9 @@ def files(root):
         for i in exts:
             name = f"{rnd.choice(('Договор', 'Report', 'Отчёт', 'Family', 'Смета', 'Notes', 'Scan', 'IMG'))}_{rnd.randrange(100, 9999)}{kinds[i][0]}"
             plan[f"{home}/{folder}/{name.lower()}"] = ("user", kinds[i][1]())
+    # недавние файлы: на ПК, которым никто не пользуется, осторожный вирус молчит
+    for p in [p for p, v in plan.items() if v[0] == "user"][:14]:
+        plan[f"{home}/appdata/roaming/microsoft/windows/recent/{p.rsplit('/', 1)[1]}.lnk"] = ("aux", b"\x4c\0\0\0\1\x14\2\0" + b"\0" * 4 + b"\xc0" + b"\0" * 6 + b"\x46" + b"\0" * 56 + text(20))
     old = time.time() - 86400 * 40
     for p, (_, data) in plan.items():
         full = os.path.join(fs, p)

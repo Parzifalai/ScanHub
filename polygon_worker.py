@@ -27,12 +27,19 @@ PROCESSES = (("System", 4, 0), ("smss.exe", 412, 4), ("csrss.exe", 624, 412), ("
              ("lsass.exe", 824, 712), ("winlogon.exe", 884, 412), ("svchost.exe", 1016, 792), ("svchost.exe", 1204, 792), ("dwm.exe", 1288, 884),
              ("svchost.exe", 1520, 792), ("spoolsv.exe", 2212, 792), ("MsMpEng.exe", 2904, 792), ("sihost.exe", 4120, 1204), ("explorer.exe", 4688, 4600),
              ("SearchHost.exe", 5316, 1016), ("RuntimeBroker.exe", 5520, 1016), ("chrome.exe", 7012, 4688), ("chrome.exe", 7100, 7012),
-             ("Telegram.exe", 7788, 4688), ("steam.exe", 8040, 4688), ("ctfmon.exe", 6204, 1204))
+             ("Telegram.exe", 7788, 4688), ("steam.exe", 8040, 4688), ("ctfmon.exe", 6204, 1204), ("Registry", 124, 4), ("fontdrvhost.exe", 1000, 884),
+             *(("svchost.exe", 1600 + i * 68, 792) for i in range(18)), ("audiodg.exe", 5980, 1600), ("NVDisplay.Container.exe", 2348, 792), ("dasHost.exe", 3020, 1600),
+             ("SecurityHealthService.exe", 6340, 792), ("SecurityHealthSystray.exe", 7420, 4688), ("StartMenuExperienceHost.exe", 5204, 1016),
+             ("TextInputHost.exe", 6604, 1016), ("RuntimeBroker.exe", 5640, 1016), ("ShellExperienceHost.exe", 6080, 1016), ("taskhostw.exe", 4300, 1204),
+             ("OneDrive.exe", 7560, 4688), ("chrome.exe", 7180, 7012), ("chrome.exe", 7236, 7012), ("chrome.exe", 7372, 7012), ("steamwebhelper.exe", 8216, 8040),
+             ("Discord.exe", 8460, 4688), ("Discord.exe", 8524, 8460), ("WINWORD.EXE", 9012, 4688), ("conhost.exe", 9120, 8040), ("dllhost.exe", 6780, 1016))
+SHELL, SHELL_TID = 0x10074, 4692                           # «рабочий стол» поддельного ПК
 
 
 class Watch:
     def __init__(self, job):
         self.job, self.ev, self.seen, self.cnt = job, [], collections.Counter(), collections.Counter()
+        self.ms, self.cyc, self.asked, self.sleeps = 0.0, 0, 0, 0
         self.h, self.pend, self.exec, self.mods, self.back = {}, {}, {}, [], {}
         self.dumps, self.dumped, self.t0, self.main = [], 0, time.time(), None
         self.payload, self.kids, self.fake_alloc, self.last_sys = {}, 0, 0x1F0000000, time.time()
@@ -83,6 +90,52 @@ class Watch:
         if (once and self.seen[k] > 1) or len(self.ev) >= MAX_EVENTS:
             return
         self.ev.append([round(time.time() - self.t0, 2), kind, *a])
+
+    # ---- время, которое видит программа
+    # Внутри эмулятора часы спешат: команда процессора = миллисекунда. Это выдаёт слежку, поэтому на вопросы программы отвечаем сами:
+    # между вопросами проходят доли миллисекунды, сон прибавляется целиком, а кто крутится в ожидании, тому время ускоряем.
+    def clock(self):
+        self.asked += 1
+        self.ms += 0.02 if self.asked < 300 else min(60000, 0.02 * 1.1 ** min(self.asked - 300, 200))
+        return self.ms
+
+    def filetime(self):
+        return int((self.born + self.clock() / 1000 + 11644473600) * 10 ** 7)
+
+    def own_call(self):
+        """Спрашивает сама программа, а не библиотека Windows или .NET: у тех свои счёты со временем."""
+        ret = self.u(self.app.read_register(self.R.rsp), 4 if self.wow else 8)
+        m = next((m for m in self.mods if m[1] <= ret < m[1] + m[2]), None)
+        return not m or bool(self.main and m[1] == self.main[1])
+
+    def rdtsc(self, _):
+        ip = self.app.read_register(self.R.rip)
+        if not self.main or not self.main[1] <= ip < self.main[1] + self.main[2]:
+            return self.sg.HookContinuation.run
+        self.cyc += 38 if self.cyc < 200000 else 5 * 10 ** 7
+        v = int((self.born % 10 ** 6 * 1000 + self.ms) * 3.6e6) + self.cyc
+        self.app.write_register(self.R.rax, v & 0xFFFFFFFF)
+        self.app.write_register(self.R.rdx, v >> 32 & 0xFFFFFFFF)
+        return self.skip
+
+    def cpuid(self, _):
+        """Процессор эмулятора сам признаётся, что он виртуальный: стираем признание сразу после команды."""
+        app, R = self.app, self.R
+        leaf, ip = app.read_register(R.rax) & 0xFFFFFFFF, app.read_register(R.rip)
+        if leaf == 1 or 0x40000000 <= leaf < 0x40010000:
+            ip += 2 if self.mem(ip, 2) == b"\x0f\xa2" else 0
+            self.leaf[ip] = leaf
+            if ip not in self.cpu:
+                self.cpu[ip] = app.hooks.memory_execution_at(ip, lambda *a, ip=ip: self.plain_cpu(ip))
+        return self.sg.HookContinuation.run
+
+    def plain_cpu(self, ip):
+        leaf, R = self.leaf.pop(ip, None), self.R
+        if leaf == 1:
+            self.app.write_register(R.rcx, self.app.read_register(R.rcx) & 0x7FFFFFFF)
+        elif leaf:
+            for r in (R.rax, R.rbx, R.rcx, R.rdx):
+                self.app.write_register(r, 0)
 
     # ---- имена и номера
     def oa(self, a):
@@ -458,6 +511,8 @@ class Watch:
 
     def sys_sleep(self, a):
         t = struct.unpack("<q", self.mem(a(2), 8))[0]
+        if t < -9999:
+            self.ms, self.asked, self.sleeps = self.ms + -t / 10000, 0, self.sleeps + 1
         if t < -600000000:                                        # дольше минуты
             self.note("sleep", int(-t // 10000000))
 
@@ -529,6 +584,43 @@ class Watch:
                 app.hooks.apis[n] = cb
         wide64 = not self.wow
         ptr = 8 if wide64 else 4
+
+        def ask(names, params, fn, always=False):
+            hook(names, params, lambda p, w: fn(p) if always or self.own_call() else None)
+
+        def tick64(p):
+            t = int(self.clock())
+            if self.wow:
+                app.write_register(self.R.rdx, t >> 32)
+            return t if wide64 else t & 0xFFFFFFFF
+
+        def systime(p, shift=0):
+            t = time.gmtime(self.born + self.clock() / 1000 + shift)
+            app.write_memory(p[0], struct.pack("<8H", t.tm_year, t.tm_mon, (t.tm_wday + 1) % 7, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec, int(self.ms) % 1000))
+            return 1
+
+        def mouse(p):                                      # рука на мыши: курсор каждые полсекунды в новом месте
+            k = int(self.ms // 500)
+            app.write_memory(p[0], struct.pack("<ii", 700 + k * 137 % 500, 400 + k * 89 % 300))
+            return 1
+
+        def window_of(p):
+            if p[0] != SHELL:
+                return None
+            if p[1]:
+                self.put(p[1], 4688, 4)
+            return SHELL_TID
+        ask("GetTickCount timeGetTime", [], lambda p: int(self.clock()) & 0xFFFFFFFF)
+        ask("GetTickCount64", [], tick64)
+        ask("QueryPerformanceCounter", [P], lambda p: (self.put(p[0], int(self.clock() * 10000), 8), 1)[1])
+        ask("QueryPerformanceFrequency", [P], lambda p: (self.put(p[0], 10 ** 7, 8), 1)[1])
+        ask("GetSystemTimeAsFileTime GetSystemTimePreciseAsFileTime", [P], lambda p: (self.put(p[0], self.filetime(), 8), 1)[1], True)
+        ask("GetSystemTime", [P], systime, True)
+        ask("GetLocalTime", [P], lambda p: systime(p, 10800), True)
+        ask("GetCursorPos", [P], mouse, True)
+        ask("GetLastInputInfo", [P], lambda p: (self.put(p[0] + 4, int(self.ms) - 300 & 0xFFFFFFFF, 4), 1)[1])
+        ask("GetShellWindow", [], lambda p: SHELL, True)
+        ask("GetWindowThreadProcessId", [P, P], window_of, True)
 
         def kid(exe, line, extra=0):
             self.kids += 1
@@ -719,6 +811,13 @@ class Watch:
             self.say = []
             cb.on_stdout = lambda s: self.say.append(s[:300]) if len(self.say) < 100 else None
         # вывод программы не слушаем: кривые байты в нём обрывали прогон, и вирус мог бы так прятаться
+        self.born, self.ms = time.time(), 11.2e6 + time.time() % 1 * 9e6      # Windows «включили» 3–6 часов назад
+        self.cpu, self.leaf, self.born = {}, {}, self.born - self.ms / 1000
+        for kind, f in ((sogen.Instruction.rdtsc, self.rdtsc), (sogen.Instruction.rdtscp, self.rdtsc), (sogen.Instruction.cpuid, self.cpuid)):
+            try:
+                setattr(self, "i" + str(kind).rsplit(".", 1)[-1], app.hooks.instruction(kind, f))
+            except Exception as e:
+                self.cnt["!instr " + type(e).__name__] += 1
         self.apis()
         why = {"stop": None}
 
