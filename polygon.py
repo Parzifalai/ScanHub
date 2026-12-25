@@ -22,6 +22,7 @@ import zipfile
 
 import polygon_box as box
 import polygon_judge as judge
+from polygon_worker import STUB
 import polygon_pc as pc
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -160,6 +161,9 @@ def run(path, name, kind, limit, stopped=lambda: False, neighbours=True, emit=la
         skip.append(bad)
 
 
+_cage = {"full": True}                                    # годится ли на этом ПК полная клетка
+
+
 def silent_args(path):
     """Установщики ждут нажатий. Если это обычный установщик, просим его поставиться молча: так видно, что внутри."""
     with open(path, "rb") as f:
@@ -187,7 +191,7 @@ def _run(path, name, kind, limit, stopped, neighbours, emit, args, skip, parts=(
         sample = os.path.join(root, "filesys", "c", "users", pc.USER.lower(), "downloads", low)
         shutil.copyfile(path, sample)
         job = {"pkg": pkg_dir(), "sample": sample, "name": low, "guest": gdir + low, "root": root, "out": out, "env": pc.ENV, "cwd": gdir,
-               "limit": limit, "decoys": list(decoys), "mounts": pc.mounts() + (_near(_neighbours(path, gdir), os.path.join(d, "near")) if neighbours else [])}
+               "drives": box.drives(d, os.environ.get("SystemRoot", "C:\\Windows")), "limit": limit, "decoys": list(decoys), "mounts": pc.mounts() + (_near(_neighbours(path, gdir), os.path.join(d, "near")) if neighbours else [])}
         job["skip"] = skip
         for i, (n, ver) in enumerate(parts):
             with open(path, "rb") as f:
@@ -215,9 +219,14 @@ def _run(path, name, kind, limit, stopped, neighbours, emit, args, skip, parts=(
         with open(os.path.join(d, "job.json"), "w", encoding="utf-8") as f:
             json.dump(job, f, ensure_ascii=False)
         box.low_dir(d)
-        code = box.run([_python(), "-I", "-X", "utf8", os.path.join(HERE, "polygon_worker.py"), os.path.join(d, "job.json")], d, box.clean_env(d), limit + 45, stopped,
-                       (os.path.join(HERE, "polygon_worker.py"), pkg_dir()))
-        rep = read_report(os.path.join(out, "report.json"))
+        for full in ((True, False) if _cage["full"] else (False,)):
+            code = box.run([_python(), "-I", "-X", "utf8", os.path.join(HERE, "polygon_worker.py"), os.path.join(d, "job.json")], d, box.clean_env(d), limit + 45, stopped,
+                           (os.path.join(HERE, "polygon_worker.py"), pkg_dir()), full)
+            rep = read_report(os.path.join(out, "report.json"))
+            # файл ещё не начинал работать, а эмулятору не дали открыть свои папки: на этом ПК полная клетка не годится
+            if not (box.last["container"] and (rep.get("calls", 0) == 0 and re.search(r"denied|отказано", rep.get("error") or "", re.I) or not rep and code)):
+                break
+            _cage["full"] = False
         if not rep:
             rep = {"error": "эмулятор завис" if code is None else "эмулятор закрылся с ошибкой", "events": [], "stop": "break", "repeats": {}}
         return rep, decoys, changes(root, decoys, sample), dumps(out, rep)
@@ -366,6 +375,11 @@ def _analyze(path, emit, stopped, deep, progress):
                     if not told:
                         emit("Макросов и программ внутри нет." if name.lower().endswith(DOCS) else "Программ и скриптов внутри нет, запускать нечего.")
                 continue
+            if kind == "exe" and judge.frozen(p):
+                emit("Программа собрана из кода на Python: достаю его и читаю отдельно.")
+                for q in unpack(p, name, kids)[1]:
+                    with open(q, "rb") as f:
+                        judge.python_code(case, f.read(), name, os.path.basename(q).startswith("entry"), trusted)
             ext = os.path.splitext(name)[1].lower()
             if kind not in ("exe", "dll") and not (kind == "script" and ext in HOSTS and (deep or ext != ".ps1")):       # PowerShell в эмуляторе очень медленный
                 cov.append("static" if kind == "script" else "none")
@@ -397,7 +411,7 @@ def _analyze(path, emit, stopped, deep, progress):
                 emit("  код: " + " ".join(x for x in (f"{int(rep.get('exit') or 0):#x}", rep.get("reason", ""), rep.get("detail", "")) if x))
             if depth < MAX_DEPTH:
                 for g, (_, _, h, data) in new.items():
-                    if data and h not in seen and b"ScanHub polygon: not a real" not in data[:200] and len(todo) < 8:
+                    if data and h not in seen and data[:200] != STUB[:200] and len(todo) < 8:
                         q = os.path.join(tempfile.mkdtemp(dir=kids), os.path.basename(g))
                         with open(q, "wb") as f:
                             f.write(data)

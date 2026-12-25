@@ -54,6 +54,7 @@ A = {
     "FW_OFF": (40, "core", "defense", "отключала брандмауэр Windows", "T1562"),
     "LOL_LOAD": (40, "core", "load", "скачивала файл через системную программу, которая для этого не нужна", "T1105"),
     "COM_HIJACK": (45, "core", "persist", "подменила компонент Windows своей библиотекой", "T1546"),
+    "STEAL_KIT": (50, "core", "steal", "хранит внутри адреса чужих паролей и кошельков и место, куда их отправить", "T1555"),
     "HOOK": (15, "mod", "spy", "следит за нажатиями клавиш", "T1056"),
     "AUTORUN": (10, "mod", "persist", "добавила программу в автозагрузку", "T1547"),
     "SERVICE": (10, "mod", "persist", "создала службу Windows", "T1543"),
@@ -277,6 +278,48 @@ def judge_command(case, cmd):
             case.add(code, ev)
 
 
+def _b64(word):
+    """Как слово выглядит внутри base64: три варианта сдвига."""
+    return [base64.b64encode(b"\0" * i + word)[(0, 2, 3)[i]:-4].replace(b"+", rb"\+") for i in range(3)]
+
+
+_HOOKS = (b"discord.com/api/webhooks/", b"discordapp.com/api/webhooks/", b"api.telegram.org/bot")
+KIT_TO = re.compile(b"|".join([re.escape(x) for x in _HOOKS] + [re.escape(x[::-1]) for x in _HOOKS]), re.I)
+KIT_TO64 = re.compile(b"|".join(y for x in _HOOKS for y in _b64(x)))
+KIT = {"пароли браузера": rb"login data|logins\.json|key4\.db", "ключ браузера": rb"os_crypt|encrypted_key",
+       "кошельки": rb"wallet\.dat|exodus\.wallet|electrum[\\/]+wallets|nkbihfbeogaeaoehlefnkodbefgpgknn|bfnaelmomeimhlpmgjnjophhpkkoljpa|atomic[\\/]+local storage",
+       "переписка": rb"telegram desktop[\\/]+tdata|discord[\\/]+local storage|discordcanary", "ключи и игры": rb"recentservers\.xml|\.ssh[\\/]+id_|loginusers\.vdf|\.aws[\\/]+credentials"}
+KIT = {k: re.compile(v) for k, v in KIT.items()}
+
+
+def kit_hits(case, data, trusted):
+    """Готовый набор для кражи: внутри и список хранилищ паролей, и бот, которому их отправляют."""
+    if trusted or "STEAL_KIT" in case.acts:
+        return
+    data = data[:64 << 20]
+    flat = data.lower() + b"\n" + data.replace(b"\0", b"").lower()
+    got = [k for k, r in KIT.items() if r.search(flat)]
+    if len(got) >= 2 and (KIT_TO.search(flat) or KIT_TO64.search(data) or KIT_TO64.search(data.replace(b"\0", b""))):
+        case.add("STEAL_KIT", ", ".join(got) + "; отправка ботом")
+
+
+def frozen(path):
+    """Собрана ли программа из кода на Python (PyInstaller)."""
+    with open(path, "rb") as f:
+        f.seek(max(0, f.seek(0, 2) - (4 << 20)))
+        return b"MEI\014\013\012\013\016" in f.read()
+
+
+def python_code(case, data, name, entry, trusted):
+    kit_hits(case, data, trusted)
+    yara_hits(case, data, name, "YARA_FILE", trusted)
+    if entry and not trusted:                              # чужие библиотеки по словам не судим
+        for s in re.findall(rb"[\x20-\x7e]{12,4000}", data[:8 << 20])[:20000]:
+            t = s.decode("ascii")
+            if re.search(r"powershell|cmd(?:\.exe)? /c|\breg(?:\.exe)? |schtasks|netsh|vssadmin|wmic|bcdedit|mshta|rundll32|regsvr32|certutil", t, re.I):
+                judge_command(case, t)
+
+
 def yara_hits(case, data, name, code, trusted):
     """Правила YARA по байтам. Мягкие правила не берём: здесь нужны только знакомые семейства."""
     if trusted or not yarascan.installed():
@@ -330,6 +373,8 @@ def passport(case, path, name, emit, main=True):
         with open(path, "rb") as f:
             data = f.read()
         yara_hits(case, data, name, "YARA_FILE", trusted)
+        if kind in ("exe", "dll", "script"):
+            kit_hits(case, data, trusted)
         if kind == "script":
             told = False
             layers = text_layers(data[:4 << 20])
@@ -475,6 +520,7 @@ def assess(case, rep, decoys, disk, mem, sha, name, trusted):
                 case.add(code, e)
     for _, data in mem:
         yara_hits(case, data, name, "YARA_MEM", trusted)
+        kit_hits(case, data, trusted)
     return new
 
 

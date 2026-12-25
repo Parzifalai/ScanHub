@@ -5,6 +5,8 @@
 """
 import ctypes as c
 import json
+import zlib
+import marshal
 import os
 import re
 import struct
@@ -315,6 +317,56 @@ def link(b, out):
         out.note("minimized")
 
 
+# ------------------------------------------------------------------ программы, собранные из кода на Python (PyInstaller)
+
+def frozen(path, out):
+    """Достаём сам код, не запуская. Строки в нём лежат открытым текстом."""
+    with open(path, "rb") as f:
+        size = f.seek(0, 2)
+        f.seek(max(0, size - (4 << 20)))
+        tail = f.read()
+        at = tail.rfind(b"MEI\014\013\012\013\016")
+        if at < 0:
+            return
+        total, toc, n = struct.unpack(">III", tail[at + 8:at + 20])
+        for cookie in (88, 24):                            # вид записи зависит от возраста сборщика
+            start = size - len(tail) + at + cookie - total
+            f.seek(max(0, start + toc))
+            table, i, rows = f.read(min(n, 8 << 20)), 0, []
+            while i + 18 <= len(table) and len(rows) < MAX_ITEMS:
+                step, pos, packed, full, flag, typ = struct.unpack(">IIIIBc", table[i:i + 18])
+                if step < 18 or typ not in b"bdlmMnosxzZ":
+                    rows = []
+                    break
+                rows.append((table[i + 18:i + step].split(b"\0")[0].decode("utf-8", "replace"), pos, packed, flag, typ))
+                i += step
+            if rows:
+                break
+
+        def get(pos, packed, flag):
+            f.seek(start + pos)
+            b = f.read(min(packed, MAX_ONE))
+            return zlib.decompressobj().decompress(b, MAX_ONE) if flag else b
+        entry, mods = [], []
+        for name, pos, packed, flag, typ in rows:
+            if typ == b"s" and not name.startswith(("pyi", "_pyi")):
+                entry.append(get(pos, packed, flag))
+            elif typ in (b"z", b"Z"):
+                z = get(pos, packed, flag)
+                if z[:4] == b"PYZ\0":
+                    items = marshal.loads(z[struct.unpack(">I", z[8:12])[0]:])
+                    for k, v in (items.items() if isinstance(items, dict) else items):
+                        if str(k).split(".")[0] in sys.stdlib_module_names or sum(map(len, mods)) > 60 << 20:
+                            continue
+                        try:
+                            mods.append(zlib.decompressobj().decompress(z[v[1]:v[1] + v[2]], 20 << 20))
+                        except zlib.error:                 # код зашифрован самим сборщиком
+                            out.note("closed")
+        for n, parts in (("entry.bin", entry), ("modules.bin", mods)):
+            if parts:
+                out.save(n, b"\n".join(parts))
+
+
 def main(job):
     with open(job, encoding="utf-8") as f:
         j = json.load(f)
@@ -323,7 +375,9 @@ def main(job):
     try:
         with open(j["file"], "rb") as f:
             head = f.read(8)
-            if head == b"\x4c\0\0\0\1\x14\2\0":
+            if head[:2] == b"MZ":
+                frozen(j["file"], out)
+            elif head == b"\x4c\0\0\0\1\x14\2\0":
                 link(head + f.read(1 << 20), out)
             elif head == b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1":
                 if j["name"].lower().endswith((".msi", ".msp")):

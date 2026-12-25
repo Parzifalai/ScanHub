@@ -213,7 +213,7 @@ def box_tests():
         srv = socket.create_server(("127.0.0.1", 0))
         code = box.run([sys.executable, "-I", s, d, home, str(srv.getsockname()[1])], d, box.clean_env(d), 30)
         srv.close()
-        full = "POLYGON_LET" in os.environ or os.path.normcase(sys.executable).startswith(os.path.normcase(ROOT_DIR) + os.sep)
+        full = full_cage()
         check("клетка: полная, если Python лежит внутри ScanHub", box.last["container"] or not full)
         p = os.path.join(d, "res.txt")
         got = open(p).read().split() if os.path.exists(p) else None
@@ -266,6 +266,61 @@ def small_tests():
         p = os.path.join(os.environ["SystemRoot"], folder, "version.dll")
         r = P.run(p, "version.dll", "dll", 40, neighbours=False)[0]
         check(f"библиотека из {folder} загружается", P.coverage(r, "dll") != "none", f"{r['stop']} {r.get('exit')} {r.get('error')}")
+        check("эмулятор работает в полной клетке", box.last["container"] or not full_cage())
+
+
+def full_cage():
+    return "POLYGON_LET" in os.environ or os.path.normcase(sys.executable).startswith(os.path.normcase(ROOT_DIR) + os.sep)
+
+
+def kit_tests():
+    """Набор для кражи и код на Python внутри программы. Адреса и имена собраны из кусков: готовых строк в проекте нет."""
+    import base64
+    import marshal
+    import struct
+    import zlib
+    bot = "https://api.tele" + "gram.org/b" + "ot123:abc/sendDocument"
+    stores = "\\Google\\Chrome\\User Data\\Default\\Login " + "Data os_" + "crypt wallet" + ".dat"
+
+    def hit(data):
+        c = J.Case()
+        J.kit_hits(c, data, False)
+        return "STEAL_KIT" in c.acts
+    check("набор для кражи: открытым текстом", hit((stores + bot).encode()))
+    check("набор для кражи: широкие буквы", hit((stores + bot).encode("utf-16le")))
+    check("набор для кражи: адрес в base64", all(hit((stores + "|").encode() + base64.b64encode(b"x" * i + bot.encode())) for i in range(3)))
+    check("набор для кражи: наоборот", hit((stores + bot[::-1]).encode()))
+    check("бот без хранилищ — не вор", not hit(bot.encode()))
+    check("чистильщик браузеров без бота — не вор", not hit(stores.encode()))
+    code = compile(f"a={stores!r}\nb={bot!r}", "entry", "exec")
+    raw, lib = zlib.compress(marshal.dumps(code)), zlib.compress(marshal.dumps(compile("x='mod'", "m", "exec")))
+    listing = marshal.dumps([("mymod", (0, 17, len(lib)))])
+    pyz = b"PYZ\0" + b"\0" * 4 + struct.pack(">I", 17 + len(lib)) + b"\0" * 5 + lib + listing
+    toc, body = b"", b""
+    for name, blob, flag, typ in (("stealme", raw, 1, b"s"), ("PYZ-00.pyz", pyz, 0, b"z")):
+        n = name.encode() + b"\0"
+        toc += struct.pack(">IIIIBc", 18 + len(n), len(body), len(blob), 9999, flag, typ) + n
+        body += blob
+    pack = body + toc + b"MEI\014\013\012\013\016" + struct.pack(">IIII", len(body) + len(toc) + 88, len(body), len(toc), 314) + b"python314.dll".ljust(64, b"\0")
+    with tempfile.TemporaryDirectory() as d:
+        p = os.path.join(d, "app.exe")
+        with open(p, "wb") as f:
+            f.write(b"MZ" + b"\0" * 5000 + pack + b"\0" * 300)
+        check("программа на Python узнаётся", J.frozen(p))
+        _, files, _, notes = P.unpack(p, "app.exe", d)
+        got = {os.path.basename(x) for x in files}
+        check("код на Python достаётся", got == {"entry.bin", "modules.bin"}, f"{got} {notes}")
+        c = J.Case()
+        for x in files:
+            with open(x, "rb") as f:
+                J.python_code(c, f.read(), "app.exe", "entry" in x, False)
+        check("вор на Python пойман по коду", "STEAL_KIT" in c.acts, c.acts)
+    import sqlite3
+    db = sqlite3.connect(":memory:")
+    import random
+    import polygon_pc
+    db.deserialize(dict(polygon_pc._secret("h", random.Random())["browser"])["h/appdata/local/google/chrome/user data/default/login data"])
+    check("приманка с паролями — настоящая база", len(db.execute("SELECT origin_url, username_value, password_value FROM logins").fetchall()) == 4)
 
 
 def rule_tests():
@@ -301,6 +356,7 @@ if __name__ == "__main__":
     script_tests()
     inside_tests()
     rule_tests()
+    kit_tests()
     speed_tests()
     report_tests()
     box_tests()

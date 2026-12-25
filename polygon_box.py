@@ -188,9 +188,20 @@ def _spawn(tok, args, cmd, block, cwd, pi, reads):
 last = {"container": False}                                # каким способом запустили в последний раз: для проверки
 
 
-def run(args, cwd, env, limit, stopped=lambda: False, reads=()):
+def drives(*paths):
+    """Номера томов: по ним клетка узнаёт букву диска, спросить её у Windows ей не дают."""
+    out = {}
+    for p in paths:
+        d, n = os.path.splitdrive(os.path.realpath(p))[0], w.DWORD()
+        if d and k32.GetVolumeInformationW(d + "\\", None, 0, ctypes.byref(n), None, None, None, 0):
+            out[n.value] = d
+    return [[k, v] for k, v in out.items()]
+
+
+def run(args, cwd, env, limit, stopped=lambda: False, reads=(), full=True):
     """Запустить и дождаться. → (код или None, если остановили снаружи). Если клетку собрать нельзя — исключение, без неё не запускаем.
 
+    full=False — сразу старый способ: им проверяем ещё раз, если в полной клетке эмулятор не завёлся.
     reads — что клетке можно читать, кроме рабочей папки: Python, эмулятор, сам наблюдатель."""
     tok, job, pi = _token(), None, PI()
     try:
@@ -206,7 +217,7 @@ def run(args, cwd, env, limit, stopped=lambda: False, reads=()):
         si.cb = ctypes.sizeof(si)
         block = ctypes.create_unicode_buffer("".join(f"{k}={v}\0" for k, v in sorted(env.items(), key=lambda t: t[0].upper())) + "\0")
         cmd = ctypes.create_unicode_buffer(subprocess.list2cmdline(args))
-        last["container"] = _spawn(tok, args, cmd, block, cwd, pi, [os.path.dirname(os.path.abspath(args[0])), *reads])
+        last["container"] = full and _spawn(tok, args, cmd, block, cwd, pi, [os.path.dirname(os.path.abspath(args[0])), *reads])
         if not last["container"]:
             for p in (cwd, *reads):                        # с правом для полной клетки старый способ эти папки не видит
                 subprocess.run([ICACLS, p, "/remove", "*" + sid_text(), "/t", "/q"], capture_output=True, creationflags=0x08000000)

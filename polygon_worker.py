@@ -50,6 +50,9 @@ sysmain systemeventsbroker tapisrv termservice themes timebrokersvc tokenbroker 
 webclient wecsvc wersvc windefend winhttpautoproxysvc winmgmt winrm wlansvc wpnservice wsearch wscsvc wuauserv sense lsm tcpip http""".split())
 
 
+STUB = b"MZ\x90\0\3\0\0\0\4\0\0\0\xff\xff".ljust(78, b"\0") + b"This program cannot be run in DOS mode.\r\r\n$".ljust(2400, b"\0")      # «скачанная программа»
+
+
 def firmware(kind, num=0):
     """Паспорт материнской платы, как у обычного ПК. Пустой или «виртуальный» выдаёт слежку."""
     def smb(typ, body, *words):
@@ -82,6 +85,53 @@ def firmware(kind, num=0):
         return b""
     body = b"\1" * 9 + b"\1" + b"PNP0000 PNP0C0C PNP0C0E PNP0C14 PNP0D80 PNP0C0A".ljust(220, b"\0")
     return name + struct.pack("<IBB", 36 + len(body), 6, 0x5A) + b"ALASKA" + b"A M I   " + struct.pack("<I4sI", 0x1072009, b"AMI ", 0x10013) + body
+
+
+_keep = []
+
+
+def paths_in_cage(drives):
+    """В полной клетке часть Windows не говорит программе полный путь к её же файлу: спросить букву диска клетке не дают.
+    Эмулятору путь нужен, поэтому отвечаем за Windows сами. Прав это не добавляет: файл к этому моменту уже открыт."""
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.GetModuleHandleW.restype, k.GetModuleHandleW.argtypes = ctypes.c_void_p, [ctypes.c_wchar_p]
+    k.VirtualProtect.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)]
+    k.GetFileInformationByHandle.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    base = k.GetModuleHandleW("sogen.pyd")
+    if not base:
+        return
+    proto = ctypes.WINFUNCTYPE(ctypes.c_uint32, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32)
+    known = {int(s): d for s, d in drives}
+
+    def u(a, n=4):
+        return int.from_bytes(ctypes.string_at(a, n), "little")
+    d = base + u(base + u(base + 0x3C) + 24 + 112 + 8)
+    while u(d + 12):
+        names, cells, i = base + (u(d) or u(d + 16)), base + u(d + 16), 0
+        while (n := u(names + i * 8, 8)):
+            if not n >> 63 and ctypes.string_at(base + n + 2) == b"GetFinalPathNameByHandleW":
+                cell = ctypes.c_uint64.from_address(cells + i * 8)
+                real = proto(cell.value)
+
+                def answer(h, buf, size, flags, real=real):
+                    r = real(h, buf, size, flags)
+                    if r or flags & 7:
+                        return r
+                    text, info = ctypes.create_unicode_buffer(4096), (ctypes.c_uint32 * 13)()
+                    if not real(h, ctypes.addressof(text), 4096, 0x4 | 0x8) or not k.GetFileInformationByHandle(h, info) or info[7] not in known:
+                        return 0
+                    full = "\\\\?\\" + known[info[7]] + text.value
+                    if size <= len(full):
+                        return len(full) + 1
+                    ctypes.memmove(buf, ctypes.create_unicode_buffer(full), len(full) * 2 + 2)
+                    return len(full)
+                f, old = proto(answer), ctypes.c_uint32()
+                _keep.append(f)
+                if k.VirtualProtect(ctypes.addressof(cell), 8, 4, ctypes.byref(old)):
+                    cell.value = ctypes.cast(f, ctypes.c_void_p).value
+                    k.VirtualProtect(ctypes.addressof(cell), 8, old.value, ctypes.byref(old))
+            i += 1
+        d += 20
 
 
 class Watch:
@@ -893,7 +943,7 @@ class Watch:
                 return b"84.15.120.33"
             if "msftconnecttest" in low or "msftncsi" in low:
                 return b"Microsoft Connect Test" if "connecttest" in low else b"Microsoft NCSI"
-            return b"MZ\x90\0\3\0\0\0\4\0\0\0\xff\xff".ljust(78, b"\0") + b"This program cannot be run in DOS mode.\r\r\n$".ljust(2400, b"\0")
+            return STUB
 
         def net(url):
             self.note("net", url)
@@ -1061,6 +1111,7 @@ class Watch:
     # ---- прогон
     def run(self):
         import sogen
+        paths_in_cage(self.job.get("drives", ()))
         job, self.sg, self.R = self.job, sogen, sogen.Register
         self.skip = sogen.HookContinuation.skip
         with open(job["sample"], "rb") as f:

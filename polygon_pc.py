@@ -298,18 +298,47 @@ HOME_FOLDERS = ("desktop", "documents", "downloads", "pictures", "music", "video
 _WORDS = ("договор", "отчёт", "аренда", "смета", "семья", "проект", "оплата", "meeting", "report", "budget", "notes", "photo", "лекция", "план", "ремонт")
 
 
+def _base_file(rnd, *tables):
+    """Настоящая база SQLite с выдуманными записями: пустышку вор распознаёт и уходит."""
+    try:
+        import sqlite3
+        db = sqlite3.connect(":memory:")
+        for sql, rows in tables:
+            db.execute(sql)
+            t, n = sql.split()[2], sql.count(",") + 1
+            db.executemany(f"INSERT INTO {t} VALUES ({','.join('?' * n)})", rows)
+        db.commit()
+        return db.serialize()
+    except (ImportError, AttributeError):
+        return b"SQLite format 3\0" + bytes((0x10, 0, 1, 1, 0, 64, 32, 32)) + bytes(4072)
+
+
 def _secret(home, rnd):
     """Приманки «секреты»: пустышки, похожие на хранилища паролей. {группа: [(путь, содержимое)]}"""
-    sq = b"SQLite format 3\0" + bytes((0x10, 0, 1, 1, 0, 64, 32, 32)) + bytes(4072)
+    who = USER.lower() + str(rnd.randrange(10, 99)) + "@example.com"
+    sites = ["https://accounts.google.com/", "https://www.facebook.com/", "https://store.steampowered.com/", "https://github.com/"]
+
+    def sealed():
+        return b"v10" + rnd.randbytes(44)
+    logins = _base_file(rnd, ("CREATE TABLE logins (origin_url TEXT, action_url TEXT, username_element TEXT, username_value TEXT, password_element TEXT, password_value BLOB, "
+                              "signon_realm TEXT, date_created INTEGER, times_used INTEGER, date_last_used INTEGER)",
+                              [(s, s + "login", "email", who, "password", sealed(), s, 13370000000000000 + i, 9 + i, 13380000000000000 + i) for i, s in enumerate(sites)]))
+    cards = _base_file(rnd, ("CREATE TABLE autofill (name TEXT, value TEXT, count INTEGER)", [("email", who, 12)]),
+                       ("CREATE TABLE credit_cards (guid TEXT, name_on_card TEXT, expiration_month INTEGER, expiration_year INTEGER, card_number_encrypted BLOB)", []))
+    cookies = _base_file(rnd, ("CREATE TABLE cookies (creation_utc INTEGER, host_key TEXT, name TEXT, value TEXT, encrypted_value BLOB, path TEXT, expires_utc INTEGER, is_secure INTEGER, is_httponly INTEGER)",
+                               [(13370000000000000 + i, "." + s.split("/")[2], "sid", "", sealed(), "/", 13450000000000000, 1, 1) for i, s in enumerate(sites)]))
+    fox = _base_file(rnd, ("CREATE TABLE moz_cookies (id INTEGER, name TEXT, value TEXT, host TEXT, path TEXT, expiry INTEGER)",
+                           [(i, "sid", rnd.randbytes(12).hex(), "." + s.split("/")[2], "/", 1900000000) for i, s in enumerate(sites)]))
+    keys = _base_file(rnd, ("CREATE TABLE metaData (id TEXT, item1 BLOB, item2 BLOB)", [("password", rnd.randbytes(20), rnd.randbytes(48))]))
     chrome, edge = "appdata/local/google/chrome/user data", "appdata/local/microsoft/edge/user data"
     state = b'{"os_crypt":{"encrypted_key":"RFBBUEkBAAAA0Iyd3wEV0RGMegDAT8KX6w=="},"profile":{"last_used":"Default"}}'
     ff = "appdata/roaming/mozilla/firefox/profiles/x7k2m9qd.default-release"
     out = {"aux": [], "browser": [], "wallet": [], "messenger": [], "keys": []}
     for b in (chrome, edge):
         out["aux"] += [(b + "/local state", state)]        # это настройки, их читают и честные программы
-        out["browser"] += [(b + "/default/login data", sq), (b + "/default/web data", sq),
-                           (b + "/default/network/cookies", sq)]
-    out["browser"] += [(ff + "/logins.json", b'{"nextId":3,"logins":[]}'), (ff + "/key4.db", sq), (ff + "/cookies.sqlite", sq)]
+        out["browser"] += [(b + "/default/login data", logins), (b + "/default/web data", cards),
+                           (b + "/default/network/cookies", cookies)]
+    out["browser"] += [(ff + "/logins.json", b'{"nextId":3,"logins":[]}'), (ff + "/key4.db", keys), (ff + "/cookies.sqlite", fox)]
     out["wallet"] += [("appdata/roaming/bitcoin/wallet.dat", rnd.randbytes(4096)), ("appdata/roaming/electrum/wallets/default_wallet", rnd.randbytes(900)),
                       ("appdata/roaming/exodus/exodus.wallet/seed.seco", rnd.randbytes(700)),
                       (chrome + "/default/local extension settings/nkbihfbeogaeaoehlefnkodbefgpgknn/000003.log", rnd.randbytes(600))]
