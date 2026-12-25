@@ -22,6 +22,7 @@ A = {
     "INJECT": (100, "decisive", "inject", "встроила свой код в чужую программу", "T1055"),
     "AV_OFF": (90, "decisive", "defense", "пыталась отключить Защитник Windows", "T1562"),
     "NOTE": (50, "core", "damage", "разложила одинаковую записку по папкам с документами", "T1486"),
+    "BOOT_FIX": (45, "core", "damage", "отключала восстановление Windows при сбое загрузки", "T1490"),
     "DAMAGE": (30, "core", "damage", "изменила или удалила чужой документ", "T1565"),
     "DISK_RAW": (50, "core", "damage", "полезла писать прямо на диск, мимо файлов", "T1561"),
     "STEAL_ONE": (45, "core", "steal", "прочитала хранилище с паролями", "T1555"),
@@ -195,17 +196,18 @@ def text_layers(raw):
 
 
 BACKUP_RE = re.compile(r"vssadmin[^\n]{0,40}(?:delete\s+shadows|resize\s+shadowstorage)|wmic[^\n]{0,60}shadowcopy[^\n]{0,60}delete"
-                       r"|win32_shadowcopy[^\n]{0,80}(?:delete|remove)|wbadmin[^\n]{0,20}delete|bcdedit[^\n]{0,80}(?:recoveryenabled\W+no|ignoreallfailures)", re.I)
+                       r"|win32_shadowcopy[^\n]{0,80}(?:delete|remove)|wbadmin[^\n]{0,20}delete", re.I)
+BOOT_RE = re.compile(r"bcdedit[^\n]{0,80}(?:recoveryenabled\W+no|ignoreallfailures)", re.I)      # так делают и вымогатели, и обычные настройщики
 AVOFF_RE = re.compile(r"(?:Set|Add)-MpPreference[^\n]{0,200}-(?:Disable\w+|Exclusion\w+)|sc(?:\.exe)?\s+(?:stop|delete|config)\s+\"?windefend", re.I)
 AVKILL_RE = re.compile(r"taskkill[^\n]{0,120}(?:msmpeng|avp|avast|avgui|egui|ekrn|mbam|bdagent|dwservice)", re.I)
 TASK_RE = re.compile(r"schtasks[^\n]{0,20}/create[^\n]{0,400}", re.I)
-ODD_RE = re.compile(r"\\appdata\\|\\temp\\|\\users\\public\\|\\programdata\\[^\\]+\.(?:exe|scr|bat|vbs|js|ps1)|%(?:temp|tmp|appdata|localappdata|public)%"
+ODD_RE = re.compile(r"\\appdata\\|\\(?:system)?temp\\|\\users\\public\\|\\programdata\\[^\\]+\.(?:exe|scr|bat|vbs|js|ps1)|%(?:temp|tmp|appdata|localappdata|public)%"
                     r"|\.(?:vbs|js|ps1|hta)\b|mshta|powershell", re.I)
 
 
 def judge_command(case, cmd):
     cmd += "\n" + (hunter.decode_enc(cmd) or "")
-    for rx, code in ((BACKUP_RE, "BACKUP_KILL"), (AVOFF_RE, "AV_OFF"), (AVKILL_RE, "AV_KILL")):
+    for rx, code in ((BACKUP_RE, "BACKUP_KILL"), (BOOT_RE, "BOOT_FIX"), (AVOFF_RE, "AV_OFF"), (AVKILL_RE, "AV_KILL")):
         m = rx.search(cmd)
         if m:
             case.add(code, m.group(0)[:160])
@@ -349,7 +351,7 @@ def assess(case, rep, decoys, disk, mem, sha, name, trusted):
         target = os.path.normcase(exe or hunter.exe_from_command(cmd) or "")
         if target in loaded:
             case.add("LOADER", target)
-        elif target in new and "\\temp\\" in target and not trusted:
+        elif target in new and "temp\\" in target and not trusted:
             case.add("HIDDEN_RUN", target)
     for x in by["service_new"]:
         exe = str((x + ["", ""])[1])

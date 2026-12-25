@@ -33,7 +33,7 @@ PROCESSES = (("System", 4, 0), ("smss.exe", 412, 4), ("csrss.exe", 624, 412), ("
 class Watch:
     def __init__(self, job):
         self.job, self.ev, self.seen, self.cnt = job, [], collections.Counter(), collections.Counter()
-        self.h, self.pend, self.exec, self.mods = {}, {}, {}, []
+        self.h, self.pend, self.exec, self.mods, self.back = {}, {}, {}, [], {}
         self.dumps, self.dumped, self.t0, self.main = [], 0, time.time(), None
         self.payload, self.kids, self.fake_alloc, self.last_sys = {}, 0, 0x1F0000000, time.time()
         self.net_left, self.code, self.skip_calls = {}, {}, set(job.get("skip", ()))
@@ -103,7 +103,16 @@ class Watch:
 
     def later(self, ptr, kind, name):
         """Номер (handle) система запишет после вызова — прочитаем его при следующем вызове этого потока."""
-        self.pend[self.app.current_thread_id] = (ptr, kind, name)
+        app = self.app
+        self.pend[app.current_thread_id] = (ptr, kind, name)
+        # у 32-битных программ место под номер живёт недолго: читаем его сразу, как только вызов вернулся
+        try:
+            ip = app.read_register(self.R.rip)
+            ip += 2 if self.mem(ip, 2) == b"\x0f\x05" else 0
+            if ip not in self.back:
+                self.back[ip] = app.hooks.memory_execution_at(ip, lambda *a: self.settle())
+        except Exception as e:
+            self.cnt["!back " + type(e).__name__] += 1
 
     def settle(self):
         p = self.pend.pop(self.app.current_thread_id, None)

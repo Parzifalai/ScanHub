@@ -239,7 +239,7 @@ def template(base, emit=lambda s: None):
 
 # ------------------------------------------------------------------ файлы и приманки
 
-FOLDERS = ("windows/temp", "windows/tasks", "windows/prefetch", "program files/common files", "program files (x86)/common files",
+FOLDERS = ("windows/temp", "windows/systemtemp", "windows/tasks", "windows/prefetch", "program files/common files", "program files (x86)/common files",
            "program files/google/chrome/application", "programdata/microsoft/windows/start menu/programs/startup", "users/public/desktop",
            "users/public/documents", "users/default")
 HOME_FOLDERS = ("desktop", "documents", "downloads", "pictures", "music", "videos", "appdata/locallow", "appdata/local/temp",

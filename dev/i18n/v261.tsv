@@ -138,3 +138,4 @@ Windows не отпустила файлы поддельного ПК	Windows d
 Можно свернуть окно.	You can minimise the window.
 Не удалось скачать	Could not download
 Часть команд в скрипте была спрятана, но их удалось прочитать.	Some commands in the script were hidden, but they could still be read.
+отключала восстановление Windows при сбое загрузки	turned off Windows recovery after a failed startup
