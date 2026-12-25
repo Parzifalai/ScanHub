@@ -148,9 +148,12 @@ def _puzzles(t):
     out = []
     lits = [m.group(2) for m in list(re.finditer(r"(['\"])([^'\"\r\n]{8,4000})\1", t))[:400]]
     out += [s[::-1] for s in lits]
-    for m in list(re.finditer(r"(['\"])((?:[^'\"\r\n]*\{\d{1,2}\})+[^'\"\r\n]*)\1\s*-f\s*((?:['\"][^'\"\r\n]*['\"]\s*,?\s*)+)", t, re.I))[:100]:
-        parts = re.findall(r"['\"]([^'\"\r\n]*)['\"]", m.group(3))
-        out.append(re.sub(r"\{(\d+)\}", lambda k: parts[int(k.group(1))] if int(k.group(1)) < len(parts) else "", m.group(2)))
+    # "{1}{0}" -f "б","а". Ищем от «-f» назад до кавычки: искать слева направо на сжатых скриптах выходило минутами
+    for m in list(re.finditer(r"(['\"])\s{0,20}-f\s{0,20}((?:['\"][^'\"\r\n]{0,400}['\"]\s{0,20},?\s{0,20}){1,60})", t, re.I))[:100]:
+        form = t[t.rfind(m.group(1), max(0, m.start() - 4000), m.start()) + 1:m.start()]
+        if re.search(r"\{\d{1,2}\}", form) and "\n" not in form:
+            parts = re.findall(r"['\"]([^'\"\r\n]*)['\"]", m.group(2))
+            out.append(re.sub(r"\{(\d{1,2})\}", lambda k: parts[int(k.group(1))] if int(k.group(1)) < len(parts) else "", form))
     rep = re.findall(r"(?:\.replace\(|-c?replace)\s*['\"]([^'\"\r\n]{1,20})['\"]\s*,\s*['\"]([^'\"\r\n]{0,20})['\"]", t, re.I)[:10]
     rep += [(a, "") for a in re.findall(r"-c?replace\s*['\"]([^'\"\r\n]{1,20})['\"](?!\s*,)", t, re.I)[:10]]
     for s in lits[:200] if rep else ():

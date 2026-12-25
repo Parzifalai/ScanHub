@@ -228,6 +228,19 @@ def pc_tests():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def speed_tests():
+    """Текст, на котором разбор мог бы застрять: вирус подсунул бы такой нарочно."""
+    import time
+    for name, t in (("скобки без кавычек", "{1}" * 400000), ("кавычка и скобки", "'" + "{1}a" * 300000), ("числа", "255," * 400000 + "x"), ("пробелы", "'a' " + " " * 900000 + "x"),
+                    ("одна длинная строка", "a.replace('b" * 90000), ("base64", "QUJD" * 300000 + "!"), ("кавычки", "'" * 900000), ("команды", "schtasks wmic bcdedit " * 40000)):
+        t0 = time.time()
+        for x in J.text_layers(t.encode()):
+            J.hunter.script_signals(x)
+            for line in x.splitlines()[:4000]:
+                J.judge_command(J.Case(), line[:4000])
+        check(f"разбор не зависает: {name}", time.time() - t0 < 8, f"{time.time() - t0:.1f} с")
+
+
 def small_tests():
     """Мелочи, на которых движок уже спотыкался. Нужен скачанный эмулятор."""
     with tempfile.TemporaryDirectory() as d:
@@ -253,6 +266,7 @@ if __name__ == "__main__":
     judge_tests()
     script_tests()
     inside_tests()
+    speed_tests()
     report_tests()
     box_tests()
     pc_tests()
