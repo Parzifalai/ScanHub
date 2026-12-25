@@ -430,6 +430,7 @@ def _reg_backup(reg, prefix):
             return bak
     except (OSError, subprocess.TimeoutExpired):
         pass
+    _forget_backups([bak])
     return None
 
 
@@ -492,7 +493,7 @@ def remove_leftovers(items, run_elevated):
                 else:
                     errors.append(f"{path}: не удалось удалить ключ")
             else:
-                ops.append({**_reg_op(reg, bak), "count": True})
+                ops.append({**_reg_op(reg, bak), "count": True, "bak": bak})
                 hklm.append(bak)
     if ops:
         try:
@@ -500,6 +501,8 @@ def remove_leftovers(items, run_elevated):
             for op, r in zip(ops, res):
                 if op["type"] == "recycle":
                     ok += r.get("removed", 0) if r.get("ok") else 0
+                elif op.get("count") and r.get("code") == 9:             # копия с правами администратора не снялась — раздел не тронут
+                    _forget_backups([op["bak"]])
                 elif op.get("count"):
                     ok += 1 if r.get("ok") and r.get("code") == 0 else 0
         except PermissionError as e:

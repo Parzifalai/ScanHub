@@ -2264,7 +2264,7 @@ def scan(mode="quick", emit=print, stopped=lambda: False, admin_out=None, autoru
             e.no_sig = True
             e.add(code, ev)
         mp, avs = extras.get("mp"), [a for a in (extras.get("av") or []) if isinstance(a, dict)]
-        other_av = [a["name"] for a in avs if a.get("name") and "defender" not in a["name"].lower() and (a.get("state", 0) >> 12) & 1]
+        other_av = [a["name"] for a in avs if a.get("name") and not re.search(r"(windows|microsoft)\s+defender", a["name"], re.I) and (a.get("state", 0) >> 12) & 1]
         if isinstance(mp, dict) and mp.get("rtp") is False and not other_av and mp.get("mode") != "Passive Mode":
             e = h.ent("d:rtp", "system")
             e.title, e.no_sig = "Постоянная защита Windows выключена", True

@@ -4,7 +4,9 @@
 Запуск:  python -X utf8 dev\\fixes_selftest.py
 """
 import ctypes
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -195,6 +197,18 @@ def t_tweaks():
         check("настройки: ошибка команды замечена", False)
     except RuntimeError as e:
         check("настройки: известно, что применилось", [o["ps"] for o in e.done] == ["one"], e.done)
+
+
+def t_other_av():
+    """Bitdefender — другой антивирус, хотя в его названии есть «defender»."""
+    ps = open(os.path.join(ROOT_DIR, "registry", "defender.json"), encoding="utf-8").read()
+    for where, text in (("registry", json.loads(ps)["source"]["status_ps"]), ("system", open(os.path.join(ROOT_DIR, "system.py"), encoding="utf-8").read())):
+        rx = re.search(r"displayName -notmatch '([^']+)'", text)[1]
+        out = subprocess.run(["powershell", "-NoProfile", "-Command", "'Windows Defender','Microsoft Defender Antivirus','Bitdefender Antivirus','Kaspersky' | ? { $_ -notmatch '" + rx + "' }"],
+                             capture_output=True, text=True).stdout.split("\n")
+        check(f"другой антивирус ({where}): Bitdefender и Kaspersky, но не Defender", [x.strip() for x in out if x.strip()] == ["Bitdefender Antivirus", "Kaspersky"], out)
+    import deepscan
+    check("подпись: издатель читается", deepscan._signed_by(os.path.join(os.environ["WINDIR"], "explorer.exe"), "Microsoft"))
 
 
 def t_security():

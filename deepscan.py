@@ -151,9 +151,9 @@ def _signed_by(path, who):
     except OSError:
         return False
     if not _SIG_CACHE.get(key, ("",))[0]:             # неудачную проверку не запоминаем — в следующий раз спросим снова
-        ps = ("$s = Get-AuthenticodeSignature -LiteralPath $env:SCANHUB_ARG; "
+        ps = (quiet.UTF8 + "$s = Get-AuthenticodeSignature -LiteralPath $env:SCANHUB_ARG; "
               "[string]$s.Status + '|' + [string]$s.SignerCertificate.Subject")
-        out = quiet.run(["powershell", "-NoProfile", "-Command", ps], timeout=180, text=True, env={**os.environ, "SCANHUB_ARG": path}).stdout.strip()
+        out = quiet.run(["powershell", "-NoProfile", "-Command", ps], timeout=180, text=True, encoding="utf-8", env={**os.environ, "SCANHUB_ARG": path}).stdout.strip()
         st, _, subj = out.partition("|")
         _SIG_CACHE[key] = (st, subj)
     st, subj = _SIG_CACHE[key]

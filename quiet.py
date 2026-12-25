@@ -18,6 +18,8 @@ UTF8 = "[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
 
 def run(cmd, timeout=60, **kw):
     """Как subprocess.run с захватом вывода, но зависшая или отсутствующая команда даёт код -1, а не вечное ожидание."""
+    if kw.get("text"):
+        kw.setdefault("errors", "replace")             # буква, которой нет в кодировке, — не повод падать
     try:
         return subprocess.run(cmd, capture_output=True, timeout=timeout, creationflags=NO_WINDOW, **kw)
     except (OSError, subprocess.TimeoutExpired):

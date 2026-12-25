@@ -356,7 +356,7 @@ def health():
     d = ps(r"""
 $o = [ordered]@{}
 $m = Get-MpComputerStatus
-$av=@(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction SilentlyContinue | Where-Object { $_.displayName -notmatch 'Defender' -and (([int]$_.productState -shr 12) -band 1) } | ForEach-Object { [string]$_.displayName }); 
+$av=@(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction SilentlyContinue | Where-Object { $_.displayName -notmatch '(Windows|Microsoft)\s+Defender' -and (([int]$_.productState -shr 12) -band 1) } | ForEach-Object { [string]$_.displayName }); 
 $o.defender = @{realtime=$m.RealTimeProtectionEnabled; sig_age=$m.AntivirusSignatureAge; quick_age=$m.QuickScanAge; tamper=$m.IsTamperProtected; enabled=$m.AntivirusEnabled; other_av=$av}
 $o.firewall = @(Get-NetFirewallProfile | ForEach-Object { @{name=[string]$_.Name; on=[bool]$_.Enabled} })
 $pol = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'

@@ -9,7 +9,7 @@
   "source": {
     "type": "system",
     "path": "%ProgramFiles%\\Windows Defender\\MpCmdRun.exe",
-    "status_ps": "$s=Get-MpComputerStatus; $av=@(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction SilentlyContinue | Where-Object { $_.displayName -notmatch 'Defender' -and (([int]$_.productState -shr 12) -band 1) } | ForEach-Object { [string]$_.displayName }); [pscustomobject]@{version=$s.AMProductVersion; signatures=$s.AntivirusSignatureVersion; updated=$(if ($s.AntivirusSignatureLastUpdated) { $s.AntivirusSignatureLastUpdated.ToString('yyyy-MM-ddTHH:mm:ss') }); realtime=$s.RealTimeProtectionEnabled; other_av=$av} | ConvertTo-Json -Compress"
+    "status_ps": "$s=Get-MpComputerStatus; $av=@(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction SilentlyContinue | Where-Object { $_.displayName -notmatch '(Windows|Microsoft)\\s+Defender' -and (([int]$_.productState -shr 12) -band 1) } | ForEach-Object { [string]$_.displayName }); [pscustomobject]@{version=$s.AMProductVersion; signatures=$s.AntivirusSignatureVersion; updated=$(if ($s.AntivirusSignatureLastUpdated) { $s.AntivirusSignatureLastUpdated.ToString('yyyy-MM-ddTHH:mm:ss') }); realtime=$s.RealTimeProtectionEnabled; other_av=$av} | ConvertTo-Json -Compress"
   },
   "exit_codes": {
     "0": [
