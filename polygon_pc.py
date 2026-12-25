@@ -17,7 +17,7 @@ HOME = rf"C:\Users\{USER}"
 PCNAME = "DESKTOP-K7Q2M1A"
 SID = "S-1-5-21-1004336348-1177238915-682003330-1001"
 READ64 = winreg.KEY_READ | winreg.KEY_WOW64_64KEY
-VERSION = 5                                       # поменялось содержимое реестра — собрать заново
+VERSION = 7                                       # поменялось содержимое реестра — собрать заново
 SYSTEM_DIRS = ("System32", "SysWOW64", "Fonts", "Globalization", "WinSxS", "SystemResources", "Cursors", "Microsoft.NET", "assembly", "INF", "Registration")
 SYSTEM_FILES = ("explorer.exe", "notepad.exe", "WindowsShell.Manifest", "win.ini", "system.ini")
 ENV = {
@@ -123,12 +123,18 @@ def _com(h):
                 ids.add(winreg.QueryValueEx(k, "")[0])
         except OSError:
             pass
-    ids |= {"{F414C260-6AC0-11CF-B6D1-00AA00BBBB58}", "{B54F3741-5B07-11CF-A4B0-00AA004A55E8}", "{06290BD5-48AA-11D2-8432-006008C3FBFC}"}
+    ids |= {"{F414C260-6AC0-11CF-B6D1-00AA00BBBB58}", "{B54F3741-5B07-11CF-A4B0-00AA004A55E8}", "{06290BD5-48AA-11D2-8432-006008C3FBFC}",
+            # JavaScript в Windows 11 обслуживают новые библиотеки jscript9Legacy и jscript9
+            "{6F54557F-7D6E-4FAD-8AA3-7907EB385A2F}", "{2CF0F912-098E-423C-BED5-15A7D0E52944}", "{CF646147-D47B-48DD-8476-C942DBEBE9A2}", "{EDFDC420-2CF5-4F72-ACBF-4BB0A235B445}",
+            "{16D51579-A30B-4C8B-A276-0FF4DC41E755}", "{842A1268-6E6A-465C-868F-8BC445B9828F}", "{F414C262-6AC0-11CF-B6D1-00AA00BBBB58}", "{B54F3743-5B07-11CF-A4B0-00AA004A55E8}",
+            "{3F4DACA4-160D-11D2-A8E9-00104B365C9F}"}
     for x in ids:
         for d in ("", "WOW6432Node\\"):
             _copy(winreg.HKEY_LOCAL_MACHINE, root + d + "CLSID\\" + x, h, "Classes\\" + d + "CLSID\\" + x, 4)
     for x in (".js", ".jse", ".vbs", ".vbe", ".wsf", ".bat", ".cmd", ".ps1", "JSFile", "JSEFile", "VBSFile", "VBEFile", "WSFFile", "batfile", "cmdfile"):
         _copy(winreg.HKEY_LOCAL_MACHINE, root + x, h, "Classes\\" + x, 4)
+    # новая библиотека JavaScript в эмуляторе закрывается сама, старая работает: эта настройка Windows возвращает старую
+    _put(h, r"Policies\Microsoft\Internet Explorer\Main", "JScriptReplacement", 0, winreg.REG_DWORD)
     # библиотеки типов: без них WScript.Shell и FileSystemObject не отвечают на имена функций
     for x in ("{F935DC20-1CF0-11D0-ADB9-00C04FD58A0B}", "{420B2830-E718-11CF-893D-00A0C9054228}", "{50A7E9B0-70EF-11D1-B75A-00A0C90564FE}", "{00020430-0000-0000-C000-000000000046}"):
         _copy(winreg.HKEY_LOCAL_MACHINE, root + "TypeLib\\" + x, h, "Classes\\TypeLib\\" + x, 5)

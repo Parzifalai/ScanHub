@@ -37,7 +37,8 @@ BUDGET, BUDGET_DEEP = 150, 600                            # на файл со �
 MAX_RUNS, MAX_DEPTH, MAX_SAMPLE, MAX_REPORT = 5, 2, 300 << 20, 12 << 20
 _SYS = "c:/windows/system32/"
 HOSTS = {**dict.fromkeys((".bat", ".cmd"), ("cmd.exe", 'cmd.exe /d /c "{}"')),
-         **dict.fromkeys((".js", ".jse", ".vbs", ".vbe", ".wsf"), ("cscript.exe", 'cscript.exe //nologo "{}"')),
+         **dict.fromkeys((".jse", ".vbs", ".vbe", ".wsf"), ("cscript.exe", 'cscript.exe //nologo "{}"')),
+         ".js": ("cscript.exe", 'cscript.exe //nologo //e:{{F414C260-6AC0-11CF-B6D1-00AA00BBBB58}} "{}"'),
          ".ps1": ("windowspowershell/v1.0/powershell.exe", 'powershell.exe -NoLogo -NonInteractive -ExecutionPolicy Bypass -File "{}"')}
 XOR = bytes(b ^ 0xA5 for b in range(256))
 _busy = threading.Lock()
