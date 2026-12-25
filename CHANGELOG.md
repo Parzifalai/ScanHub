@@ -6,6 +6,14 @@ The text of the newest version's section goes into the GitHub release descriptio
 
 ## 2.6.0
 
+**New: Test Range, ScanHub's own engine**
+- It runs an unknown file on a fake computer inside an emulator and watches what the file does: whether it damages documents, reads passwords, or gets into other programs and startup. The file never runs in your real Windows.
+- If a program waits an hour or a day before it starts, time on the fake computer is skipped forward.
+- It checks programs, scripts, MSI installers, shortcuts, macros in documents, and whatever is inside ZIP, 7z, RAR, ISO and CAB files.
+- It works offline and on Windows Home. The Sogen emulator has to be downloaded once, about 8 MB.
+- It needs an ordinary Intel or AMD processor and doesn't run on ARM computers.
+- “Nothing bad seen” doesn't mean “safe”: some programs don't work in the emulator, and a clever virus can lie low.
+
 **False alarms**
 - An ordinary file is no longer shown as “Dangerous” because of a single mark in the CIRCL database. Such a mark proves nothing on its own, so it's now just a note.
 - If Defender couldn't check a file, ScanHub says so. It used to look like a detected threat.
