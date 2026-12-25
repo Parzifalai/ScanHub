@@ -109,7 +109,7 @@ def forget():
         pass
 
 
-_open = set()
+_open, _shut = set(), set()
 
 
 def let(path, write=False):
@@ -126,14 +126,16 @@ def let(path, write=False):
     r = subprocess.run([ICACLS, path, "/grant", f"*{sid_text()}:{mark}", "/q"], capture_output=True, creationflags=0x08000000)
     if r.returncode:
         raise OSError("не удалось открыть папку для клетки")
+    _shut.discard(path)
     if not write:
         _open.add(path)
 
 
-def low_dir(path):
+def low_dir(path, full=True):
     """Разрешить процессу с низким уровнем доверия писать в эту папку."""
     try:
-        let(path, True)
+        if full:
+            let(path, True)
     except (OSError, AttributeError):
         pass                                               # Windows без AppContainer: останется клетка попроще
     r = subprocess.run([ICACLS, path, "/setintegritylevel", "(OI)(CI)L"], capture_output=True, creationflags=0x08000000)
@@ -224,11 +226,17 @@ def run(args, cwd, env, limit, stopped=lambda: False, reads=(), full=True):
         cmd = ctypes.create_unicode_buffer(subprocess.list2cmdline(args))
         last["container"] = full and _spawn(tok, args, cmd, block, cwd, pi, [os.path.dirname(os.path.abspath(args[0])), *reads])
         if not last["container"]:
-            for p in (cwd, os.path.dirname(os.path.abspath(args[0])), *reads):      # с правом для полной клетки старый способ эти папки не видит
-                if p != cwd and not os.path.normcase(os.path.realpath(p)).startswith(os.path.normcase(os.path.realpath(HOME)) + os.sep):
+            home = os.path.normcase(os.path.realpath(HOME)) + os.sep
+            for p in (*([cwd] if full else []), os.path.dirname(os.path.abspath(args[0])), *reads):      # с правом для полной клетки старый способ эти папки не видит
+                if p in _shut or p != cwd and p not in _open and not os.path.normcase(os.path.realpath(p)).startswith(home):
                     continue                               # чужие папки не трогаем
-                subprocess.run([ICACLS, p, "/remove", "*" + sid_text(), "/t", "/q"], capture_output=True, creationflags=0x08000000)
+                try:
+                    subprocess.run([ICACLS, p, "/remove", "*" + sid_text(), "/t", "/q"], capture_output=True, creationflags=0x08000000)
+                except (OSError, AttributeError):
+                    break                                  # в этой Windows полной клетки нет, и прав для неё тоже
                 _open.discard(p)
+                if p != cwd:
+                    _shut.add(p)
             _need(adv.CreateProcessAsUserW(tok, args[0], cmd, None, None, False, 0x4 | 0x400 | 0x08000000 | 0x4000, block, cwd,
                                            ctypes.byref(si), ctypes.byref(pi)), "запуск наблюдателя")
         if not k32.AssignProcessToJobObject(job, pi.p):

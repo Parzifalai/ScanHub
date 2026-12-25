@@ -162,7 +162,22 @@ def run(path, name, kind, limit, stopped=lambda: False, neighbours=True, emit=la
         skip.append(bad)
 
 
-_cage = {"full": True}                                    # годится ли на этом ПК полная клетка
+_cage = {"full": None}                                    # годится ли на этом ПК полная клетка; None — ещё не проверяли
+
+
+def _full(stopped):
+    """Полную клетку пробуем один раз и на программе самой Windows. По незнакомому файлу так решать нельзя:
+    он мог бы притвориться сбоем, чтобы его перезапустили в клетке попроще."""
+    if _cage["full"] is None:
+        try:
+            rep = _run(os.path.join(os.environ.get("SystemRoot", "C:\\Windows"), "System32", "hostname.exe"), "hostname.exe", "exe", 20, stopped, False,
+                       lambda s: None, "", ["NtUserDoInitMessagePumpHook", "NtUserDoUninitMessagePumpHook"], (), True)[0]
+        except OSError:
+            rep = {}
+        if stopped():
+            return True
+        _cage["full"] = bool(rep.get("calls")) and box.last["container"]
+    return _cage["full"]
 
 
 def silent_args(path):
@@ -176,8 +191,9 @@ def silent_args(path):
     return ""
 
 
-def _run(path, name, kind, limit, stopped, neighbours, emit, args, skip, parts=()):
+def _run(path, name, kind, limit, stopped, neighbours, emit, args, skip, parts=(), full=None):
     tpl = pc.template(_base(), emit)
+    full = _full(stopped) if full is None else full
     d = tempfile.mkdtemp(prefix="run_", dir=BASE)
     try:
         root, out = os.path.join(d, "pc"), os.path.join(d, "out")
@@ -219,15 +235,10 @@ def _run(path, name, kind, limit, stopped, neighbours, emit, args, skip, parts=(
             job["command_line"] = "rundll32.exe \"" + gdir.replace("/", "\\") + low + "\",#1"
         with open(os.path.join(d, "job.json"), "w", encoding="utf-8") as f:
             json.dump(job, f, ensure_ascii=False)
-        box.low_dir(d)
-        for full in ((True, False) if _cage["full"] else (False,)):
-            code = box.run([_python(), "-I", "-X", "utf8", os.path.join(HERE, "polygon_worker.py"), os.path.join(d, "job.json")], d, box.clean_env(d), limit + 45, stopped,
-                           (os.path.join(HERE, "polygon_worker.py"), pkg_dir()), full)
-            rep = read_report(os.path.join(out, "report.json"))
-            # файл ещё не начинал работать, а эмулятору не дали открыть свои папки: на этом ПК полная клетка не годится
-            if not (box.last["container"] and (rep.get("calls", 0) == 0 and re.search(r"denied|отказано", rep.get("error") or "", re.I) or not rep and code)):
-                break
-            _cage["full"] = False
+        box.low_dir(d, full)
+        code = box.run([_python(), "-I", "-X", "utf8", os.path.join(HERE, "polygon_worker.py"), os.path.join(d, "job.json")], d, box.clean_env(d), limit + 45, stopped,
+                       (os.path.join(HERE, "polygon_worker.py"), pkg_dir()), full)
+        rep = read_report(os.path.join(out, "report.json"))
         if not rep:
             rep = {"error": "эмулятор завис" if code is None else "эмулятор закрылся с ошибкой", "events": [], "stop": "break", "repeats": {}}
         return rep, decoys, changes(root, decoys, sample), dumps(out, rep)
@@ -388,7 +399,11 @@ def _analyze(path, emit, stopped, deep, progress):
                 continue
             if kind == "exe" and judge.frozen(p):
                 emit("Программа собрана из кода на Python: достаю его и читаю отдельно.")
-                for q in unpack(p, name, kids, stopped)[1]:
+                _, code, _, notes = unpack(p, name, kids, stopped)
+                for x in notes:
+                    if x in INSIDE:
+                        emit(INSIDE[x])
+                for q in code:
                     with open(q, "rb") as f:
                         judge.python_code(case, f.read(), name, os.path.basename(q).startswith("entry"), trusted)
             ext = os.path.splitext(name)[1].lower()
@@ -575,8 +590,11 @@ def inside(case, path, name, depth, kids, emit, stopped=lambda: False):
     todo = [(r, _, f) for _, r, f in sorted(todo)]
     progs = [f for r, _, f in todo if r < 4]
     # библиотеки проверяем сами по себе, только если программ нет: иначе они нужны программе как соседи
-    pick = progs or [f for _, _, f in todo]
-    dlls = [f for r, _, f in todo if r == 4] if progs else []
+    own = [f for _, _, f in todo if f.lower().endswith(".msi.dll")]      # помощники самого установщика: рядом с программой их не кладут
+    pick = progs or [f for _, _, f in todo if f not in own]
+    for f in own[:40]:
+        judge.glance(case, f, os.path.basename(f), False)
+    dlls = [f for r, _, f in todo if r == 4 and f not in own] if progs else []
     if dlls:
         signed = system.signatures([f for r, _, f in todo if r == 2][:20])
         beside = any(x.get("status") == "Valid" for x in signed.values())
@@ -585,7 +603,7 @@ def inside(case, path, name, depth, kids, emit, stopped=lambda: False):
                 case.loose.update(progs)                   # рядом чужая библиотека: подпись программы за неё не ручается
     if pick:
         emit("Внутри: " + ", ".join(os.path.basename(f) for f in pick[:6]) + (f" и ещё {len(pick) - 6}" if len(pick) > 6 else ""))
-    return pick, bool(cmds), any(n in ("password", "closed", "broken", "many") for n in notes)
+    return pick, bool(cmds or own), any(n in ("password", "closed", "broken", "many") for n in notes)
 
 
 if __name__ == "__main__":

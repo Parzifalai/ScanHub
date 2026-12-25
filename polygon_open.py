@@ -44,6 +44,10 @@ class Out:
         except OSError as e:
             self.note("av" if getattr(e, "winerror", 0) in (225, 226) else "broken")
 
+    def index(self):
+        with open(os.path.join(self.dir, "~index.json"), "w", encoding="utf-8") as f:
+            json.dump({"files": self.files, "commands": self.commands[:50], "notes": self.notes}, f)
+
     def note(self, code):
         if code not in self.notes:
             self.notes.append(code)
@@ -268,7 +272,7 @@ def msi(path, out):
     use = {}
     for r in rows("SELECT `Action`,`Type`,`Source`,`Target` FROM `CustomAction`"):
         name, kind, src, tgt = text(r, 1), m.MsiRecordGetInteger(r, 2) & 0x3F, text(r, 3), text(r, 4)
-        if kind in (2, 5, 6):
+        if kind in (5, 6) or kind == 2 and src not in use:
             use[src] = kind                                  # программа или скрипт, спрятанные в самом установщике
         if kind in (2, 18, 34, 50) and tgt:
             out.commands.append(["msi", tgt])
@@ -282,7 +286,7 @@ def msi(path, out):
         elif data[:2] == b"MZ" and len(data) > 64:
             pe = int.from_bytes(data[60:64], "little")
             if data[pe:pe + 4] == b"PE\0\0" and pe + 24 < len(data):      # библиотеки установщика рассчитаны на msiexec: их не запускаем, а только осматриваем
-                out.save(n + (".dll" if data[pe + 23] & 0x20 else ".exe"), data)
+                out.save(n + (".msi.dll" if data[pe + 23] & 0x20 else "" if n.lower().endswith(".exe") else ".exe"), data)
     names = {}
     for r in rows("SELECT `File`,`FileName` FROM `File`"):
         names[text(r, 1)] = text(r, 2).split("|")[-1]
@@ -304,41 +308,45 @@ def msi(path, out):
 def link(b, out):
     """Что запустит ярлык: программа, аргументы, адрес. Разбор по MS-SHLLINK."""
     flags, show, at = struct.unpack_from("<I", b, 20)[0], struct.unpack_from("<I", b, 60)[0], 76
-    target = ""
+    target = second = ""
     if flags & 1:
         n = struct.unpack_from("<H", b, at)[0]
-        i, parts = at + 2, []
-        while i + 2 < at + n:                              # путь по кусочкам: диск, папки, файл
+        i, parts, end = at + 2, [], min(len(b), at + 2 + n)
+        while i + 2 < end:                                 # путь по кусочкам: диск, папки, файл
             step = struct.unpack_from("<H", b, i)[0]
-            if step < 4:
+            if step < 4 or i + step > end:
                 break
             item = b[i:i + step]
             if item[2] & 0x70 == 0x20:
                 parts.append(item[3:].split(b"\0")[0].decode("mbcs", "replace").rstrip("\\"))
             elif item[2] & 0x70 == 0x30 and step > 16:
                 short, e = item[14:].split(b"\0")[0].decode("mbcs", "replace"), item.find(b"\4\0\xef\xbe")
+                if item[2] & 4:                            # имя записано по два байта на букву
+                    short = item[14:].decode("utf-16le", "ignore").split("\0")[0]
                 if e >= 4:                                 # длинное имя лежит в приписке, её вид зависит от возраста Windows
                     ver = struct.unpack_from("<H", item, e - 2)[0]
                     long = item[e - 4 + {3: 20, 7: 38, 8: 42}.get(ver, 46):].decode("utf-16le", "ignore").split("\0")[0]
                     short = long or short
                 parts.append(short)
             i += step
-        if parts and re.match(r"[A-Za-z]:", parts[0]):
-            target = "\\".join(parts)
+        target = "\\".join(parts)
         at += 2 + n
-    if flags & 2:
+    if flags & 2 and at + 28 <= len(b):
         size, _, lf, _, base, net, tail = struct.unpack_from("<7I", b, at)
 
         def word(o):
             return b[at + o:at + size].split(b"\0")[0].decode("mbcs", "replace") if o < size else ""
         if lf & 1 and base < size:
-            target = word(base) + word(tail)
-        elif lf & 2 and net + 12 < size:                   # ярлык на файл с чужого сервера
-            target = word(net + struct.unpack_from("<I", b, at + net + 8)[0]) + "\\" + word(tail)
+            x, y = word(base), word(tail)
+            second = x + ("\\" if x and y and not x.endswith("\\") else "") + y
+        elif lf & 2 and net + 12 < size and at + net + 12 <= len(b):      # ярлык на файл с чужого сервера
+            second = word(net + struct.unpack_from("<I", b, at + net + 8)[0]) + "\\" + word(tail)
         at += size
+    if second and (not re.match(r"[A-Za-z]:", target) or second.lower() == target.lower()):
+        target, second = second, ""
     got = {}
     for bit, k in ((4, "name"), (8, "rel"), (16, "dir"), (32, "args"), (64, "icon")):
-        if flags & bit:
+        if flags & bit and at + 2 <= len(b):
             n = struct.unpack_from("<H", b, at)[0]
             raw = b[at + 2:at + 2 + n * (2 if flags & 0x80 else 1)]
             got[k], at = raw.decode("utf-16le" if flags & 0x80 else "mbcs", "replace"), at + 2 + len(raw)
@@ -349,6 +357,8 @@ def link(b, out):
     target = target or got.get("rel", "")
     args = re.sub(r"\s{8,}", " ", got.get("args", ""))    # команду прячут за сотнями пробелов
     out.commands.append(["link", f"{target} {args}".strip()[:8000]])
+    if second and second.rsplit("\\", 1)[-1].lower() != target.rsplit("\\", 1)[-1].lower():      # в ярлыке записаны две разные цели: смотрим обе
+        out.commands.append(["link", f"{second} {args}".strip()[:8000]])
     if len(got.get("args", "")) > 260 and re.search(r"\s{100,}", got["args"]):
         out.note("hidden_args")
     if show in (2, 6, 7):
@@ -364,11 +374,13 @@ def frozen(path, out):
         f.seek(max(0, size - (4 << 20)))
         tail = f.read()
         at = tail.rfind(b"MEI\014\013\012\013\016")
-        if at < 0:
+        if at < 0 or at + 20 > len(tail):
             return
         total, toc, n = struct.unpack(">III", tail[at + 8:at + 20])
         for cookie in (88, 24):                            # вид записи зависит от возраста сборщика
             start = size - len(tail) + at + cookie - total
+            if start < 0:
+                continue
             f.seek(max(0, start + toc))
             table, i, rows = f.read(min(n, 8 << 20)), 0, []
             while i + 18 <= len(table) and len(rows) < MAX_ITEMS:
@@ -384,25 +396,38 @@ def frozen(path, out):
         def get(pos, packed, flag):
             f.seek(start + pos)
             b = f.read(min(packed, MAX_ONE))
-            return zlib.decompressobj().decompress(b, MAX_ONE) if flag else b
-        entry, mods = [], []
+            try:
+                return zlib.decompressobj().decompress(b, MAX_ONE) if flag else b
+            except zlib.error:
+                out.note("broken")
+                return b""
+        entry = [get(pos, packed, flag) for name, pos, packed, flag, typ in rows if typ == b"s" and name != "pyiboot01_bootstrap"]
+        if entry:
+            out.save("entry.bin", b"\n".join(entry))
+            out.index()                                    # главное уже достали: испорченный каталог модулей его не отнимет
+        mods, room = [], 60 << 20
         for name, pos, packed, flag, typ in rows:
-            if typ == b"s" and not name.startswith(("pyi", "_pyi")):
-                entry.append(get(pos, packed, flag))
-            elif typ in (b"z", b"Z"):
-                z = get(pos, packed, flag)
-                if z[:4] == b"PYZ\0":
-                    items = marshal.loads(z[struct.unpack(">I", z[8:12])[0]:])
-                    for k, v in (items.items() if isinstance(items, dict) else items):
-                        if str(k).split(".")[0] in sys.stdlib_module_names or sum(map(len, mods)) > 60 << 20:
-                            continue
-                        try:
-                            mods.append(zlib.decompressobj().decompress(z[v[1]:v[1] + v[2]], 20 << 20))
-                        except zlib.error:                 # код зашифрован самим сборщиком
-                            out.note("closed")
-        for n, parts in (("entry.bin", entry), ("modules.bin", mods)):
-            if parts:
-                out.save(n, b"\n".join(parts))
+            z = get(pos, packed, flag) if typ in (b"z", b"Z") else b""
+            if z[:4] != b"PYZ\0" or len(z) < 12:
+                continue
+            try:
+                items = marshal.loads(z[struct.unpack(">I", z[8:12])[0]:])
+                for k, v in (items.items() if isinstance(items, dict) else items):
+                    k = k.decode("utf-8", "replace") if isinstance(k, bytes) else str(k)
+                    if k.split(".")[0] in sys.stdlib_module_names:
+                        continue
+                    if room <= 0:
+                        out.note("many")
+                        break
+                    try:
+                        mods.append(zlib.decompressobj().decompress(z[v[1]:v[1] + v[2]], 20 << 20))
+                        room -= len(mods[-1])
+                    except zlib.error:                     # код зашифрован самим сборщиком
+                        out.note("closed")
+            except (ValueError, EOFError, TypeError, IndexError, KeyError):
+                out.note("broken")
+        if mods:
+            out.save("modules.bin", b"\n".join(mods))
 
 
 def main(job):
@@ -427,8 +452,7 @@ def main(job):
     except Exception as e:
         out.note("broken")
         out.notes.append("!" + type(e).__name__ + ": " + str(e)[:200])
-    with open(os.path.join(j["out"], "~index.json"), "w", encoding="utf-8") as f:
-        json.dump({"files": out.files, "commands": out.commands[:50], "notes": out.notes}, f)
+    out.index()
 
 
 if __name__ == "__main__":

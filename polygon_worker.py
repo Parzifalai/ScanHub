@@ -105,10 +105,14 @@ def paths_in_cage(drives):
 
     def u(a, n=4):
         return int.from_bytes(ctypes.string_at(a, n), "little")
-    d = base + u(base + u(base + 0x3C) + 24 + 112 + 8)
+    pe = base + u(base + 0x3C)
+    rva = u(pe + 24 + 112 + 8) if u(pe + 24, 2) == 0x20B else 0
+    if not rva:
+        return
+    d = base + rva
     while u(d + 12):
-        names, cells, i = base + (u(d) or u(d + 16)), base + u(d + 16), 0
-        while (n := u(names + i * 8, 8)):
+        names, cells, i = base + u(d), base + u(d + 16), 0
+        while u(d) and (n := u(names + i * 8, 8)):
             if not n >> 63 and ctypes.string_at(base + n + 2) == b"GetFinalPathNameByHandleW":
                 cell = ctypes.c_uint64.from_address(cells + i * 8)
                 real = proto(cell.value)
@@ -118,13 +122,15 @@ def paths_in_cage(drives):
                     if r or flags & 7:
                         return r
                     text, info = ctypes.create_unicode_buffer(4096), (ctypes.c_uint32 * 13)()
-                    if not real(h, ctypes.addressof(text), 4096, 0x4 | 0x8) or not k.GetFileInformationByHandle(h, info) or info[7] not in known:
+                    if not 0 < real(h, ctypes.addressof(text), 4096, 0x4 | 0x8) < 4096 or not k.GetFileInformationByHandle(h, info) or info[7] not in known:
                         return 0
                     full = "\\\\?\\" + known[info[7]] + text.value
-                    if size <= len(full):
-                        return len(full) + 1
-                    ctypes.memmove(buf, ctypes.create_unicode_buffer(full), len(full) * 2 + 2)
-                    return len(full)
+                    raw = full.encode("utf-16le", "surrogatepass")
+                    n = len(raw) // 2
+                    if not buf or size <= n:
+                        return n + 1
+                    ctypes.memmove(buf, raw + b"\0\0", len(raw) + 2)
+                    return n
                 f, old = proto(answer), ctypes.c_uint32()
                 _keep.append(f)
                 if k.VirtualProtect(ctypes.addressof(cell), 8, 4, ctypes.byref(old)):
@@ -141,7 +147,7 @@ class Watch:
         self.h, self.pend, self.exec, self.mods, self.back = {}, {}, {}, [], {}
         self.dumps, self.dumped, self.t0, self.main = [], 0, time.time(), None
         self.payload, self.kids, self.fake_alloc, self.last_sys = {}, 0, 0x1F0000000, time.time()
-        self.near = {m[1].rsplit("/", 1)[-1] for m in job["mounts"] if "/downloads/" in m[1]}
+        self.near = {m[1].lower().rsplit("/", 1)[-1] for m in job["mounts"] if "/downloads/" in m[1].lower()}
         self.wrote_to, self.disk, self.svc, self.stopped, self.kid = set(), 0, {}, set(), {}
         self.net_left, self.code, self.skip_calls = {}, {}, set(job.get("skip", ()))
         self.decoys = set(job["decoys"])
@@ -334,7 +340,7 @@ class Watch:
         if low.startswith("\\connect"):                       # окно консоли
             return
         write = acc & 0x50000116
-        if write and re.search(r"physicaldrive\d|\\device\\harddisk\d+\\(?:dr|partition0)|^\\\\\.\\[a-z]:$|^\\\\\.\\volume\{", low):
+        if write and re.search(r"physicaldrive\d|\\device\\harddisk\d+\\(?:dr|partition0)|^(?:\\\\\.\\)?(?:[a-z]:|volume\{[^\\]*)$", low):
             self.note("raw_disk", p)
         if write and low.startswith(("\\device", "\\\\.\\", "\\pipe")):
             self.note("device", p)
@@ -630,7 +636,7 @@ class Watch:
         if mod and prot & 0xCC and mod[0].lower() in ("ntdll.dll", "amsi.dll", "kernelbase.dll", "kernel32.dll"):
             if self.in_code(mod, base, size) and self.from_main():
                 self.note("patch_dll", mod[0], self.symbol(mod, base))
-        elif mod and mod is not self.main and prot & 0xC8 and self.in_code(mod, base, size) and self.from_main():
+        elif mod and mod is not self.main and prot & 0xCC and self.in_code(mod, base, size) and self.from_main():
             self.exec[base] = max(size, self.exec.get(base, 0))         # чужая библиотека, поверх которой пишут свой код
         elif not mod and prot & EXEC and size:
             self.exec[base] = max(size, self.exec.get(base, 0))
@@ -1063,19 +1069,22 @@ class Watch:
         def act(call, p):
             R, tid, sp = self.R, app.current_thread_id, app.read_register(self.R.rsp)
             if tid in self.resume:                         # перехватчик отработал и вернулся сюда: ставим всё как было
-                sp, regs = self.resume.pop(tid)
+                old, regs, was, back = self.resume[tid]
+                if sp not in back:                         # перехватчик ещё работает и сам спросил о событиях: не мешаем ему
+                    return None
+                del self.resume[tid]
+                sp, p = old, was
                 app.write_register(R.rsp, sp)
                 for x, v in regs:
                     app.write_register(x, v)
-                p = [v for _, v in regs] if wide64 else p
             i = next((i for i, x in enumerate(self.acts) if x[1] == tid), None)
             if i is not None:
                 proc, _, msg, vk = self.acts.pop(i)
                 self.ms += 75
                 self.key = max(self.key, 0) if vk else self.key
                 regs = [(x, app.read_register(x)) for x in (R.rcx, R.rdx, R.r8, R.r9)] if wide64 else []
-                self.resume[tid] = (sp, regs)
                 info, top = sp - 0x40, sp - 0x70 if wide64 else sp - 0x50
+                self.resume[tid] = (sp, regs, list(p), (top + 8,) if wide64 else (top + 4, top + 16))
                 t = int(self.ms) & 0xFFFFFFFF
                 app.write_memory(info, struct.pack("<IIIIQ", vk, 0x1E, 0x80 if msg == 0x101 else 0, t, 0) if vk else struct.pack("<iiIIIIQ", 812, 433, 0, 0, t, 0, 0))
                 if wide64:

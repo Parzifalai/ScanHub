@@ -249,10 +249,16 @@ def plain(cmd):
     return re.sub(r"[ \t]{2,}", " ", re.sub(r"(?<=\w)\"\"?(?=\w)", "", cmd.replace("^", "")))
 
 
-def judge_text(case, t):
+def judge_text(case, t, vb=False):
     """Текст скрипта целиком: сначала подставляем значения переменных, потом разбираем построчно."""
     names = {}
-    for m in list(re.finditer(r"^\s*(?:\$(\w+)\s*=\s*(['\"])([^'\"\r\n]{1,300})\2\s*;?\s*$|(?:@?set)\s+\"?(\w+)=([^\"\r\n&|]{1,300})\"?\s*$)", t, re.I | re.M))[:300]:
+    for x in t.splitlines():                               # по одной короткой строке: на мегабайтах пробелов общий поиск застрял бы
+        x = x.strip() if len(x) < 5000 else ""
+        m = re.fullmatch(r"\$(\w+)\s*=\s*(['\"])([^'\"]{1,300})\2\s*;?|@?set\s+\"?(\w+)=([^\"&|]{1,300})\"?", x, re.I) if 4 < len(x) < 500 else None
+        if not m:
+            continue
+        if len(names) >= 300:
+            break
         names["$" + m.group(1).lower() if m.group(1) else "%" + m.group(4).lower() + "%"] = m.group(3) or m.group(5) or ""
 
     def put(line):
@@ -262,9 +268,9 @@ def judge_text(case, t):
                 break
             line = new
         return line
-    lines = (x for x in re.sub(r"(?:[`^]|\s_)[ \t]*\r?\n\s*", " ", t).splitlines() if len(x) > 8 and not x.isspace())
+    lines = (x for x in re.sub(r"(?:`|\s_)[ \t]*\r?\n\s*", " ", re.sub(r"\^\r?\n", "", t)).splitlines() if len(x) > 8 and not x.isspace())
     for line in [re.sub(r"\s{20,}", " ", x) for _, x in zip(range(8000), lines)]:
-        if len(line) > 8 and not re.match(r"\s*(?:#|rem\s|::|//|')", line, re.I):
+        if len(line) > 8 and not re.match(r"\s*(?:#|rem\s|::|//|')" if vb else r"\s*(?:#|rem\s|::|//)", line, re.I):
             line = line[:4000]
             judge_command(case, put(line) if names else line)
 
@@ -343,7 +349,13 @@ def python_code(case, data, name, entry, trusted):
     kit_hits(case, data, trusted)
     yara_hits(case, data, name, "YARA_FILE", trusted)
     if entry and not trusted:                              # чужие библиотеки по словам не судим
-        for s in re.findall(rb"[\x20-\x7e]{12,4000}", data[:8 << 20])[:20000]:
+        data = data[:8 << 20]
+        for m, _ in zip(re.finditer(rb"[\x20-\x7e]{12,4000}", data), range(20000)):
+            s, i = m.group(0), m.start()
+            if s[0] in b"zZ" and s[1] <= len(s) - 2:       # перед короткой строкой Python пишет её вид и длину, и длина бывает похожа на букву
+                s = s[2:2 + s[1]]
+            elif i and data[i - 1] in b"\xfa\xda" and s[0] < len(s):
+                s = s[1:1 + s[0]]
             t = s.decode("ascii")
             if re.search(r"powershell|cmd(?:\.exe)? /c|\breg(?:\.exe)? |schtasks|netsh|vssadmin|wmic|bcdedit|mshta|rundll32|regsvr32|certutil", t, re.I):
                 judge_command(case, t)
@@ -419,7 +431,7 @@ def passport(case, path, name, emit, main=True):
                 for code, ev in hunter.script_signals(t):
                     if code != "SCR_DEFENDER":
                         case.add(code, ev)
-                judge_text(case, t)
+                judge_text(case, t, not i and name.lower().endswith((".vbs", ".vba", ".vbe", ".bas")))      # апостроф — примечание только здесь
                 if i and not told and len(case.acts) > known:
                     told = True
                     emit("Часть команд в скрипте была спрятана, но их удалось прочитать.")
@@ -470,8 +482,8 @@ def assess(case, rep, decoys, disk, mem, sha, name, trusted, setup=False):
         m = re.search(r"\\(documents|desktop|pictures|downloads|music|videos)\\", p)
         if m and p.endswith((".txt", ".html", ".hta", ".bmp", ".png")):
             seen.add((os.path.basename(p), v[2], m.group(1)))
-    notes = collections.Counter(n for n, _, _ in seen)
-    for n, k in notes.items():
+    notes = collections.Counter((n, h) for n, h, _ in seen)
+    for (n, _), k in notes.items():
         if k >= 2:
             case.add("NOTE", n)
     # хранилища паролей
@@ -573,7 +585,7 @@ def judge_registry(case, key, val, data):
             case.add(code, ev)
         return
     code = rules.registry_code(k, v, data)
-    if code == "COM_HIJACK" and not ODD_RE.search(data):
+    if code == "COM_HIJACK" and not (re.search(r"current_user|\\registry\\user\\|hkey_users", k) if k.endswith("\\treatas") else ODD_RE.search(data)):
         return
     if code:
         case.add(code, f"{key[-60:]}: {what}")
