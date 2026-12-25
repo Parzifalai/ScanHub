@@ -1,0 +1,336 @@
+"""«Полигон» — свой движок ScanHub: показывает, что незнакомый файл СДЕЛАЕТ, не запуская его в Windows.
+
+1. Паспорт: тип, подпись, имя, правила YARA, признаки из hunter.py. Скрипты читаем, снимая слои шифровки.
+2. Прогон: файл живёт в эмуляторе Sogen на поддельном ПК с приманками (polygon_pc.py), поступки пишет polygon_worker.py
+   в отдельном урезанном процессе (polygon_box.py). Сон на сутки проходит за доли секунды: часы там ненастоящие.
+3. Цепочка: то, что файл выложил на диск, проверяется так же.
+4. Вывод словами (polygon_judge.py). «Плохого не увидел» — не то же самое, что «безопасен», и движок так и пишет.
+Sogen (GPL-2.0) скачивается отдельно, с закреплённой суммой, в архив ScanHub не входит.
+"""
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+import zipfile
+
+import polygon_box as box
+import polygon_judge as judge
+import polygon_pc as pc
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BASE = os.path.join(HERE, "data", "polygon")
+SOGEN = "0.0.1.dev8171"
+WHEELS = (
+    ("https://files.pythonhosted.org/packages/5a/b6/22f0cdcb44b9cff7c40ffae844006c6379e65aad63820f18588dfa451021/sogen-0.0.1.dev8171-cp310-abi3-win_amd64.whl",
+     "f8e587d11bbbd2bf21959be6806b3a8a8b91bacd7745306bf18a3768ac7fa230"),
+    ("https://files.pythonhosted.org/packages/89/3e/e33c10a7b0a728e83d492673612146ed7cd47c5d28c242969b4296cb6265/nanobind_backend-1.0.0-cp314-cp314-win_amd64.whl",
+     "b0eabf671c91fdcd6a61d2177aa434731680442aa2317de54acfabeac4a4cc06"),
+)
+LIMIT, LIMIT_DEEP = 60, 180
+MAX_RUNS, MAX_DEPTH, MAX_SAMPLE, MAX_REPORT = 5, 2, 300 << 20, 12 << 20
+XOR = bytes(b ^ 0xA5 for b in range(256))
+_busy = threading.Lock()
+
+
+# ------------------------------------------------------------------ установка
+
+def pkg_dir():
+    return os.path.join(BASE, "sogen-" + SOGEN)
+
+
+def installed():
+    return os.path.isfile(os.path.join(pkg_dir(), "ready"))
+
+
+def why_not():
+    """Почему полигон не может работать на этом ПК (или пусто)."""
+    if sys.version_info[:2] != (3, 14) or sys.maxsize < 2 ** 32 or os.environ.get("PROCESSOR_IDENTIFIER", "").startswith("ARM"):
+        return "Полигону нужен обычный 64-битный ПК (Intel или AMD) и встроенный в ScanHub Python 3.14."
+    return ""
+
+
+def _base():
+    os.makedirs(BASE, exist_ok=True)
+    return BASE
+
+
+def install(emit=print):
+    if why_not():
+        raise RuntimeError(why_not())
+    if installed():
+        emit("Эмулятор уже скачан.")
+        return
+    tmp = tempfile.mkdtemp(prefix="get_", dir=_base())
+    try:
+        for url, want in WHEELS:
+            emit(f"Скачиваю {url.rsplit('/', 1)[1].split('-')[0]}…")
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "ScanHub"}), timeout=60) as r:
+                data = r.read(64 << 20)
+            if hashlib.sha256(data).hexdigest() != want:
+                raise RuntimeError("Скачанный файл не совпал с проверенным: ничего не установлено. Попробуй позже.")
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                z.extractall(tmp)
+        open(os.path.join(tmp, "ready"), "w").close()
+        shutil.rmtree(pkg_dir(), ignore_errors=True)
+        os.replace(tmp, pkg_dir())
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    emit("Готово: полигон можно запускать.")
+
+
+# ------------------------------------------------------------------ прогон
+
+def _neighbours(path, guest_dir):
+    """Библиотеки рядом с программой: без них многие не запускаются. Только чтение и только они, а не вся папка."""
+    out, me = [], os.path.basename(path).lower()
+    try:
+        for e in sorted(os.scandir(os.path.dirname(path)), key=lambda e: e.name)[:3000]:
+            low = e.name.lower()
+            if low != me and e.is_file(follow_symlinks=False) and (low.endswith((".dll", ".manifest")) or low == me + ".config"):
+                out.append((e.path, guest_dir + low, "ro"))
+                if len(out) >= 250:
+                    break
+    except OSError:
+        pass
+    return out
+
+
+def run(path, name, kind, limit, stopped=lambda: False, neighbours=True, emit=lambda s: None):
+    """Один прогон. → (отчёт, приманки, что стало с диском, снимки памяти)"""
+    tpl = pc.template(_base(), emit)
+    d = tempfile.mkdtemp(prefix="run_", dir=BASE)
+    try:
+        root, out = os.path.join(d, "pc"), os.path.join(d, "out")
+        os.makedirs(out)
+        os.makedirs(root)
+        shutil.copytree(tpl, os.path.join(root, "registry"), ignore=shutil.ignore_patterns("ready"))
+        decoys = pc.files(root)
+        low = re.sub(r"[^\w.\-()\[\] ]", "_", name).lower() or "file.exe"
+        if kind == "exe" and not low.endswith((".exe", ".scr", ".com")):
+            low += ".exe"
+        gdir = f"c:/users/{pc.USER.lower()}/downloads/"
+        sample = os.path.join(root, "filesys", "c", "users", pc.USER.lower(), "downloads", low)
+        shutil.copyfile(path, sample)
+        job = {"pkg": pkg_dir(), "sample": sample, "name": low, "guest": gdir + low, "root": root, "out": out, "env": pc.ENV, "cwd": gdir,
+               "limit": limit, "decoys": list(decoys), "mounts": pc.mounts() + (_neighbours(path, gdir) if neighbours else [])}
+        if kind == "dll":
+            job["guest"] = "c:/windows/system32/rundll32.exe"
+            job["command_line"] = "rundll32.exe \"" + gdir.replace("/", "\\") + low + "\",#1"
+        with open(os.path.join(d, "job.json"), "w", encoding="utf-8") as f:
+            json.dump(job, f, ensure_ascii=False)
+        box.low_dir(d)
+        exe = os.path.join(os.path.dirname(sys.executable), "python.exe") if sys.executable.lower().endswith("pythonw.exe") else sys.executable
+        code = box.run([exe, "-I", "-X", "utf8", os.path.join(HERE, "polygon_worker.py"), os.path.join(d, "job.json")], d, box.clean_env(d), limit + 45, stopped)
+        rep = read_report(os.path.join(out, "report.json"))
+        if not rep:
+            rep = {"error": "эмулятор завис" if code is None else "эмулятор закрылся с ошибкой", "events": [], "stop": "break", "repeats": {}}
+        return rep, decoys, changes(root, decoys, sample), dumps(out, rep)
+    finally:
+        for _ in range(5):
+            shutil.rmtree(d, ignore_errors=True)
+            if not os.path.exists(d):
+                break
+            time.sleep(0.3)
+
+
+def read_report(p):
+    """Отчёт пишет процесс, которому мы не верим: размер, вид и длину строк проверяем."""
+    try:
+        if os.path.islink(p) or os.path.getsize(p) > MAX_REPORT:
+            return None
+        with open(p, encoding="utf-8") as f:
+            r = json.load(f)
+        ev = [[e[0], *(x if isinstance(x, int) else str(x)[:1500] for x in e[1:])] for e in r.get("events", ())[:6000]
+              if isinstance(e, list) and len(e) >= 2 and isinstance(e[1], str)]
+        num = {k: r[k] for k in ("sec", "exit", "instructions", "calls") if isinstance(r.get(k), (int, float))}
+        return {**num, "events": ev, "stop": str(r.get("stop", ""))[:20], "reason": str(r.get("reason", ""))[:60], "detail": str(r.get("detail", ""))[:200],
+                "error": str(r["error"])[:300] if r.get("error") else None,
+                "repeats": {str(k): v for k, v in r["repeats"].items() if isinstance(v, int)} if isinstance(r.get("repeats"), dict) else {},
+                "dumps": [x for x in r.get("dumps", ())[:40] if isinstance(x, dict)]}
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
+        return None
+
+
+def dumps(out, rep):
+    res = []
+    for x in rep.get("dumps", ()):
+        n = str(x.get("file"))
+        p = os.path.join(out, n)
+        if re.fullmatch(r"mem\d{1,2}\.bin", n) and os.path.isfile(p) and not os.path.islink(p) and os.path.getsize(p) <= 32 << 20:
+            with open(p, "rb") as f:
+                res.append((str(x.get("kind")), f.read().translate(XOR)))
+    return res
+
+
+def changes(root, decoys, sample):
+    """Диск поддельного ПК до и после. → {путь: (new|changed|gone, начало файла, sha256, весь файл, если это программа или скрипт)}"""
+    base = os.path.join(root, "filesys", "c")
+    left, res, total = dict(decoys), {}, 0
+    for b, _, fs in os.walk(base):
+        for f in fs:
+            p = os.path.join(b, f)
+            if p == sample or os.path.islink(p):
+                continue
+            g = "c:\\" + os.path.relpath(p, base).lower()
+            old = left.pop(g, None)
+            if len(res) > 3000 or total > 512 << 20:
+                continue                                  # приманки всё равно вычёркиваем, иначе посчитаем их пропавшими
+            try:
+                size = os.path.getsize(p)
+                if old and size != len(old[1]):
+                    res[g] = ("changed", b"", "", None)
+                    continue
+                with open(p, "rb") as h:
+                    data = h.read(64 << 20)
+            except OSError:
+                continue
+            total += len(data)
+            if old:
+                if data != old[1]:
+                    res[g] = ("changed", b"", "", None)
+            else:
+                keep = data if data[:2] == b"MZ" or g.endswith(judge.SCRIPTS) else None
+                res[g] = ("new", data[:64], hashlib.sha256(data).hexdigest(), keep)
+    for g in left:
+        res[g] = ("gone", b"", "", None)
+    return res
+
+
+# ------------------------------------------------------------------ всё вместе
+
+STOPS = {"exit": "дошла до конца сама", "idle": "сделала своё и ждёт человека", "time": "не успела закончить: время вышло", "break": "оборвалась: эмулятор не справился"}
+
+
+def coverage(rep):
+    """Насколько прогону можно верить: full | part | none"""
+    if rep.get("error") or rep.get("stop") == "break" or rep.get("exit") in (0xC0000135, 0xC0000139, 0xC0000142, 0xC0000145, 0xC000007B, 0xC0000005, 0xC0000409):
+        return "none"
+    return "part" if rep.get("stop") == "time" else "full"
+
+
+def analyze(path, emit=print, stopped=lambda: False, deep=False, progress=lambda s: None):
+    """Проверить один файл. → (код, [уровень, подпись], подробности для окна или None)"""
+    if why_not():
+        emit(why_not())
+        return 3, ["error", "Не для этого ПК"], None
+    if not installed():
+        emit("Эмулятор не скачан — нажми «Скачать полигон».")
+        return 3, ["error", "Не скачан"], None
+    if os.path.getsize(path) > MAX_SAMPLE:
+        emit("Файл больше 300 МБ: полигон такие не берёт.")
+        return 5, ["unknown", "Слишком большой"], None
+    if not _busy.acquire(blocking=False):
+        emit("Жду, пока закончится другая проверка на полигоне…")
+        while not _busy.acquire(timeout=0.5):
+            if stopped():
+                return 4, ["unknown", "Остановлено"], None
+    try:
+        return _analyze(path, emit, stopped, deep, progress)
+    finally:
+        _busy.release()
+
+
+def _analyze(path, emit, stopped, deep, progress):
+    case, cov, t0 = judge.Case(), [], time.time()
+    with tempfile.TemporaryDirectory(prefix="kids_", dir=_base(), ignore_cleanup_errors=True) as kids:
+        todo, seen, n = [(path, os.path.basename(path), 0)], set(), 0
+        while todo and n < MAX_RUNS and not stopped():
+            p, name, depth = todo.pop(0)
+            try:
+                with open(p, "rb") as f:
+                    sha = hashlib.file_digest(f, "sha256").hexdigest()
+            except OSError as e:
+                virus = getattr(e, "winerror", 0) == 225
+                emit("Файл не открывается: " + ("его уже забрал антивирус." if virus else str(e)))
+                if not depth:
+                    return (1, ["threat", "Узнал антивирус"], None) if virus else (3, ["error", "Не открывается"], None)
+                continue
+            if sha in seen:
+                continue
+            seen.add(sha)
+            if depth:
+                emit(f"\nПроверяю и то, что было внутри: {name}")
+            kind, trusted = judge.passport(case, p, name, emit, main=depth == 0)
+            if kind == "zip":
+                inside = unzip(p, kids, emit) if depth < MAX_DEPTH else []
+                todo += [(q, os.path.basename(q), depth + 1) for q in inside]
+                if not inside:
+                    cov.append("none")
+                continue
+            if kind not in ("exe", "dll"):
+                cov.append("static" if kind == "script" else "none")
+                continue
+            n += 1
+            progress(f"прогон {n}")
+            emit("Запускаю на поддельном ПК…")
+            try:
+                rep, decoys, disk, mem = run(p, name, kind, judge.LONG if deep else judge.SHORT, stopped, neighbours=depth == 0, emit=emit)
+            except OSError as e:
+                emit(f"Прогон не начался: {e}")
+                cov.append("none")
+                continue
+            if stopped():
+                break
+            new = judge.assess(case, rep, decoys, disk, mem, sha, name, trusted)
+            c = coverage(rep)
+            cov.append(c)
+            how = STOPS.get(rep["stop"], "остановлена") if c != "none" or rep["stop"] == "break" else "не смогла заработать на поддельном ПК"
+            emit(f"Программа {how} ({rep.get('sec', 0):.0f} с, обращений к Windows: {rep.get('calls', 0)}).")
+            if rep.get("error"):
+                emit("  причина: " + rep["error"])
+            if depth < MAX_DEPTH:
+                for g, (_, _, h, data) in new.items():
+                    if data and h not in seen and b"ScanHub polygon: not a real" not in data[:200] and len(todo) < 8:
+                        q = os.path.join(tempfile.mkdtemp(dir=kids), os.path.basename(g))
+                        with open(q, "wb") as f:
+                            f.write(data)
+                        todo.append((q, os.path.basename(g), depth + 1))
+        if todo and n >= MAX_RUNS:
+            cov.append("part")
+            emit("\nВнутри оказалось больше программ, чем полигон проверяет за раз. Остальные не проверены.")
+    if stopped():
+        return 4, ["unknown", "Остановлено"], None
+    return judge.conclude(case, cov, emit, time.time() - t0)
+
+
+def unzip(path, dst, emit):
+    """Программы и скрипты из архива: до 5 штук, с паролями, которыми обычно закрывают вирусы."""
+    out = []
+    try:
+        with zipfile.ZipFile(path) as z:
+            items = [i for i in z.infolist() if not i.is_dir() and i.file_size <= MAX_SAMPLE
+                     and i.filename.lower().endswith((".exe", ".scr", ".com", ".dll", ".zip") + judge.SCRIPTS)]
+            for i in sorted(items, key=lambda i: i.filename.lower().endswith(".dll"))[:5]:
+                name = re.sub(r"[^\w.\-()\[\] ]", "_", i.filename.replace("\\", "/").rsplit("/", 1)[-1]) or "file"
+                for pw in (None, b"infected", b"1234", b"12345", b"123", b"password", b"virus"):
+                    try:
+                        with z.open(i, pwd=pw) as f:
+                            data = f.read(MAX_SAMPLE + 1)
+                    except (RuntimeError, zipfile.BadZipFile, NotImplementedError, OSError, EOFError):
+                        continue
+                    out.append(os.path.join(tempfile.mkdtemp(dir=dst), name))
+                    with open(out[-1], "wb") as f:
+                        f.write(data)
+                    break
+                else:
+                    emit(f"  {name}: закрыт паролем, внутрь не попасть")
+            if len(items) > 5:
+                emit(f"  в архиве программ: {len(items)}, беру первые 5")
+    except (zipfile.BadZipFile, OSError):
+        emit("Архив не открылся.")
+    if out:
+        emit("В архиве: " + ", ".join(os.path.basename(x) for x in out))
+    return out
+
+
+if __name__ == "__main__":
+    for one in sys.argv[1:]:
+        print("=" * 60)
+        print("ВЫВОД:", analyze(one)[1])

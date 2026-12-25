@@ -1,0 +1,382 @@
+"""Оценка «Полигона»: паспорт файла, разбор поступков и вывод словами. Сам ничего не запускает."""
+import base64
+import collections
+import math
+import os
+import re
+
+import hunter
+import system
+import yarascan
+
+SHORT, LONG = 60, 180                                     # пределы прогона, секунды
+SCRIPTS = (".ps1", ".psm1", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".hta")
+DOC_EXT = r"(?:pdf|docx?|xlsx?|pptx?|jpe?g|png|gif|txt|mp3|mp4|avi|zip|rar|rtf|csv)"
+
+# код: (вес, вид, группа, фраза, приём по ATT&CK). Вид: decisive — решает сам, core — серьёзный, mod — только усиливает
+A = {
+    "RANSOM": (100, "decisive", "damage", "испортила документы и фото: так работают вирусы-вымогатели", "T1486"),
+    "BACKUP_KILL": (100, "decisive", "damage", "пыталась удалить резервные копии Windows, чтобы файлы нельзя было вернуть", "T1490"),
+    "STEAL": (100, "decisive", "steal", "прочитала сразу несколько хранилищ с паролями и кошельками", "T1555"),
+    "INJECT": (100, "decisive", "inject", "встроила свой код в чужую программу", "T1055"),
+    "AV_OFF": (90, "decisive", "defense", "пыталась отключить Защитник Windows", "T1562"),
+    "NOTE": (50, "core", "damage", "разложила одинаковую записку по папкам с документами", "T1486"),
+    "DAMAGE": (30, "core", "damage", "изменила или удалила чужой документ", "T1565"),
+    "DISK_RAW": (50, "core", "damage", "полезла писать прямо на диск, мимо файлов", "T1561"),
+    "STEAL_ONE": (45, "core", "steal", "прочитала хранилище с паролями", "T1555"),
+    "INJECT_TRY": (45, "core", "inject", "пыталась писать в память чужой программы", "T1055"),
+    "BLIND": (45, "core", "defense", "отключила в себе слежку Windows, чтобы антивирус не видел её действий", "T1562"),
+    "AV_KILL": (45, "core", "defense", "пыталась закрыть или остановить антивирус", "T1562"),
+    "LOCKS": (40, "core", "defense", "меняет защитные настройки Windows", "T1112"),
+    "AUTORUN_ODD": (45, "core", "persist", "прописала в автозагрузку программу из папки, куда их обычно не ставят", "T1547"),
+    "LOGON": (60, "core", "persist", "подменила то, что запускается при входе в Windows", "T1547"),
+    "MASQ": (45, "core", "masq", "положила файл под именем системной программы Windows", "T1036"),
+    "FAKE_NAME": (60, "core", "masq", "настоящий тип файла спрятан за вторым расширением", "T1036"),
+    "LOADER": (40, "core", "load", "скачала программу из интернета и сразу её запустила", "T1105"),
+    "HIDDEN_RUN": (40, "core", "load", "выложила программу во временную папку и запустила её", "T1204"),
+    "KEYLOG": (45, "core", "spy", "следит за нажатиями клавиш и что-то отправляет в интернет", "T1056"),
+    "DRIVER": (40, "core", "defense", "пыталась загрузить драйвер в ядро Windows", "T1068"),
+    "CRITICAL": (60, "core", "defense", "сделала так, чтобы при её закрытии Windows падала", "T1499"),
+    "YARA_MEM": (70, "core", "known", "в памяти открылся спрятанный код, знакомый исследователям вирусов", "T1027"),
+    "YARA_FILE": (60, "core", "known", "внутри файла код, знакомый исследователям вирусов", ""),
+    "HOOK": (15, "mod", "spy", "следит за нажатиями клавиш", "T1056"),
+    "AUTORUN": (10, "mod", "persist", "добавила программу в автозагрузку", "T1547"),
+    "SERVICE": (10, "mod", "persist", "создала службу Windows", "T1543"),
+    "PATCH": (15, "mod", "defense", "правит системную библиотеку у себя в памяти", "T1562"),
+    "LONG_SLEEP": (15, "mod", "evade", "долго выжидала, прежде чем начать", "T1497"),
+    "VM_CHECK": (15, "mod", "evade", "проверяла, не следят ли за ней", "T1497"),
+    "SELF_COPY": (20, "mod", "persist", "сделала свою копию в другой папке", "T1036"),
+    "KILL": (15, "mod", "defense", "закрывала чужие программы", "T1489"),
+    "PACKED": (10, "mod", "evade", "содержимое файла сжато или зашифровано", "T1027"),
+    "UNSIGNED": (10, "mod", "", "нет подписи издателя", ""),
+    "BAD_SIG": (30, "mod", "masq", "подпись издателя повреждена: файл меняли после подписи", "T1036"),
+    "SIG_TRUSTED": (-40, "neg", "", "подписан издателем, подпись цела", ""),
+}
+GROUP = {"clickfix": "load", "masquerade": "masq", "persistence": "persist", "network": "net"}
+
+
+class Case:
+    """Всё, что узнали о файле и о том, что было внутри него."""
+
+    def __init__(self):
+        self.acts, self.extra = {}, {}                    # код → [улики]; код hunter → описание
+        self.runs, self.net, self.notes = [], [], []
+
+    def add(self, code, why=""):
+        if code not in A:
+            w = hunter.W[code]
+            self.extra[code] = (w[0], w[1], GROUP.get(w[2], w[2]), w[3], "")
+        have = self.acts.setdefault(code, [])
+        why = str(why)[:220]
+        if why and why not in have and len(have) < 6:
+            have.append(why)
+
+    def info(self, code):
+        return A.get(code) or self.extra[code]
+
+    def verdict(self):
+        """→ (уровень, очки). Опасно: решающий поступок или два серьёзных из разных групп."""
+        w = [self.info(c) for c in self.acts]
+        strong = [x for x in w if x[1] in ("core", "decisive")]
+        core = sum(x[0] for x in strong)
+        score = core + min(sum(x[0] for x in w if x[1] == "mod"), core) + sum(x[0] for x in w if x[1] == "neg")
+        if any(x[1] == "decisive" for x in w) or (len({x[2] for x in strong}) >= 2 and score >= 80):
+            return "threat", max(score, 1)
+        return ("suspicious" if core and score >= 40 else "clean"), max(score, 0)
+
+
+# ------------------------------------------------------------------ паспорт
+
+def kind_of(path):
+    """(вид, пояснение): exe | dll | script | zip | foreign | other"""
+    with open(path, "rb") as f:
+        head = f.read(4096)
+        if head[:2] == b"MZ" and len(head) > 0x40:
+            f.seek(int.from_bytes(head[0x3C:0x40], "little"))
+            h = f.read(24 + 70)
+            if h[:4] != b"PE\0\0" or len(h) < 94:
+                return "other", "старая программа DOS"
+            mach, flags, sub = (int.from_bytes(h[i:i + 2], "little") for i in (4, 22, 92))
+            if mach not in (0x8664, 0x14C):
+                return "foreign", "программа для другого процессора"
+            if sub not in (2, 3):
+                return "foreign", "драйвер или часть системы, а не обычная программа"
+            return ("dll", "библиотека") if flags & 0x2000 else ("exe", "программа, " + ("64 бита" if mach == 0x8664 else "32 бита"))
+    if head[:4] == b"PK\3\4":
+        return "zip", "архив или документ"
+    if path.lower().endswith(SCRIPTS):
+        return "script", "скрипт"
+    return "other", "не программа"
+
+
+def entropy(b):
+    n = len(b)
+    return -sum(c / n * math.log2(c / n) for c in collections.Counter(b).values()) if n else 0
+
+
+def text_layers(raw):
+    """Текст скрипта и всё, что завёрнуто в него через Base64 (до 4 слоёв). Ничего не исполняем."""
+    try:
+        t = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
+    except UnicodeDecodeError:
+        t = raw.decode("cp1251", "replace")
+    out, todo = [], [(t, 0)]
+    while todo and len(out) < 24:
+        t, d = todo.pop(0)
+        t = re.sub(r"`(?=[a-z])", "", t, flags=re.I)                                             # i`e`x
+        t = re.sub(r"\[char\]\s*(\d{2,3}|0x[0-9a-f]{2})", lambda m: "'" + chr(int(m.group(1), 0)) + "'", t, flags=re.I)
+        t = re.sub(r"\bchrw?\((\d{2,3})\)", lambda m: '"' + chr(int(m.group(1))) + '"', t, flags=re.I)
+        t = re.sub(r"(['\"])\s*[+&]\s*\1", "", t)                                                # 'I'+'EX'
+        out.append(t)
+        if d >= 4:
+            continue
+        for m in list(re.finditer(r"[A-Za-z0-9+/]{40,}={0,2}", t))[:20]:
+            s = m.group(0).rstrip("=")
+            try:
+                b = base64.b64decode(s + "=" * (-len(s) % 4))
+            except ValueError:
+                continue
+            for e in ("utf-16le", "utf-8"):
+                try:
+                    s = b.decode(e)
+                except UnicodeDecodeError:
+                    continue
+                if s and sum(32 <= ord(c) < 127 or c in "\r\n\t" or "а" <= c.lower() <= "я" for c in s) / len(s) > 0.9:
+                    todo.append((s, d + 1))
+                    break
+    return out
+
+
+BACKUP_RE = re.compile(r"vssadmin[^\n]{0,40}(?:delete\s+shadows|resize\s+shadowstorage)|wmic[^\n]{0,60}shadowcopy[^\n]{0,60}delete"
+                       r"|win32_shadowcopy[^\n]{0,80}(?:delete|remove)|wbadmin[^\n]{0,20}delete|bcdedit[^\n]{0,80}(?:recoveryenabled\W+no|ignoreallfailures)", re.I)
+AVOFF_RE = re.compile(r"(?:Set|Add)-MpPreference[^\n]{0,200}-(?:Disable\w+|Exclusion\w+)|sc(?:\.exe)?\s+(?:stop|delete|config)\s+\"?windefend", re.I)
+AVKILL_RE = re.compile(r"taskkill[^\n]{0,120}(?:msmpeng|avp|avast|avgui|egui|ekrn|mbam|bdagent|dwservice)", re.I)
+TASK_RE = re.compile(r"schtasks[^\n]{0,20}/create[^\n]{0,400}", re.I)
+ODD_RE = re.compile(r"\\appdata\\|\\temp\\|\\users\\public\\|\\programdata\\[^\\]+\.(?:exe|scr|bat|vbs|js|ps1)|%(?:temp|tmp|appdata|localappdata|public)%"
+                    r"|\.(?:vbs|js|ps1|hta)\b|mshta|powershell", re.I)
+
+
+def judge_command(case, cmd):
+    cmd += "\n" + (hunter.decode_enc(cmd) or "")
+    for rx, code in ((BACKUP_RE, "BACKUP_KILL"), (AVOFF_RE, "AV_OFF"), (AVKILL_RE, "AV_KILL")):
+        m = rx.search(cmd)
+        if m:
+            case.add(code, m.group(0)[:160])
+    m = TASK_RE.search(cmd)
+    if m:
+        case.add("AUTORUN_ODD" if ODD_RE.search(m.group(0)) else "AUTORUN", m.group(0)[:160])
+    for code, ev in hunter.launcher_signals(cmd)[0] + hunter.cmd_signals(cmd):
+        if code != "L_DEFENDER":                          # уже посчитано выше
+            case.add(code, ev)
+
+
+def yara_hits(case, data, name, code, trusted):
+    """Правила YARA по байтам. Мягкие правила не берём: здесь нужны только знакомые семейства."""
+    if trusted or not yarascan.installed():
+        return
+    try:
+        import yara_x
+        sc = yara_x.Scanner(yarascan.load())
+        sc.set_timeout(15)
+        for k, v in (("filename", name), ("filepath", name), ("extension", os.path.splitext(name)[1].lower())):
+            sc.set_global(k, v)
+        for r in sc.scan(data).matching_rules:
+            if yarascan.severity(r.identifier) == "threat" and r.identifier not in case.acts.get("YARA_FILE", ()):
+                case.add(code, r.identifier)
+    except Exception as e:
+        case.notes.append(f"правила YARA не сработали: {type(e).__name__}")
+
+
+def passport(case, path, name, emit, main=True):
+    """Что видно без запуска. → (вид, цела ли подпись)"""
+    kind, about = kind_of(path)
+    size, trusted = os.path.getsize(path), False
+    emit(f"Файл: {name} — {about}, " + (f"{size / 1048576:.1f} МБ" if size > 100000 else f"{size / 1024:.0f} КБ"))
+    if re.search(r"[\u202a-\u202e\u2066-\u2069]", name):
+        case.add("FAKE_NAME", "в имени спрятан знак, который переворачивает буквы")
+    if kind in ("exe", "script") and re.search(r"\." + DOC_EXT + r"[\s_]*\.[a-z0-9]{2,4}$", name, re.I):
+        case.add("FAKE_NAME", name)
+    if kind in ("exe", "dll"):
+        s = system.signatures([path]).get(path, {})
+        if s.get("status") == "Valid":
+            trusted = True
+            if main:                                      # подпись вложенного файла не оправдывает того, кто его принёс
+                case.add("SIG_TRUSTED", s.get("signer", ""))
+            emit(f"Подпись издателя: {s.get('signer')}")
+        elif s.get("status") == "HashMismatch":
+            case.add("BAD_SIG")
+            emit("Подпись повреждена: файл меняли после подписи.")
+        else:
+            case.add("UNSIGNED")
+            emit("Подписи издателя нет.")
+        for code, ev in hunter.masquerade_signals(name, path):
+            case.add(code, ev)
+        for code, ev in hunter.fp_signals(hunter.fingerprint_file(path), path):
+            if code != "VI_MISMATCH":
+                case.add(code, ev)
+        with open(path, "rb") as f:
+            f.seek(min(4096, size // 2))
+            if entropy(f.read(4 << 20)) > 7.6:
+                case.add("PACKED")
+    if size <= 100 << 20:
+        with open(path, "rb") as f:
+            data = f.read()
+        yara_hits(case, data, name, "YARA_FILE", trusted)
+        if kind == "script":
+            for i, t in enumerate(text_layers(data[:4 << 20])):
+                for code, ev in hunter.script_signals(t):
+                    if code != "SCR_DEFENDER":
+                        case.add(code, ev)
+                for line in t.splitlines()[:4000]:
+                    if len(line) > 8:
+                        judge_command(case, line[:4000])
+                if i == 1:
+                    emit("Внутри скрипта был спрятан ещё один: читаю и его.")
+    return kind, trusted
+
+
+# ------------------------------------------------------------------ поступки
+
+def assess(case, rep, decoys, disk, mem, sha, name, trusted):
+    """Разобрать один прогон. → новые файлы на диске поддельного ПК"""
+    by = collections.defaultdict(list)
+    for e in rep["events"]:
+        by[e[1]].append([str(x) if not isinstance(x, int) else x for x in e[2:]])
+
+    def texts(kind, i=0):
+        return [str(x[i]) for x in by[kind] if len(x) > i]
+    # документы: верим диску, а не журналу
+    hurt = [p for p, v in disk.items() if v[0] in ("changed", "gone") and decoys[p][0] == "user"]
+    if len(hurt) >= 3 and len({os.path.splitext(p)[1] for p in hurt}) >= 2:
+        case.add("RANSOM", f"испорчено приманок: {len(hurt)} из {sum(1 for v in decoys.values() if v[0] == 'user')}")
+    elif hurt:
+        case.add("DAMAGE", ", ".join(os.path.basename(p) for p in hurt[:3]))
+    new = {p: v for p, v in disk.items() if v[0] == "new"}
+    notes = collections.Counter(os.path.basename(p) for p in new
+                                if re.search(r"\\(?:documents|desktop|pictures|downloads)\\", p) and p.endswith((".txt", ".html", ".hta", ".bmp", ".png")))
+    for n, k in notes.items():
+        if k >= 2:
+            case.add("NOTE", n)
+    # хранилища паролей
+    got = collections.defaultdict(set)
+    for p in texts("read"):
+        g = decoys.get(p.lower(), ("",))[0]
+        if g.startswith("secret:"):
+            got[g[7:]].add(os.path.basename(p))
+    if got:
+        case.add("STEAL" if len(got) >= 2 else "STEAL_ONE", ", ".join(sorted(x for v in got.values() for x in v)[:6]))
+    # чужие программы. Своя же копия не в счёт: так браузеры изолируют вкладки
+    own = {name.lower()}
+    wrote = {x.lower() for x in texts("remote_write")} - own
+    ran = {x.lower() for x in texts("remote_thread") + texts("remote_context")} - own
+    if wrote & ran:
+        case.add("INJECT", ", ".join(sorted(wrote & ran)))
+    elif wrote or ran:
+        case.add("INJECT_TRY", ", ".join(sorted(wrote | ran)))
+    for x in by["patch_dll"]:
+        dll, f = (x + ["", ""])[:2]
+        case.add("BLIND" if str(dll).lower() == "amsi.dll" or str(f).startswith(("Etw", "NtTrace")) else "PATCH", f"{dll}: {f}")
+    for x in texts("kill_process"):
+        case.add("AV_KILL" if x.lower() == "msmpeng.exe" else "KILL", x)
+    for x in by["reg_set"]:
+        if len(x) == 3:
+            judge_registry(case, *map(str, x))
+    # диск: копии себя, маскировка, автозагрузка
+    for p, (_, head, h, _) in new.items():
+        if h == sha:
+            case.add("SELF_COPY", p)
+        if "\\start menu\\programs\\startup\\" in p and not p.endswith("desktop.ini"):
+            case.add("AUTORUN_ODD", p)
+        if head[:2] == b"MZ" and hunter.masquerade_signals(os.path.basename(p), p):
+            case.add("MASQ", p)
+    # запуски
+    loaded = {os.path.normcase(p) for p in texts("download", 1)}
+    for x in by["run"]:
+        exe, line = (list(map(str, x)) + ["", ""])[:2]
+        cmd = line or exe
+        case.runs.append(cmd)
+        judge_command(case, cmd)
+        target = os.path.normcase(exe or hunter.exe_from_command(cmd) or "")
+        if target in loaded:
+            case.add("LOADER", target)
+        elif target in new and "\\temp\\" in target and not trusted:
+            case.add("HIDDEN_RUN", target)
+    for x in by["service_new"]:
+        exe = str((x + ["", ""])[1])
+        if x[-1] in (1, 2):
+            case.add("DRIVER", exe)
+        else:
+            case.add("AUTORUN_ODD" if ODD_RE.search(exe) else "SERVICE", exe)
+    for x in texts("service_ctl") + texts("service_cfg"):
+        if x.lower() in ("windefend", "wdnissvc", "sense", "wscsvc", "mpssvc"):
+            case.add("AV_KILL", x)
+    for k, code in (("raw_disk", "DISK_RAW"), ("load_driver", "DRIVER")):
+        for x in texts(k):
+            case.add(code, x)
+    if by["critical"]:
+        case.add("CRITICAL")
+    # слежка и уловки
+    hook = any(x and x[0] == 13 for x in by["hook"])
+    if (hook or rep["repeats"].get("keys", 0) > 100) and by["net_send"]:
+        case.add("KEYLOG")
+    elif hook:
+        case.add("HOOK")
+    longest = max([x[0] for x in by["sleep"] if x and isinstance(x[0], int)] or [0])
+    if longest >= 600:
+        case.add("LONG_SLEEP", f"{longest // 60} мин")
+    if any(re.search(r"systeminformation|disk\\enum|vbox|virtualbox|vmware", " ".join(map(str, x)), re.I) for x in by["reg_probe"]):
+        case.add("VM_CHECK")
+    for k in ("http", "net", "dns", "socket"):
+        for x in by[k]:
+            s = " ".join(map(str, x))
+            if s not in case.net and len(case.net) < 40:
+                case.net.append(s)
+            for code, e in hunter.cmd_signals(s):
+                case.add(code, e)
+    for _, data in mem:
+        yara_hits(case, data, name, "YARA_MEM", trusted)
+    return new
+
+
+def judge_registry(case, key, val, data):
+    k, v, what = key.lower(), val.lower(), f"{val} = {data}"[:200]
+    if re.search(r"\\currentversion\\(?:run|runonce|policies\\explorer\\run)$", k):
+        case.add("AUTORUN_ODD" if ODD_RE.search(data) else "AUTORUN", what)
+        for code, ev in hunter.launcher_signals(data)[0]:
+            case.add(code, ev)
+    elif (k.endswith("\\winlogon") and v in ("shell", "userinit", "taskman")) or ("image file execution options\\" in k and v == "debugger") \
+            or ("silentprocessexit\\" in k and v == "monitorprocess") or (v == "appinit_dlls" and data):
+        case.add("LOGON", what)
+    elif "windows defender" in k and ((v.startswith("disable") and data != "0") or "\\exclusions" in k):
+        case.add("AV_OFF", what)
+    elif (v in ("enablelua", "consentpromptbehavioradmin") and data == "0") or (v in ("disabletaskmgr", "disableregistrytools", "disablecmd") and data != "0"):
+        case.add("LOCKS", what)
+
+
+# ------------------------------------------------------------------ вывод
+
+def conclude(case, cov, emit, sec):
+    level, score = case.verdict()
+    order = {"decisive": 0, "core": 1, "mod": 2, "neg": 3}
+    acts = sorted(case.acts, key=lambda c: (order[case.info(c)[1]], -case.info(c)[0]))
+    rows = [{"code": c, "kind": case.info(c)[1], "text": case.info(c)[3], "why": case.acts[c], "attack": case.info(c)[4]} for c in acts]
+    shown = [r for r in rows if r["kind"] != "neg" and r["code"] != "UNSIGNED"]
+    emit("\nЧто увидел:")
+    for r in shown:
+        emit({"decisive": "  ✗ ", "core": "  ! "}.get(r["kind"], "  · ") + r["text"] + (f" ({'; '.join(r['why'][:2])})" if r["why"] else ""))
+    if not shown:
+        emit("  ничего плохого")
+    if case.net:
+        emit("Пыталась выйти в интернет: " + ", ".join(case.net[:5]))
+    if level == "threat":
+        out = 1, ["threat", "Опасно"]
+    elif level == "suspicious":
+        out = 2, ["suspicious", "Подозрительно"]
+    elif not cov or set(cov) == {"none"}:
+        out = 5, ["unknown", "Не удалось проверить"]
+        emit("\nНа поддельном ПК файл не заработал, поэтому о нём ничего не известно. Проверь его другими сканерами.")
+    else:
+        out = 0, ["clean", "Плохого не увидел"]
+        emit("\nПлохого не увидел, но посмотрел не всё. Это не значит, что файл безопасен." if set(cov) != {"full"} else
+             "\nПлохого не увидел. Это не обещание, что файл безопасен: хитрый вирус может понять, что за ним смотрят, и притихнуть.")
+    return *out, {"acts": rows, "net": case.net, "runs": case.runs[:20], "coverage": cov, "score": score, "sec": round(sec, 1), "notes": case.notes}

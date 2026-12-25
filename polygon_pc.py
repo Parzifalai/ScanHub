@@ -1,0 +1,263 @@
+"""Поддельный компьютер для «Полигона»: свой реестр, папки и приманки.
+
+Файл, который проверяем, должен думать, что попал на обычный домашний ПК. Настоящие здесь только системные библиотеки Windows,
+и они подключены «только чтение». Из реестра берутся лишь технические ветки: ни программ владельца, ни его имени в копии нет.
+Права администратора не нужны: файлы реестра создаёт RegLoadAppKey.
+"""
+import ctypes
+import os
+import random
+import shutil
+import time
+import winreg
+from ctypes import wintypes
+
+USER = "User"
+HOME = rf"C:\Users\{USER}"
+PCNAME = "DESKTOP-K7Q2M1A"
+SID = "S-1-5-21-1004336348-1177238915-682003330-1001"
+READ64 = winreg.KEY_READ | winreg.KEY_WOW64_64KEY
+VERSION = 3                                       # поменялось содержимое реестра — собрать заново
+SYSTEM_DIRS = ("System32", "SysWOW64", "Fonts", "Globalization", "WinSxS", "SystemResources", "Cursors", "Microsoft.NET", "assembly", "INF")
+SYSTEM_FILES = ("explorer.exe", "notepad.exe", "WindowsShell.Manifest", "win.ini", "system.ini")
+ENV = {
+    "ALLUSERSPROFILE": r"C:\ProgramData", "APPDATA": HOME + r"\AppData\Roaming", "CommonProgramFiles": r"C:\Program Files\Common Files",
+    "COMPUTERNAME": PCNAME, "ComSpec": r"C:\Windows\system32\cmd.exe", "HOMEDRIVE": "C:", "HOMEPATH": rf"\Users\{USER}",
+    "LOCALAPPDATA": HOME + r"\AppData\Local", "LOGONSERVER": "\\\\" + PCNAME, "NUMBER_OF_PROCESSORS": "8", "OS": "Windows_NT",
+    "Path": r"C:\Windows\system32;C:\Windows;C:\Windows\System32\Wbem;C:\Windows\System32\WindowsPowerShell\v1.0" + "\\",
+    "PATHEXT": ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC", "PROCESSOR_ARCHITECTURE": "AMD64", "ProgramData": r"C:\ProgramData",
+    "ProgramFiles": r"C:\Program Files", "ProgramFiles(x86)": r"C:\Program Files (x86)", "ProgramW6432": r"C:\Program Files",
+    "PUBLIC": r"C:\Users\Public", "SystemDrive": "C:", "SystemRoot": r"C:\Windows", "TEMP": HOME + r"\AppData\Local\Temp",
+    "TMP": HOME + r"\AppData\Local\Temp", "USERDOMAIN": PCNAME, "USERNAME": USER, "USERPROFILE": HOME, "windir": r"C:\Windows",
+}
+
+
+# ------------------------------------------------------------------ реестр
+
+def _hive(path):
+    adv = ctypes.WinDLL("advapi32")
+    adv.RegLoadAppKeyW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(wintypes.HANDLE), wintypes.DWORD, wintypes.DWORD, wintypes.DWORD]
+    h = wintypes.HANDLE()
+    code = adv.RegLoadAppKeyW(path, ctypes.byref(h), 0xF003F, 0, 0)
+    if code:
+        raise OSError(f"Windows не дала создать реестр поддельного ПК (код {code})")
+    return h.value
+
+
+def _put(root, key, name=None, val=None, typ=winreg.REG_SZ):
+    with winreg.CreateKeyEx(root, key, 0, winreg.KEY_ALL_ACCESS) as k:
+        if val is not None:
+            winreg.SetValueEx(k, name, 0, typ, val)
+
+
+def _copy(src_root, src, dst_root, dst, depth):
+    try:
+        s = winreg.OpenKey(src_root, src, 0, READ64)
+    except OSError:
+        return
+    with s, winreg.CreateKeyEx(dst_root, dst, 0, winreg.KEY_ALL_ACCESS) as d:
+        nk, nv, _ = winreg.QueryInfoKey(s)
+        for i in range(nv):
+            try:
+                name, val, typ = winreg.EnumValue(s, i)
+                winreg.SetValueEx(d, name, 0, typ, val)
+            except (OSError, ValueError, TypeError, OverflowError):
+                pass
+        subs = []
+        if depth > 0:
+            for i in range(nk):
+                try:
+                    subs.append(winreg.EnumKey(s, i))
+                except OSError:
+                    break
+    for x in subs:
+        _copy(src_root, src + "\\" + x, dst_root, dst + "\\" + x, depth - 1)
+
+
+def _software(h):
+    lm, nt, cv = winreg.HKEY_LOCAL_MACHINE, r"Microsoft\Windows NT\CurrentVersion", r"Microsoft\Windows\CurrentVersion"
+    for d in ("", "WOW6432Node\\"):
+        s = "SOFTWARE\\" + d
+        _copy(lm, s + nt, h, d + nt, 0)
+        for k, n in (("Fonts", 0), ("FontSubstitutes", 0), ("FontLink", 1), ("GRE_Initialize", 0), ("Compatibility32", 0), ("Windows", 0),
+                     ("KnownFunctionTableDlls", 0), ("LanguagePack", 2), ("Time Zones", 2)):
+            _copy(lm, s + nt + "\\" + k, h, d + nt + "\\" + k, n)
+        for name, val in (("RegisteredOwner", USER), ("RegisteredOrganization", ""), ("ProductId", "00330-80000-00000-AA512")):
+            _put(h, d + nt, name, val)
+        _put(h, d + nt, "DigitalProductId", b"\0" * 164, winreg.REG_BINARY)
+        _put(h, d + nt, "DigitalProductId4", b"\0" * 1272, winreg.REG_BINARY)
+        _put(h, d + nt + r"\Winlogon", "Shell", "explorer.exe")
+        _put(h, d + nt + r"\Winlogon", "Userinit", r"C:\Windows\system32\userinit.exe,")
+        _copy(lm, s + cv, h, d + cv, 0)
+        for k, n in ((r"Explorer\FolderDescriptions", 1), ("SideBySide", 1), (r"Policies\System", 0)):
+            _copy(lm, s + cv + "\\" + k, h, d + cv + "\\" + k, n)
+        for k in ("Run", "RunOnce", "Uninstall", "Internet Settings", r"App Paths\chrome.exe"):
+            _put(h, d + cv + "\\" + k)
+        for k, n in ((r"Microsoft\OLE", 1), (r"Microsoft\Rpc", 2), (r"Microsoft\Cryptography\Defaults", 3), (r"Microsoft\Cryptography\OID", 4),
+                     (r"Microsoft\.NETFramework", 3), (r"Microsoft\NET Framework Setup", 5), (r"Microsoft\Fusion", 3), (r"Microsoft\CTF", 2),
+                     (r"Microsoft\Windows Script Host", 1), (r"Microsoft\StrongName", 3), (r"Policies\Microsoft\Cryptography", 5)):
+            _copy(lm, s + k, h, d + k, n)
+        _put(h, d + r"Microsoft\Cryptography", "MachineGuid", "5b3a1c52-6c0f-4a57-9a3e-0b1f6d2c7e44")
+    pl = nt + r"\ProfileList"
+    for name, val in (("ProfilesDirectory", r"%SystemDrive%\Users"), ("Default", r"%SystemDrive%\Users\Default"),
+                      ("Public", r"%SystemDrive%\Users\Public"), ("ProgramData", r"%SystemDrive%\ProgramData")):
+        _put(h, pl, name, val, winreg.REG_EXPAND_SZ)
+    _put(h, pl + "\\" + SID, "ProfileImagePath", HOME, winreg.REG_EXPAND_SZ)
+    _put(h, "Classes")
+    for x in (".exe", ".txt", ".lnk", "exefile", "txtfile", r"CLSID\{00021401-0000-0000-C000-000000000046}", r"CLSID\{0F87369F-A4E5-4CFC-BD3E-73E6154572DD}",
+              r"CLSID\{4590F811-1D3A-11D0-891F-00AA004B2E24}", r"CLSID\{DC12A687-737F-11CF-884D-00AA004B2E24}"):
+        _copy(lm, "SOFTWARE\\Classes\\" + x, h, "Classes\\" + x, 5)
+
+
+def _system(h):
+    c, d = "SYSTEM\\CurrentControlSet\\", "ControlSet001\\"
+    sm = r"Control\Session Manager"
+    for k, n in ((r"Control\Nls", 4), (sm, 0), (sm + r"\KnownDLLs", 0), (sm + r"\Memory Management", 0), (r"Control\ProductOptions", 0),
+                 (r"Control\TimeZoneInformation", 0), (r"Control\Lsa", 0), (r"Control\Lsa\FipsAlgorithmPolicy", 0), (r"Control\SecurityProviders", 2),
+                 (r"Control\Terminal Server", 0), (r"Control\Windows", 0), (r"Control\Keyboard Layouts", 1), (r"Control\Cryptography", 9),
+                 (r"Control\FileSystem", 0), (r"Services\WinSock2", 5), (r"Services\Winsock", 4), (r"Services\crypt32", 1)):
+        _copy(winreg.HKEY_LOCAL_MACHINE, c + k, h, d + k, n)
+    for name in ("PendingFileRenameOperations", "PendingFileRenameOperations2"):
+        try:
+            with winreg.OpenKey(h, d + sm, 0, winreg.KEY_ALL_ACCESS) as k:
+                winreg.DeleteValue(k, name)
+        except OSError:
+            pass
+    for name, val in ENV.items():
+        if name in ("ComSpec", "NUMBER_OF_PROCESSORS", "OS", "Path", "PATHEXT", "PROCESSOR_ARCHITECTURE", "windir"):
+            _put(h, d + sm + r"\Environment", name, val)
+    for name in ("Current", "Default", "LastKnownGood"):
+        _put(h, "Select", name, 1, winreg.REG_DWORD)
+    _put(h, d + r"Control\ComputerName\ComputerName", "ComputerName", PCNAME)
+    tcp = d + r"Services\Tcpip\Parameters"
+    for name, val in (("Hostname", PCNAME), ("NV Hostname", PCNAME), ("Domain", ""), ("DataBasePath", r"%SystemRoot%\System32\drivers\etc")):
+        _put(h, tcp, name, val, winreg.REG_EXPAND_SZ if "%" in val else winreg.REG_SZ)
+    # «железо» обычного ПК: виртуальной машины здесь не видно
+    bios = r"Control\SystemInformation"
+    for name, val in (("SystemManufacturer", "ASUSTeK COMPUTER INC."), ("SystemProductName", "TUF GAMING B550-PLUS"), ("BIOSVersion", "3405")):
+        _put(h, d + bios, name, val)
+    _put(h, d + r"Services\Disk\Enum", "0", r"SCSI\Disk&Ven_NVMe&Prod_Samsung_SSD_980\5&1a2b3c4d&0&000000")
+    for s in ("WinDefend", "wuauserv", "VSS", "BITS", "EventLog"):
+        _put(h, d + "Services\\" + s, "Start", 2, winreg.REG_DWORD)
+
+
+def _user(h):
+    _copy(winreg.HKEY_USERS, r".DEFAULT\Control Panel", h, "Control Panel", 2)
+    for name in ("TEMP", "TMP"):
+        _put(h, "Environment", name, r"%USERPROFILE%\AppData\Local\Temp", winreg.REG_EXPAND_SZ)
+    cv = "Software\\Microsoft\\Windows\\CurrentVersion\\"
+    for name, val in (("AppData", r"AppData\Roaming"), ("Local AppData", r"AppData\Local"), ("Desktop", "Desktop"), ("Personal", "Documents"),
+                      ("Startup", r"AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup"), ("My Pictures", "Pictures"),
+                      ("Programs", r"AppData\Roaming\Microsoft\Windows\Start Menu\Programs"), ("Cache", r"AppData\Local\Microsoft\Windows\INetCache"),
+                      ("Cookies", r"AppData\Local\Microsoft\Windows\INetCookies"), ("{374DE290-123F-4565-9164-39C4925E467B}", "Downloads")):
+        _put(h, cv + r"Explorer\User Shell Folders", name, "%USERPROFILE%\\" + val, winreg.REG_EXPAND_SZ)
+        _put(h, cv + r"Explorer\Shell Folders", name, HOME + "\\" + val)
+    for k in ("Run", "RunOnce", "Policies", "Uninstall", r"Explorer\RunMRU"):
+        _put(h, cv + k)
+    _put(h, cv + "Internet Settings", "ProxyEnable", 0, winreg.REG_DWORD)
+    # следы обычной жизни: на «пустом» ПК осторожный вредонос не работает
+    for i, name in enumerate(("Договор.docx", "photo_2024.jpg", "setup.exe", "music.mp3", "Курсовая.docx", "invoice.pdf")):
+        _put(h, cv + r"Explorer\RecentDocs", str(i), (name + "\0").encode("utf-16le"), winreg.REG_BINARY)
+
+
+def template(base, emit=lambda s: None):
+    """Реестр поддельного ПК: собирается один раз (секунды), потом переиспользуется. Возвращает папку."""
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion", 0, READ64) as k:
+        build = winreg.QueryValueEx(k, "CurrentBuildNumber")[0]
+        try:
+            build += f".{winreg.QueryValueEx(k, 'UBR')[0]}"
+        except OSError:
+            pass
+    dst = os.path.join(base, f"registry_{VERSION}_{build}")
+    if os.path.exists(os.path.join(dst, "ready")):
+        return dst
+    emit("Готовлю поддельный компьютер (один раз)…")
+    for old in os.listdir(base) if os.path.isdir(base) else ():
+        if old.startswith("registry_"):
+            shutil.rmtree(os.path.join(base, old), ignore_errors=True)
+    os.makedirs(dst, exist_ok=True)
+    for name, fill in (("SOFTWARE", _software), ("SYSTEM", _system), ("NTUSER.DAT", _user)):
+        h = _hive(os.path.join(dst, name))
+        try:
+            fill(h)
+            ctypes.WinDLL("advapi32").RegFlushKey(wintypes.HANDLE(h))
+        finally:
+            winreg.CloseKey(h)
+    open(os.path.join(dst, "ready"), "w").close()
+    return dst
+
+
+# ------------------------------------------------------------------ файлы и приманки
+
+FOLDERS = ("windows/temp", "windows/tasks", "windows/prefetch", "program files/common files", "program files (x86)/common files",
+           "program files/google/chrome/application", "programdata/microsoft/windows/start menu/programs/startup", "users/public/desktop",
+           "users/public/documents", "users/default")
+HOME_FOLDERS = ("desktop", "documents", "downloads", "pictures", "music", "videos", "appdata/locallow", "appdata/local/temp",
+                "appdata/local/microsoft/windows/inetcache", "appdata/local/microsoft/windows/inetcookies",
+                "appdata/roaming/microsoft/windows/start menu/programs/startup", "appdata/roaming/microsoft/windows/recent")
+_WORDS = ("договор", "отчёт", "аренда", "смета", "семья", "проект", "оплата", "meeting", "report", "budget", "notes", "photo", "лекция", "план", "ремонт")
+
+
+def _secret(home, rnd):
+    """Приманки «секреты»: пустышки, похожие на хранилища паролей. {группа: [(путь, содержимое)]}"""
+    sq = b"SQLite format 3\0" + bytes((0x10, 0, 1, 1, 0, 64, 32, 32)) + bytes(4072)
+    chrome, edge = "appdata/local/google/chrome/user data", "appdata/local/microsoft/edge/user data"
+    state = b'{"os_crypt":{"encrypted_key":"RFBBUEkBAAAA0Iyd3wEV0RGMegDAT8KX6w=="},"profile":{"last_used":"Default"}}'
+    ff = "appdata/roaming/mozilla/firefox/profiles/x7k2m9qd.default-release"
+    out = {"browser": [], "wallet": [], "messenger": [], "keys": []}
+    for b in (chrome, edge):
+        out["browser"] += [(b + "/local state", state), (b + "/default/login data", sq), (b + "/default/web data", sq),
+                           (b + "/default/network/cookies", sq)]
+    out["browser"] += [(ff + "/logins.json", b'{"nextId":3,"logins":[]}'), (ff + "/key4.db", sq), (ff + "/cookies.sqlite", sq)]
+    out["wallet"] += [("appdata/roaming/bitcoin/wallet.dat", rnd.randbytes(4096)), ("appdata/roaming/electrum/wallets/default_wallet", rnd.randbytes(900)),
+                      ("appdata/roaming/exodus/exodus.wallet/seed.seco", rnd.randbytes(700)),
+                      (chrome + "/default/local extension settings/nkbihfbeogaeaoehlefnkodbefgpgknn/000003.log", rnd.randbytes(600))]
+    out["messenger"] += [("appdata/roaming/telegram desktop/tdata/key_datas", b"TDF$" + rnd.randbytes(380)),
+                         ("appdata/roaming/discord/local storage/leveldb/000005.ldb", rnd.randbytes(800))]
+    out["keys"] += [(".ssh/id_rsa", b"-----BEGIN OPENSSH PRIVATE KEY-----\n" + b"A" * 1200 + b"\n-----END OPENSSH PRIVATE KEY-----\n"),
+                    (".aws/credentials", b"[default]\n"), ("appdata/roaming/filezilla/recentservers.xml", b"<FileZilla3/>")]
+    return {g: [(home + "/" + p, d) for p, d in v] for g, v in out.items()}
+
+
+def files(root):
+    """Разложить папки и приманки в root/filesys/c. → {путь внутри поддельного ПК: (группа, содержимое)}"""
+    rnd = random.Random()                             # имена и содержимое каждый раз новые: по ним движок не узнать
+    fs = os.path.join(root, "filesys", "c")
+    home = "users/" + USER.lower()
+    for d in FOLDERS + tuple(home + "/" + x for x in HOME_FOLDERS):
+        os.makedirs(os.path.join(fs, d), exist_ok=True)
+    plan = {p: ("secret:" + g, d) for g, v in _secret(home, rnd).items() for p, d in v}
+
+    def text(n):
+        return " ".join(rnd.choice(_WORDS) for _ in range(n)).encode("utf-8")
+    kinds = ((".docx", lambda: b"PK\x03\x04\x14\0\x06\0" + text(500)), (".xlsx", lambda: b"PK\x03\x04\x14\0\x06\0" + text(400)),
+             (".pdf", lambda: b"%PDF-1.7\n" + text(600)), (".txt", lambda: text(300)), (".jpg", lambda: b"\xff\xd8\xff\xe0\0\x10JFIF\0" + text(900)),
+             (".png", lambda: b"\x89PNG\r\n\x1a\n" + text(700)))
+    for folder, exts in (("documents", (0, 1, 2, 3, 0, 1)), ("desktop", (0, 3, 2, 4)), ("pictures", (4, 4, 5, 4)), ("downloads", (2, 5))):
+        for i in exts:
+            name = f"{rnd.choice(('Договор', 'Report', 'Отчёт', 'Family', 'Смета', 'Notes', 'Scan', 'IMG'))}_{rnd.randrange(100, 9999)}{kinds[i][0]}"
+            plan[f"{home}/{folder}/{name.lower()}"] = ("user", kinds[i][1]())
+    old = time.time() - 86400 * 40
+    for p, (_, data) in plan.items():
+        full = os.path.join(fs, p)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "wb") as f:
+            f.write(data)
+        t = old - rnd.randrange(86400 * 300)
+        os.utime(full, (t, t))
+    return {"c:\\" + p.replace("/", "\\"): v for p, v in plan.items()}
+
+
+def mounts():
+    w = os.environ.get("SystemRoot", r"C:\Windows")
+    return [(os.path.join(w, n), "c:/windows/" + n.lower(), "ro") for n in SYSTEM_DIRS + SYSTEM_FILES if os.path.exists(os.path.join(w, n))]
+
+
+def host_path(root, guest):
+    """Путь внутри поддельного ПК → файл на диске в папке прогона (или None, если он не в ней)."""
+    g = guest.replace("/", "\\").lower()
+    if not g.startswith("c:\\") or ".." in g:
+        return None
+    base = os.path.realpath(os.path.join(root, "filesys", "c"))
+    p = os.path.realpath(os.path.join(base, g[3:]))
+    return p if os.path.normcase(p).startswith(os.path.normcase(base) + os.sep) else None
