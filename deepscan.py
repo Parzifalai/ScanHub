@@ -496,6 +496,8 @@ def run_elevated(ops, timeout=1800, on_started=None, on_progress=None, ctl=None)
                 break
             time.sleep(0.5)
         if not os.path.exists(out):
+            if os.path.exists(started):                # UAC подтвердили, но ответа нет: что-то могло и выполниться
+                raise RuntimeError("процесс администратора не ответил — проверь, что изменилось, и повтори")
             raise PermissionError("права администратора не выданы (UAC отменён)")
         return json.load(open(out, encoding="utf-8"))
     finally:

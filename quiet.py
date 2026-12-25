@@ -3,10 +3,13 @@
 Подключается раньше всех: убирает из окружения PSModulePath. Если ScanHub запущен из PowerShell 7, эта переменная ведёт
 в папки PowerShell 7, и Windows PowerShell 5.1 не может загрузить свои же модули — например, проверку цифровых подписей.
 Без переменной Windows PowerShell берёт правильные пути сам."""
+import filecmp
 import json
 import os
+import re
 import shutil
 import subprocess
+import time
 
 NO_WINDOW = 0x08000000
 os.environ.pop("PSModulePath", None)
@@ -29,6 +32,8 @@ def save_json(path, value, indent=None):
     try:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(value, f, ensure_ascii=False, indent=indent)
+            f.flush()
+            os.fsync(f.fileno())                       # иначе после пропажи питания файл может оказаться пустым
         os.replace(tmp, path)
     finally:
         if os.path.exists(tmp):
@@ -58,6 +63,8 @@ def _undo(root, work, files):
         dst, bak = os.path.join(root, rel), os.path.join(work, "old", rel)
         try:
             if os.path.exists(bak):
+                if os.path.exists(dst) and filecmp.cmp(bak, dst, shallow=False):
+                    continue                           # этот файл не менялся
                 shutil.copy2(bak, bak + ".back")
                 _put(bak + ".back", dst)
             elif os.path.exists(dst):              # файла раньше не было
@@ -67,11 +74,21 @@ def _undo(root, work, files):
     return left
 
 
+def _born(pid):
+    """Когда запущен процесс: номер после перезагрузки может достаться другой программе, а пара «номер и время» — нет."""
+    try:
+        import psutil
+        return psutil.Process(pid).create_time()
+    except Exception:
+        return None
+
+
 def swap_files(root, work, files, tell=lambda n: None):
     """Новые файлы лежат в work\\new. Сначала копируем в work\\old всё, что заменим, и только потом меняем файлы по одному;
     если хоть один не встал — возвращаем прежние. Список лежит в work\\swap.json: если питание пропало посреди замены,
     следующий запуск ScanHub сам вернёт прежнюю версию (recover_update)."""
-    files = sorted(files, key=lambda r: r.lower() == "scanhub.py")        # главный файл — последним
+    # последними — quiet.py и scanhub.py: они возвращают прежнюю версию после обрыва и должны загружаться в любой момент замены
+    files = sorted(files, key=lambda r: {"quiet.py": 1, "scanhub.py": 2}.get(r.lower(), 0))
     for rel in files:
         dst = os.path.join(root, rel)
         if os.path.exists(dst):
@@ -79,13 +96,13 @@ def swap_files(root, work, files, tell=lambda n: None):
             os.makedirs(os.path.dirname(bak), exist_ok=True)
             shutil.copy2(dst, bak)
     note = os.path.join(work, "swap.json")
-    save_json(note, {"pid": os.getpid(), "files": files})
+    save_json(note, {"pid": os.getpid(), "born": _born(os.getpid()), "files": files})
     try:
         for i, rel in enumerate(files, 1):
             _put(os.path.join(work, "new", rel), os.path.join(root, rel))
             tell(i)
     except OSError as e:
-        left = _undo(root, work, files)
+        left = _undo(root, work, files[:i])
         if not left:
             os.remove(note)
         raise RuntimeError(f"не удалось заменить файл {rel}: {e.strerror or e}. " +
@@ -104,12 +121,17 @@ def recover_update(root):
     except (OSError, ValueError):
         return False
     try:
-        import psutil
-        if d["pid"] != os.getpid() and "python" in psutil.Process(d["pid"]).name().lower():
+        if d["pid"] != os.getpid() and d.get("born") and _born(d["pid"]) == d["born"]:
             return False                               # замена идёт прямо сейчас
-    except Exception:
-        pass
-    if _undo(root, work, d["files"]):
+        files = [f for f in d["files"] if not os.path.isabs(f) and ":" not in f and ".." not in re.split(r"[\\/]", f)]
+    except (KeyError, TypeError):
+        return False
+    for n in range(4):                                 # файл бывает занят секунду-другую (антивирус, прежнее окно)
+        left = _undo(root, work, files)
+        if not left:
+            break
+        time.sleep(1)
+    if left:
         return False                                   # вернулось не всё: копия цела, повторим при следующем запуске
     os.remove(note)
     return True

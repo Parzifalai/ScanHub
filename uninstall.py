@@ -433,6 +433,28 @@ def _reg_backup(reg, prefix):
     return None
 
 
+def _q(s):
+    """Строка в одинарных кавычках для PowerShell («типографские» кавычки он тоже считает кавычками)."""
+    return "'" + re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", s) + "'"
+
+
+def _reg_op(reg, bak):
+    """Удаление раздела «для всех» администратором. Копия снимается ещё раз уже с его правами: подразделы, закрытые от обычного
+    пользователя, reg export молча пропускает. Не снялась — раздел не удаляется."""
+    ps = (f"& reg.exe export {_q(reg)} {_q(bak)} /y | Out-Null; if ($LASTEXITCODE -ne 0) {{ exit 9 }}; "
+          f"& reg.exe delete {_q(reg)} /f | Out-Null; exit $LASTEXITCODE")
+    return {"type": "run", "cmd": ["powershell", "-NoProfile", "-Command", ps], "timeout": 120}
+
+
+def _forget_backups(baks):
+    """UAC отменили — ничего не удалялось. Лишние копии убираем: «Отменить» по ним вернуло бы старое поверх нового."""
+    for b in baks:
+        try:
+            os.remove(b)
+        except OSError:
+            pass
+
+
 def _reg_delete(reg):
     try:
         return subprocess.run(["reg", "delete", reg, "/f"], capture_output=True, creationflags=NO_WINDOW, timeout=60).returncode == 0
@@ -451,7 +473,7 @@ def remove_leftovers(items, run_elevated):
             ops.append({"type": "run", "cmd": ["sc.exe", "stop", i["path"]], "timeout": 60})
             ops.append({"type": "run", "cmd": ["sc.exe", "delete", i["path"]], "timeout": 60})
     # всё «для всех» — одним окном UAC: помощник выполняет по порядку, так что службы остановятся раньше, чем дойдёт до папок
-    ok, errors = 0, []
+    ok, errors, hklm = 0, [], []
     for i in items:
         if i["kind"] == "folder" and i.get("admin"):
             ops.append({"type": "recycle", "paths": [i["path"]]})
@@ -460,7 +482,8 @@ def remove_leftovers(items, run_elevated):
             if not re.match(r"^HK(CU|LM)\\Software\\", path, re.I) or path.count("\\") < 2:
                 continue
             reg = path.replace("HKCU\\", "HKEY_CURRENT_USER\\").replace("HKLM\\", "HKEY_LOCAL_MACHINE\\")
-            if not _reg_backup(reg, "reg"):
+            bak = _reg_backup(reg, "reg")
+            if not bak:
                 errors.append(f"{path}: не удалось сохранить копию — раздел оставлен на месте")
                 continue
             if path.upper().startswith("HKCU"):
@@ -469,7 +492,8 @@ def remove_leftovers(items, run_elevated):
                 else:
                     errors.append(f"{path}: не удалось удалить ключ")
             else:
-                ops.append({"type": "run", "cmd": ["reg", "delete", reg, "/f"], "timeout": 60, "count": True})
+                ops.append({**_reg_op(reg, bak), "count": True})
+                hklm.append(bak)
     if ops:
         try:
             res = run_elevated(ops)
@@ -479,7 +503,10 @@ def remove_leftovers(items, run_elevated):
                 elif op.get("count"):
                     ok += 1 if r.get("ok") and r.get("code") == 0 else 0
         except PermissionError as e:
+            _forget_backups(hklm)
             errors.append(f"элементы, требующие прав администратора, пропущены: {e}")
+        except RuntimeError as e:
+            errors.append(str(e))
     n, errs = pcclean.to_recycle([i["path"] for i in items if i["kind"] == "folder" and not i.get("admin")])
     ok += n
     errors += errs
@@ -514,15 +541,21 @@ def force_remove_many(keys, run_elevated):
         hive = "HKEY_CURRENT_USER" if tag == "HKCU" else "HKEY_LOCAL_MACHINE"
         path = UNINST if tag != "HKLM32" else r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
         reg = f"{hive}\\{path}\\{sub}"
-        if not _reg_backup(reg, "uninstall-entry"):
+        bak = _reg_backup(reg, "uninstall-entry")
+        if not bak:
             nobak.append(p["name"])
             continue
-        (local if tag == "HKCU" else el).append(reg)
+        (local if tag == "HKCU" else el).append((reg, bak))
         names.append((key, p["name"]))
-    for reg in local:
+    for reg, _ in local:
         _reg_delete(reg)
     if el:
-        run_elevated([{"type": "run", "cmd": ["reg", "delete", reg, "/f"], "timeout": 60} for reg in el])
+        try:
+            run_elevated([_reg_op(reg, b) for reg, b in el])
+        except PermissionError:                # записи «для тебя» уже удалены — о них нужно честно отчитаться
+            _forget_backups([b for _, b in el])
+        except RuntimeError:
+            pass                               # что удалилось, видно по проверке ниже
     removed = [n for k, n in names if find(k) is None]
     failed = [n for k, n in names if n not in removed]
     return {"removed": len(removed), "names": removed, "failed": failed + nobak,
@@ -547,5 +580,9 @@ def force_remove(key, run_elevated):
     if tag == "HKCU":
         _reg_delete(reg)
     else:
-        run_elevated([{"type": "run", "cmd": ["reg", "delete", reg, "/f"], "timeout": 60}])
+        try:
+            run_elevated([_reg_op(reg, bak)])
+        except PermissionError:
+            _forget_backups([bak])
+            raise
     return {"name": p["name"], "removed": find(key) is None, "backup": bak, "leftovers": left}

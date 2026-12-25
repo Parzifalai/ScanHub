@@ -104,11 +104,15 @@ def apply_ops(ops, run_elevated):
             err = RuntimeError("; ".join(b for b in bad if b)[:300])
             err.done = [o for o, r in zip(own, res) if "ps" in o and r.get("ok") and not r.get("code")]     # что всё-таки применилось
             raise err
-    for o in local:
-        if o.get("delete"):
-            reg_del_local(o["root"], o["key"], o["name"])
-        else:
-            reg_set_local(o["root"], o["key"], o["name"], o["kind"], o["value"])
+    try:
+        for o in local:
+            if o.get("delete"):
+                reg_del_local(o["root"], o["key"], o["name"])
+            else:
+                reg_set_local(o["root"], o["key"], o["name"], o["kind"], o["value"])
+    except OSError as e:
+        e.done = [o for o in admin if "ps" in o]       # часть администратора к этому моменту уже применилась
+        raise
     return True
 
 
@@ -281,7 +285,7 @@ def _apply_or_forget(before, ops, run_elevated):
         apply_ops(ops, run_elevated)
     except Exception:
         bak = load(TWEAK_BAK, {})
-        new = [k for k in bak if k not in before and not _changed(bak[k])]
+        new = [k for k in bak if k not in before and "ps" not in bak[k] and not _changed(bak[k])]      # команды PowerShell разбирает security_apply
         if new:
             for k in new:
                 bak.pop(k, None)
@@ -452,16 +456,18 @@ def security_apply(ids, run_elevated):
         cur = load(TWEAK_BAK, {})
         cur.update({k: v for k, v in items.items() if k.startswith("security:") and k not in cur})
         save(TWEAK_BAK, cur)
+    if bak:
+        keep(bak)                              # до применения: если ПК выключится посреди команды, «вернуть как было» останется
     try:
         _apply_or_forget(before, ops, run_elevated)
-    except Exception as e:                     # часть команд могла сработать — для них «вернуть как было» должно остаться
-        done = {o.get("ps") for o in getattr(e, "done", [])}
-        ok = {"security:" + t["id"] for t in SECURITY if t["id"] in ids and t.get("ps") and t["ps"] in done}
-        if ok:
-            keep({k: v for k, v in bak.items() if k in ok})
+    except Exception as e:
+        # забываем только то, что точно не применилось: UAC отменён или известно, какие команды сработали
+        if isinstance(e, PermissionError) or hasattr(e, "done"):
+            done = {o.get("ps") for o in getattr(e, "done", [])}
+            drop = {"security:" + t["id"] for t in SECURITY if t["id"] in ids and t.get("ps") and t["ps"] not in done} - before
+            cur = load(TWEAK_BAK, {})
+            save(TWEAK_BAK, {k: v for k, v in cur.items() if k not in drop})
         raise
-    if bak:
-        keep(bak)
     return security_status()
 
 

@@ -39,11 +39,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import quiet  # noqa: E402  — раньше остальных: чистит окружение для Windows PowerShell
 
-if __name__ == "__main__" and quiet.recover_update(os.path.dirname(os.path.abspath(__file__))):
+if __name__ == "__main__" and "--elevated-b64" not in sys.argv and quiet.recover_update(os.path.dirname(os.path.abspath(__file__))):
     # Прошлое обновление оборвалось, прежние файлы вернулись. Перезапускаемся до загрузки остальных модулей:
     # старые и новые файлы вперемешку могли бы и не загрузиться
     import subprocess
-    subprocess.Popen([sys.executable, os.path.abspath(__file__), *sys.argv[1:]], close_fds=True, creationflags=0x08000000)
+    again = [sys.executable, os.path.abspath(__file__), *sys.argv[1:]]
+    if "--update-all" in sys.argv:                 # запуск из консоли или планировщика: ждём и отдаём код
+        sys.exit(subprocess.call(again))
+    subprocess.Popen(again, close_fds=True, creationflags=0x08000000)
     sys.exit(0)
 
 import fnmatch
@@ -2466,9 +2469,10 @@ def journal_undo(cid, run_el):
             if os.path.exists(src) and not os.path.exists(p):
                 (mine if p.lower().startswith(os.path.expanduser("~").lower()) else admin).append((src, p))
         for src, dst in mine:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)       # пустую папку «Пуска» могли удалить
             shutil.copy2(src, dst)
-        if admin:
-            run_el([{"type": "copy", "src": s_, "dst": d} for s_, d in admin])
+        if admin and not all(x.get("ok") for x in run_el([{"type": "copy", "src": s_, "dst": d} for s_, d in admin])):
+            raise RuntimeError("не все ярлыки вернулись — копии целы, попробуй ещё раз")
         out = {"restored": len(mine) + len(admin)}
     else:
         if scan:                                    # сервер сверяет id со своим последним списком — обновим его
@@ -2999,14 +3003,26 @@ def start_ultra(sel):
 
 # ---------------------------------------------------------------- HTTP
 
+def _sessions():
+    """Процесс → сеанс Windows. Через список WTS: спрашивать сам чужой процесс без прав администратора Windows не даёт."""
+    class Info(ctypes.Structure):
+        _fields_ = [("sid", ctypes.c_ulong), ("pid", ctypes.c_ulong), ("name", ctypes.c_wchar_p), ("user", ctypes.c_void_p)]
+    wts, rows, n = ctypes.WinDLL("wtsapi32"), ctypes.POINTER(Info)(), ctypes.c_ulong()
+    if not wts.WTSEnumerateProcessesW(None, 0, 1, ctypes.byref(rows), ctypes.byref(n)):
+        return {}
+    try:
+        return {rows[i].pid: rows[i].sid for i in range(n.value)}
+    finally:
+        wts.WTSFreeMemory(rows)
+
+
 def _other_session(port):
     """Подключение пришло из сеанса другого пользователя Windows? Не удалось узнать — считаем своим, чтобы не сломать обычный запуск."""
     try:
         import psutil
-        k32 = ctypes.windll.kernel32
-        sid = lambda pid: (lambda v: v.value if k32.ProcessIdToSessionId(int(pid), ctypes.byref(v)) else None)(ctypes.c_ulong())
-        pid = next((c.pid for c in psutil.net_connections("tcp") if c.laddr and c.laddr.port == port and c.raddr and c.raddr.port == PORT), None)
-        theirs, ours = sid(pid) if pid else None, sid(os.getpid())
+        pid = next((c.pid for c in psutil.net_connections("tcp") if c.pid and c.laddr and c.laddr.port == port and c.raddr and c.raddr.port == PORT), None)
+        ids = _sessions() if pid else {}
+        theirs, ours = ids.get(pid), ids.get(os.getpid())
         return theirs is not None and ours is not None and theirs != ours
     except Exception:
         return False
@@ -4219,7 +4235,8 @@ def main():
                 except Exception as e:
                     print(f"  ошибка: {e}")
         return
-    for old in glob.glob(os.path.join(ROOT, "*.old")):      # отодвинутый при обновлении ScanHub.exe
+    # отодвинутые при обновлении занятые файлы (ScanHub.exe, библиотеки окна)
+    for old in [f for d in ("", "window", "launcher") for f in glob.glob(os.path.join(ROOT, d, "*.old"))]:
         try:
             os.remove(old)
         except OSError:

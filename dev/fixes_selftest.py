@@ -3,6 +3,7 @@
 Всё — во временной папке и на подменённых функциях. Реестр, настройки Windows и настоящие файлы не трогаются.
 Запуск:  python -X utf8 dev\\fixes_selftest.py
 """
+import ctypes
 import os
 import shutil
 import subprocess
@@ -115,14 +116,40 @@ def t_reg_backup():
         uninstall.remove_leftovers(items, lambda ops, **k: el.extend(ops) or [{"ok": True, "code": 0}] * len(ops))
         exp = [c[3] for c in calls if c[1] == "export"]
         check("реестр: у каждого раздела своя копия", len(exp) == 6 == len(set(map(str.lower, exp))), exp)
-        check("реестр: права администратора просим только на удаление", [o["cmd"][1] for o in el] == ["delete"] * 3)
+        check("реестр: права администратора — только для общих разделов", len(el) == 3 and all("reg.exe delete" in o["cmd"][3] for o in el))
         calls.clear()
         el.clear()
         fail = True
         r = uninstall.remove_leftovers(items, lambda ops, **k: el.extend(ops) or [])
         check("реестр: нет копии — ничего не удаляем", all(c[1] == "export" for c in calls) and not el and len(r["errors"]) == 6, calls)
+        fail = False
+        shutil.rmtree(pcclean.BACKUPS)
+
+        def denied(ops, **k):
+            raise PermissionError("нет")
+        uninstall.remove_leftovers(items, denied)
+        check("реестр: UAC отменён — лишних копий не остаётся", len(os.listdir(pcclean.BACKUPS)) == 3)
     finally:
         pcclean.BACKUPS, uninstall.subprocess = keep_b, keep_sp
+    # настоящий раздел: копия и удаление одной командой, как их выполнит помощник
+    key = "HKEY_CURRENT_USER\\Software\\ShxTest'\u2019 $x"
+    subprocess.run(["reg", "add", key, "/v", "a", "/d", "1", "/f"], capture_output=True)
+    bak = os.path.join(T, "it's.reg")
+    r = subprocess.run(uninstall._reg_op(key, bak)["cmd"], capture_output=True)
+    gone = subprocess.run(["reg", "query", key], capture_output=True).returncode != 0
+    check("реестр: копия и удаление одной командой", r.returncode == 0 and gone and os.path.getsize(bak) > 60, r)
+    r = subprocess.run(uninstall._reg_op("HKEY_CURRENT_USER\\Software\\ShxNoSuch", bak)["cmd"], capture_output=True)
+    check("реестр: копия не снялась — до удаления не доходит", r.returncode == 9, r)
+
+
+def t_sessions():
+    import scanhub
+    s = scanhub._sessions()
+    k = ctypes.windll.kernel32
+    v = ctypes.c_ulong()
+    k.ProcessIdToSessionId(os.getpid(), ctypes.byref(v))
+    check("сеансы: свой определяется верно", s.get(os.getpid()) == v.value, (s.get(os.getpid()), v.value))
+    check("сеансы: видны и чужие процессы", len(set(s.values())) > 1, set(s.values()))
 
 
 def t_shortcuts():
@@ -168,6 +195,35 @@ def t_tweaks():
         check("настройки: ошибка команды замечена", False)
     except RuntimeError as e:
         check("настройки: известно, что применилось", [o["ps"] for o in e.done] == ["one"], e.done)
+
+
+def t_security():
+    """«Вернуть как было» остаётся ровно у того, что применилось."""
+    keep = tweaks.TWEAK_BAK, tweaks.SECURITY, tweaks.security_status
+    tweaks.TWEAK_BAK = os.path.join(T, "sec.json")
+    tweaks.SECURITY = [{"id": n, "ps": n, "ps_revert": "назад " + n} for n in ("a", "b")]
+    tweaks.security_status = lambda: None
+
+    def go(run):
+        if os.path.exists(tweaks.TWEAK_BAK):
+            os.remove(tweaks.TWEAK_BAK)
+        try:
+            tweaks.security_apply(["a", "b"], run)
+        except Exception:
+            pass
+        return sorted(tweaks.load(tweaks.TWEAK_BAK, {}))
+
+    def raises(e):
+        def f(ops):
+            raise e
+        return f
+    try:
+        check("защита: применилось всё", go(lambda el: [{"ok": True, "code": 0}] * 2) == ["security:a", "security:b"])
+        check("защита: применилась половина", go(lambda el: [{"ok": True, "code": 0}, {"ok": True, "code": 1}]) == ["security:a"])
+        check("защита: UAC отменён — откатывать нечего", go(raises(PermissionError("нет"))) == [])
+        check("защита: помощник не ответил — откат остаётся", go(raises(RuntimeError("?"))) == ["security:a", "security:b"])
+    finally:
+        tweaks.TWEAK_BAK, tweaks.SECURITY, tweaks.security_status = keep
 
 
 def _update_case(name):
@@ -229,7 +285,8 @@ def t_update():
     mk("u5", "data", "update", "swap.json", data=json.dumps({"pid": 0, "files": ["atomtraits.py"]}).encode())
     r = subprocess.run([sys.executable, "-I", os.path.join(root, "scanhub.py")], capture_output=True, timeout=60)
     check("обновление: смесь файлов чинится до загрузки модулей", r.returncode == 0 and open(os.path.join(root, "atomtraits.py"), "rb").read() == b"ok = 1", r.stderr[-300:])
-    mk("u5", "data", "update", "swap.json", data=json.dumps({"pid": 0, "files": ["atomtraits.py"]}).encode())
+    root = os.path.join(T, "u6")                    # другая папка: перезапущенный выше ScanHub ещё может работать с u5
+    mk("u6", "data", "update", "swap.json", data=json.dumps({"pid": 0, "files": ["atomtraits.py"]}).encode())
     undo, quiet._undo = quiet._undo, lambda *a: ["atomtraits.py"]
     check("обновление: вернулось не всё — без вечного перезапуска, копия цела", quiet.recover_update(root) is False and os.path.exists(os.path.join(root, "data", "update", "swap.json")))
     quiet._undo = undo
