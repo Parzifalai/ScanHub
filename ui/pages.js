@@ -273,7 +273,7 @@ function computeTodo(){
     const s = t.state || {};
     if (t.busy) continue;
     if (prep && ["clamav", "yara"].includes(t.id) && t.data_missing) continue;      // это и так сделает «Подготовить»
-    if (t.ready && t.data_missing && t.needs_data) add("warn", `${t.name}: ${t.needs_data.label.toLowerCase()}`, "Пока этого нет, сканер не участвует в проверках.",
+    if (t.ready && t.data_missing && t.needs_data) add("warn", `${t.name}: ${t.needs_data.label.charAt(0).toLowerCase() + t.needs_data.label.slice(1)}`, "Пока этого нет, сканер не участвует в проверках.",
       ["Скачать", `data-run="${t.id}" data-mode="${esc(t.needs_data.mode)}"`]);
     else if (s.error) add("warn", `${t.name}: не получилось`, s.error, ["Подробнее", `data-go-page="tools"`]);
     else if (t.stale && t.ready && t.id === "yara") add("info", "Правила YARA устарели", `Им ${t.age_days} дн. Свежие правила ловят новые вирусы.`, ["Обновить", `data-run="yara" data-mode="update"`]);
@@ -597,6 +597,11 @@ function renderSimpleResult(){
   else if (w === "suspicious") { cls = "i-warn"; icon = "?"; title = "Есть подозрения"; text = "Один из сканеров насторожился. Если не уверен, откуда этот файл, — не запускай его. Подробности — в режиме «Разработчик»." }
   else if (w === "error" && !okRows.length) { cls = "i-warn"; icon = "!"; title = "Не удалось проверить"; text = "Ни один сканер не смог выполнить проверку — смотри причины ниже." }
   else { cls = "i-ok"; icon = "✓"; title = "Угроз не найдено"; text = b.quick ? "Проверка ничего опасного не нашла." : `Ни один из ${okRows.length} сканеров не нашёл ничего опасного.` }
+  if (b.quick && rows.length && rows.every(r => r.mode === "update")) {      // это была загрузка баз, а не проверка
+    if (running) { title = "Скачиваю…"; text = "Можно свернуть окно." }
+    else if (w === "error") { title = "Не удалось скачать"; text = "Причина — в строке ниже. Проверь интернет и попробуй ещё раз." }
+    else { title = "Готово"; text = "Всё скачано, можно проверять." }
+  }
   const adv = running || b.quick ? null : adviceOf(rows, b);
   if (adv) ({cls, icon, title, text} = adv);
   const el = r => { const s = Math.max(0, Math.round((Date.now() - new Date(r.started)) / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` };
