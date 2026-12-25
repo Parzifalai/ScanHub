@@ -124,7 +124,7 @@ def _neighbours(path, guest_dir):
 
 def run(path, name, kind, limit, stopped=lambda: False, neighbours=True, emit=lambda s: None, args=""):
     """Прогон; если эмулятор споткнулся о незнакомый вызов Windows — ещё раз, уже без него. → (отчёт, приманки, диск, снимки памяти)"""
-    skip, parts, end = [], [], time.time() + limit * 1.5
+    skip, parts, end = ["NtUserDoInitMessagePumpHook", "NtUserDoUninitMessagePumpHook"], [], time.time() + limit * 1.5
     while True:
         res = _run(path, name, kind, limit, stopped, neighbours, emit, args, skip, parts)
         rep, bad = res[0], res[0].get("detail", "")
@@ -138,7 +138,7 @@ def run(path, name, kind, limit, stopped=lambda: False, neighbours=True, emit=la
             bad = f"{n}:{cls}" if n.startswith(("NtQueryInformation", "NtSetInformation")) else f"{n}#{count}"
         elif rep.get("reason") != "unimplemented_syscall":
             return res
-        if not re.fullmatch(r"Nt\w{3,60}([:#]\d{1,10})?", bad) or bad in skip or len(skip) >= 12 or time.time() > end or stopped():
+        if not re.fullmatch(r"Nt\w{3,60}([:#]\d{1,10})?", bad) or bad in skip or len(skip) >= 14 or time.time() > end or stopped():
             return res
         skip.append(bad)
 
