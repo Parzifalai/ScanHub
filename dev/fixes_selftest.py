@@ -211,6 +211,33 @@ def t_other_av():
     check("подпись: издатель читается", deepscan._signed_by(os.path.join(os.environ["WINDIR"], "explorer.exe"), "Microsoft"))
 
 
+def t_refused():
+    """Сайт автора отвечает 403 — и на вопрос о версии, и на скачивание: человек видит причину, а не «HTTP Error»."""
+    import http.server
+    import threading
+    import scanhub
+
+    class No(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_error(403)
+        do_HEAD = do_GET
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.HTTPServer(("127.0.0.1", 0), No)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_port}/x.exe"
+    for what, f in (("версия", lambda: scanhub.latest_direct({"source": {"url": url}})),
+                    ("скачивание", lambda: scanhub.download(url, os.path.join(tempfile.gettempdir(), "scanhub_403.tmp"), lambda s: None))):
+        try:
+            f()
+            msg = ""
+        except Exception as e:
+            msg = str(e)
+        check(f"отказ сайта понятными словами: {what}", "не отдаёт файл" in msg, msg)
+    srv.shutdown()
+
+
 def t_security():
     """«Вернуть как было» остаётся ровно у того, что применилось."""
     keep = tweaks.TWEAK_BAK, tweaks.SECURITY, tweaks.security_status

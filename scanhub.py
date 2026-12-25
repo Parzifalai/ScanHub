@@ -288,7 +288,7 @@ def latest_direct(m):
     """Файл по прямой ссылке: версия = дата Last-Modified на сервере."""
     url = m["source"]["url"]
     req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "Mozilla/5.0 ScanHub"})
-    with urllib.request.urlopen(req, timeout=60) as r:
+    with _author_site(lambda: urllib.request.urlopen(req, timeout=60)) as r:
         lm = r.headers.get("Last-Modified")
         size = int(r.headers.get("Content-Length") or 0)
     when = parsedate_to_datetime(lm).astimezone() if lm else datetime.now()
@@ -406,9 +406,10 @@ class DefenderBlocked(Exception):
 
 # ---------------------------------------------------------------- установка
 
-def _open_file(url):
+def _author_site(get):
+    """Обратиться к сайту автора программы; отказ по стране или VPN — понятными словами."""
     try:
-        return http_get(url, accept="application/octet-stream")
+        return get()
     except urllib.error.HTTPError as e:
         if e.code in (403, 451):
             raise RuntimeError(f"сайт автора не отдаёт файл этому компьютеру (код {e.code}). Так бывает из-за страны или VPN: "
@@ -417,7 +418,7 @@ def _open_file(url):
 
 
 def download(url, dest, progress):
-    with _open_file(url) as r, open(dest, "wb") as f:
+    with _author_site(lambda: http_get(url, accept="application/octet-stream")) as r, open(dest, "wb") as f:
         total = int(r.headers.get("Content-Length") or 0)
         done = 0
         while chunk := r.read(1 << 16):
