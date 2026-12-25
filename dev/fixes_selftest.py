@@ -18,7 +18,8 @@ import tweaks  # noqa: E402
 import uninstall  # noqa: E402
 
 OK, FAIL = [], []
-T = tempfile.mkdtemp(prefix="sh_fix_")
+# AppData поиск мусора пропускает нарочно, поэтому там тест ничего бы не проверил
+T = tempfile.mkdtemp(prefix="sh_fix_", dir=os.environ.get("PUBLIC") if "\\appdata\\" in tempfile.gettempdir().lower() + "\\" else None)
 real_run = subprocess.run
 
 
