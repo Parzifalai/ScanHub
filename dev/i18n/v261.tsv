@@ -9,7 +9,6 @@ Windows не дала создать реестр поддельного ПК (�
 В папке нет программ без подписи и скриптов: полигону проверять нечего.	The folder has no unsigned programs or scripts, so there's nothing for the Test Range to check.
 ВЫВОД:	RESULT:
 Внутри оказалось больше программ, чем полигон проверяет за раз. Остальные не проверены.	There were more programs inside than the Test Range checks at once. The rest weren't checked.
-Внутри скрипта был спрятан ещё один: читаю и его.	Another script was hidden inside this one: reading it too.
 Готовлю поддельный компьютер (один раз)…	Preparing the fake computer (only once)…
 Готово: полигон можно запускать.	Done: the Test Range is ready to use.
 Договор	-
@@ -138,3 +137,4 @@ Windows не отпустила файлы поддельного ПК	Windows d
 Всё скачано, можно проверять.	Everything is downloaded, you can start checking.
 Можно свернуть окно.	You can minimise the window.
 Не удалось скачать	Could not download
+Часть команд в скрипте была спрятана, но их удалось прочитать.	Some commands in the script were hidden, but they could still be read.

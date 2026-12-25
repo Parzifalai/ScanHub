@@ -1,5 +1,6 @@
 """Оценка «Полигона»: паспорт файла, разбор поступков и вывод словами. Сам ничего не запускает."""
 import base64
+import zlib
 import collections
 import math
 import os
@@ -114,8 +115,50 @@ def entropy(b):
     return -sum(c / n * math.log2(c / n) for c in collections.Counter(b).values()) if n else 0
 
 
+def _printable(s):
+    return bool(s) and sum(32 <= ord(c) < 127 or c in "\r\n\t" or "а" <= c.lower() <= "я" for c in s) / len(s) > 0.9
+
+
+def _unpack(b):
+    """Сжатый текст внутри скрипта: распаковываем не больше 2 МБ."""
+    for bits in (31, -15, 15):
+        try:
+            r = zlib.decompressobj(bits).decompress(b, 2 << 20)
+            if len(r) > 20:
+                return r
+        except zlib.error:
+            pass
+    return b
+
+
+def _puzzles(t):
+    """Строки, которые скрипт собирает на ходу: задом наперёд, по номерам кусков, с лишними буквами, списком чисел."""
+    out = []
+    lits = [m.group(2) for m in list(re.finditer(r"(['\"])([^'\"\r\n]{8,4000})\1", t))[:400]]
+    out += [s[::-1] for s in lits]
+    for m in list(re.finditer(r"(['\"])((?:[^'\"\r\n]*\{\d{1,2}\})+[^'\"\r\n]*)\1\s*-f\s*((?:['\"][^'\"\r\n]*['\"]\s*,?\s*)+)", t, re.I))[:100]:
+        parts = re.findall(r"['\"]([^'\"\r\n]*)['\"]", m.group(3))
+        out.append(re.sub(r"\{(\d+)\}", lambda k: parts[int(k.group(1))] if int(k.group(1)) < len(parts) else "", m.group(2)))
+    rep = re.findall(r"(?:\.replace\(|-c?replace)\s*['\"]([^'\"\r\n]{1,20})['\"]\s*,\s*['\"]([^'\"\r\n]{0,20})['\"]", t, re.I)[:10]
+    rep += [(a, "") for a in re.findall(r"-c?replace\s*['\"]([^'\"\r\n]{1,20})['\"](?!\s*,)", t, re.I)[:10]]
+    for s in lits[:200] if rep else ():
+        r = s
+        for a, b in rep:
+            r = r.replace(a, b)
+        if r != s:
+            out.append(r)
+    for m in list(re.finditer(r"(?:(?:0x[0-9a-f]{1,2}|\d{1,3})\s*,\s*){11,}(?:0x[0-9a-f]{1,2}|\d{1,3})", t, re.I))[:20]:
+        n = [int(x, 0) if x[:2].lower() == "0x" else int(x) for x in re.findall(r"0x[0-9a-f]{1,2}|\d{1,3}", m.group(0), re.I)]
+        if max(n) < 256:
+            b = _unpack(bytes(n))
+            s = b.decode("utf-16le" if b[1:2] == b"\0" else "utf-8", "replace")
+            if _printable(s):
+                out.append(s)
+    return [s for s in dict.fromkeys(out) if _printable(s)]
+
+
 def text_layers(raw):
-    """Текст скрипта и всё, что завёрнуто в него через Base64 (до 4 слоёв). Ничего не исполняем."""
+    """Текст скрипта и всё, что в нём спрятано: Base64, сжатие, строки задом наперёд и по кусочкам (до 4 слоёв). Ничего не исполняем."""
     try:
         t = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig")
     except UnicodeDecodeError:
@@ -130,18 +173,22 @@ def text_layers(raw):
         out.append(t)
         if d >= 4:
             continue
+        hidden = "\n".join(_puzzles(t))[:1 << 20]
+        if hidden and d < 3:
+            todo.append((hidden, 3))                                                             # из разгаданного разгадываем только Base64
         for m in list(re.finditer(r"[A-Za-z0-9+/]{40,}={0,2}", t))[:20]:
             s = m.group(0).rstrip("=")
             try:
                 b = base64.b64decode(s + "=" * (-len(s) % 4))
             except ValueError:
                 continue
+            b = _unpack(b)
             for e in ("utf-16le", "utf-8"):
                 try:
                     s = b.decode(e)
                 except UnicodeDecodeError:
                     continue
-                if s and sum(32 <= ord(c) < 127 or c in "\r\n\t" or "а" <= c.lower() <= "я" for c in s) / len(s) > 0.9:
+                if _printable(s):
                     todo.append((s, d + 1))
                     break
     return out
@@ -223,15 +270,18 @@ def passport(case, path, name, emit, main=True):
             data = f.read()
         yara_hits(case, data, name, "YARA_FILE", trusted)
         if kind == "script":
+            told = False
             for i, t in enumerate(text_layers(data[:4 << 20])):
+                known = len(case.acts)
                 for code, ev in hunter.script_signals(t):
                     if code != "SCR_DEFENDER":
                         case.add(code, ev)
                 for line in t.splitlines()[:4000]:
                     if len(line) > 8:
                         judge_command(case, line[:4000])
-                if i == 1:
-                    emit("Внутри скрипта был спрятан ещё один: читаю и его.")
+                if i and not told and len(case.acts) > known:
+                    told = True
+                    emit("Часть команд в скрипте была спрятана, но их удалось прочитать.")
     return kind, trusted
 
 
