@@ -686,6 +686,8 @@ class Watch:
             "NtSuspendThread": S.sys_fakethread(None), "NtDuplicateObject": S.sys_dup, "NtQueryInformationThread": S.sys_fakethread(None), "NtClose": S.sys_close, "NtWaitForSingleObject": S.sys_wait, "NtTerminateProcess": S.sys_exit,
             "NtCreateMutant": S.sys_mutant, "NtDelayExecution": S.sys_sleep, "NtLoadDriver": S.sys_loaddriver,
             "NtUserGetAsyncKeyState": lambda a: S.note("keys"), "NtShutdownSystem": lambda a: (S.note("reboot"), S.ret(DENIED))[1],
+            # каталог компонентов: эмулятор отвечает «не поддерживается», а Windows — «нет такого», и программа читает его из файла
+            "NtOpenSection": lambda a: S.ret(0xC0000034) if str(S.oa(a(3))).endswith("ComCatalogCache__") else None,
             "NtRaiseHardError": lambda a: (S.note("hard_error"), S.ret(DENIED))[1],
         }
         cb = app.callbacks

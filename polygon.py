@@ -319,7 +319,8 @@ def _analyze(path, emit, stopped, deep, progress):
                 if not inside:
                     cov.append("none")
                 continue
-            if kind not in ("exe", "dll"):
+            ext = os.path.splitext(name)[1].lower()
+            if kind not in ("exe", "dll") and not (kind == "script" and ext in HOSTS and (deep or ext != ".ps1")):       # PowerShell в эмуляторе очень медленный
                 cov.append("static" if kind == "script" else "none")
                 continue
             n += 1
@@ -336,6 +337,10 @@ def _analyze(path, emit, stopped, deep, progress):
                 break
             new = judge.assess(case, rep, decoys, disk, mem, sha, name, trusted)
             c = coverage(rep)
+            if kind == "script" and (c == "none" or rep.get("exit")):      # обработчик не запустился или скрипт споткнулся: остаётся разбор текста
+                cov.append("static")
+                emit("Скрипт не доработал до конца, поэтому главное здесь — разбор его текста.")
+                continue
             cov.append(c)
             how = STOPS.get(rep["stop"], "остановлена") if c != "none" or rep["stop"] == "break" else "не смогла заработать на поддельном ПК"
             emit(f"Программа {how} ({rep.get('sec', 0):.0f} с, обращений к Windows: {rep.get('calls', 0)}).")
