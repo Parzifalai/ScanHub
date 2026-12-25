@@ -96,6 +96,11 @@ def sid_text():
     return out
 
 
+def known():
+    """Есть ли в Windows запись о клетке."""
+    return os.path.isdir(os.path.join(os.environ.get("LOCALAPPDATA", ""), "Packages", CAGE))
+
+
 def forget():
     """Убрать запись о клетке из Windows: при удалении ScanHub."""
     try:
@@ -219,7 +224,9 @@ def run(args, cwd, env, limit, stopped=lambda: False, reads=(), full=True):
         cmd = ctypes.create_unicode_buffer(subprocess.list2cmdline(args))
         last["container"] = full and _spawn(tok, args, cmd, block, cwd, pi, [os.path.dirname(os.path.abspath(args[0])), *reads])
         if not last["container"]:
-            for p in (cwd, *reads):                        # с правом для полной клетки старый способ эти папки не видит
+            for p in (cwd, os.path.dirname(os.path.abspath(args[0])), *reads):      # с правом для полной клетки старый способ эти папки не видит
+                if p != cwd and not os.path.normcase(os.path.realpath(p)).startswith(os.path.normcase(os.path.realpath(HOME)) + os.sep):
+                    continue                               # чужие папки не трогаем
                 subprocess.run([ICACLS, p, "/remove", "*" + sid_text(), "/t", "/q"], capture_output=True, creationflags=0x08000000)
                 _open.discard(p)
             _need(adv.CreateProcessAsUserW(tok, args[0], cmd, None, None, False, 0x4 | 0x400 | 0x08000000 | 0x4000, block, cwd,

@@ -30,6 +30,9 @@ A = {
     "STEAL_ONE": (45, "core", "steal", "прочитала хранилище с паролями", "T1555"),
     "INJECT_TRY": (45, "core", "inject", "пыталась писать в память чужой программы", "T1055"),
     "BLIND": (45, "core", "defense", "отключила в себе слежку Windows, чтобы антивирус не видел её действий", "T1562"),
+    "AV_TOOK": (100, "decisive", "known", "внутри был файл, который сразу забрал антивирус", "T1204"),
+    "AV_EXCL": (40, "core", "defense", "просит Защитник Windows не проверять часть папок", "T1562"),
+    "SIDELOAD": (40, "core", "load", "рядом с подписанной программой лежит чужая библиотека с именем системной", "T1574"),
     "AV_KILL": (45, "core", "defense", "пыталась закрыть или остановить антивирус", "T1562"),
     "LOCKS": (40, "core", "defense", "меняет защитные настройки Windows", "T1112"),
     "AUTORUN_ODD": (45, "core", "persist", "прописала в автозагрузку программу из папки, куда их обычно не ставят", "T1547"),
@@ -61,6 +64,7 @@ A = {
     "PATCH": (15, "mod", "defense", "правит системную библиотеку у себя в памяти", "T1562"),
     "LONG_SLEEP": (15, "mod", "evade", "долго выжидала, прежде чем начать", "T1497"),
     "VM_CHECK": (15, "mod", "evade", "проверяла, не следят ли за ней", "T1497"),
+    "TEMP_RUN": (10, "mod", "load", "установщик распаковал программу во временную папку и запустил", ""),
     "SELF_COPY": (20, "mod", "persist", "сделала свою копию в другой папке", "T1036"),
     "KILL": (15, "mod", "defense", "закрывала чужие программы", "T1489"),
     "PACKED": (10, "mod", "evade", "содержимое файла сжато или зашифровано", "T1027"),
@@ -71,12 +75,17 @@ A = {
 GROUP = {"clickfix": "load", "masquerade": "masq", "persistence": "persist", "network": "net"}
 
 
+HARD = {"LOGON", "BLIND", "UAC_SKIP", "WMI_SUB", "LOG_WIPE", "YARA_MEM", "SIDELOAD"}
+
+
 class Case:
     """Всё, что узнали о файле и о том, что было внутри него."""
 
     def __init__(self):
         self.acts, self.extra = {}, {}                    # код → [улики]; код hunter → описание
         self.runs, self.net, self.notes = [], [], []
+        self.loose = set()                                 # программы, рядом с которыми лежит неподписанная библиотека
+        self.auto, self.macro = False, ""                  # макросы: что запускается само и что запускает команды (бывают в разных частях документа)
 
     def add(self, code, why=""):
         if code not in A:
@@ -96,7 +105,9 @@ class Case:
         strong = [x for x in w if x[1] in ("core", "decisive")]
         core = sum(x[0] for x in strong)
         score = core + min(sum(x[0] for x in w if x[1] == "mod"), core) + sum(x[0] for x in w if x[1] == "neg")
-        if any(x[1] == "decisive" for x in w) or (len({x[2] for x in strong}) >= 2 and score >= 80):
+        if HARD & set(self.acts):
+            score = max(score, 40)                         # такое подпись не оправдывает: её могли украсть
+        if any(x[1] == "decisive" for x in w) or (core >= 130 and len(strong) >= 3) or (len({x[2] for x in strong}) >= 2 and score >= 80):
             return "threat", max(score, 1)
         return ("suspicious" if core and score >= 40 else "clean"), max(score, 0)
 
@@ -170,7 +181,7 @@ def _puzzles(t):
     for s in lits[:200] if rep else ():
         r = s
         for a, b in rep:
-            r = r.replace(a, b)
+            r = r.replace(a, b)[:20000]                    # цепочка замен может раздуть строку до терабайтов
         if r != s:
             out.append(r)
     for m in list(re.finditer(r"(?:(?:0x[0-9a-f]{1,2}|\d{1,3})\s*,\s*){11,}(?:0x[0-9a-f]{1,2}|\d{1,3})", t, re.I))[:20]:
@@ -192,7 +203,7 @@ def text_layers(raw):
     out, todo = [], [(t, 0)]
     while todo and len(out) < 24:
         t, d = todo.pop(0)
-        t = re.sub(r"`(?=[a-z])", "", t, flags=re.I)                                             # i`e`x
+        t = re.sub(r"`(?=[a-z-])", "", t, flags=re.I)                                             # i`e`x
         t = re.sub(r"\[char\]\s*(\d{2,3}|0x[0-9a-f]{2})", lambda m: "'" + chr(int(m.group(1), 0)) + "'", t, flags=re.I)
         t = re.sub(r"\bchrw?\((\d{2,3})\)", lambda m: '"' + chr(int(m.group(1))) + '"', t, flags=re.I)
         t = re.sub(r"(['\"])\s*[+&]\s*\1", "", t)                                                # 'I'+'EX'
@@ -202,7 +213,8 @@ def text_layers(raw):
         hidden = "\n".join(_puzzles(t))[:1 << 20]
         if hidden and d < 3:
             todo.append((hidden, 3))                                                             # из разгаданного разгадываем только Base64
-        for m in list(re.finditer(r"[A-Za-z0-9+/]{40,}={0,2}", t))[:20]:
+        found = list(re.finditer(r"[A-Za-z0-9+/]{40,}={0,2}", t))
+        for m in found[:10] + sorted(found[10:2000], key=lambda m: m.start() - m.end())[:15]:      # первые и самые длинные: вперёд могли подложить пустышек
             s = m.group(0).rstrip("=")
             try:
                 b = base64.b64decode(s + "=" * (-len(s) % 4))
@@ -220,14 +232,15 @@ def text_layers(raw):
     return out
 
 
-BACKUP_RE = re.compile(r"vssadmin[^\n]{0,40}(?:delete\s+shadows|resize\s+shadowstorage)|wmic[^\n]{0,60}shadowcopy[^\n]{0,60}delete"
+BACKUP_RE = re.compile(r"vssadmin[^\n]{0,40}(?:delete\s+shadows|resize\s+shadowstorage[^\n]{0,80}maxsize\W+\d{1,3}mb)|wmic[^\n]{0,60}shadowcopy[^\n]{0,60}delete"
                        r"|win32_shadowcopy[^\n]{0,80}(?:delete|remove)|wbadmin[^\n]{0,20}delete", re.I)
 BOOT_RE = re.compile(r"bcdedit[^\n]{0,80}(?:recoveryenabled\W+no|ignoreallfailures)", re.I)      # так делают и вымогатели, и обычные настройщики
-AVOFF_RE = re.compile(r"(?:Set|Add)-MpPreference[^\n]{0,200}-(?:Disable\w+|Exclusion\w+)|sc(?:\.exe)?\s+(?:stop|delete|config)\s+\"?windefend", re.I)
-AVKILL_RE = re.compile(r"taskkill[^\n]{0,120}(?:msmpeng|avp|avast|avgui|egui|ekrn|mbam|bdagent|dwservice)", re.I)
+EXCL_RE = re.compile(r"(?:Set|Add)-MpPreference[^\n]{0,200}-Exclusion\w+", re.I)
+AVOFF_RE = re.compile(r"(?:Set|Add)-MpPreference[^\n]{0,200}-(?:Disable\w+|Exclusion\w+[^\n]{0,80}(?:\b[a-z]:\\?(?:[\s'\",*]|$)|te?mp|appdata|\\public|programdata))|sc(?:\.exe)?\s+(?:stop|delete|config)\s+\"?windefend", re.I)
+AVKILL_RE = re.compile(r"taskkill[^\n]{0,120}\b(?:msmpeng|avp|avast\w*|avgui|egui|ekrn|mbam\w*|bdagent|dwservice)\b", re.I)
 SVC_RE = re.compile(r"(?:\bsc(?:\.exe)?\s+(?:\\\\\S+\s+)?(?:create|config)\s[^\n]{0,200}binpath\s*=|\bnew-service\b[^\n]{0,200}-binarypathname)\s*([^\n]{1,300})", re.I)
 TASK_RE = re.compile(r"schtasks[^\n]{0,20}/create[^\n]{0,400}", re.I)
-ODD_RE = re.compile(r"\\appdata\\|\\(?:system)?temp\\|\\users\\public\\|\\programdata\\[^\\]+\.(?:exe|scr|bat|vbs|js|ps1)|%(?:temp|tmp|appdata|localappdata|public)%"
+ODD_RE = re.compile(r"\\appdata\\(?!local\\programs\\)|\\(?:system)?temp\\|\\users\\public\\|\\programdata\\[^\\]+\.(?:exe|scr|bat|vbs|js|ps1)|%(?:temp|tmp|appdata|localappdata|public)%"
                     r"|\.(?:vbs|js|ps1|hta)\b|mshta|powershell", re.I)
 
 
@@ -249,7 +262,8 @@ def judge_text(case, t):
                 break
             line = new
         return line
-    for line in re.sub(r"[`^]\r?\n\s*", " ", t).splitlines()[:4000]:
+    lines = (x for x in re.sub(r"(?:[`^]|\s_)[ \t]*\r?\n\s*", " ", t).splitlines() if len(x) > 8 and not x.isspace())
+    for line in [re.sub(r"\s{20,}", " ", x) for _, x in zip(range(8000), lines)]:
         if len(line) > 8 and not re.match(r"\s*(?:#|rem\s|::|//|')", line, re.I):
             line = line[:4000]
             judge_command(case, put(line) if names else line)
@@ -263,7 +277,7 @@ def judge_command(case, cmd):
         case.add(code, ev)
     for key, val, data in rules.registry(flat):
         judge_registry(case, key, val, data)
-    for rx, code in ((BACKUP_RE, "BACKUP_KILL"), (BOOT_RE, "BOOT_FIX"), (AVOFF_RE, "AV_OFF"), (AVKILL_RE, "AV_KILL")):
+    for rx, code in ((BACKUP_RE, "BACKUP_KILL"), (BOOT_RE, "BOOT_FIX"), (AVOFF_RE, "AV_OFF"), (EXCL_RE, "AV_EXCL"), (AVKILL_RE, "AV_KILL")):
         m = rx.search(cmd)
         if m:
             case.add(code, m.group(0)[:160])
@@ -301,6 +315,21 @@ def kit_hits(case, data, trusted):
     got = [k for k, r in KIT.items() if r.search(flat)]
     if len(got) >= 2 and (KIT_TO.search(flat) or KIT_TO64.search(data) or KIT_TO64.search(data.replace(b"\0", b""))):
         case.add("STEAL_KIT", ", ".join(got) + "; отправка ботом")
+
+
+def glance(case, path, name, beside):
+    """Библиотека или файл, до запуска которого дело не дошло: подпись, правила и набор для кражи. → подписан ли"""
+    signed = system.signatures([path]).get(path, {}).get("status") == "Valid"
+    if os.path.getsize(path) <= 64 << 20:
+        with open(path, "rb") as f:
+            data = f.read()
+        yara_hits(case, data, name, "YARA_FILE", signed)
+        kit_hits(case, data, signed)
+    low = name.lower()
+    if beside and not signed and low.endswith(".dll") and not re.match(r"(?:msvc|vcruntime|concrt|ucrtbase|api-ms|d3d|dxgi|opengl|mfc|atl|vcomp|gdiplus|dbghelp|webview2)", low) \
+            and os.path.isfile(os.path.join(os.environ.get("SystemRoot", "C:\\Windows"), "System32", os.path.basename(name))):
+        case.add("SIDELOAD", name)
+    return signed
 
 
 def frozen(path):
@@ -344,7 +373,8 @@ def passport(case, path, name, emit, main=True):
     emit(f"Файл: {name} — {about}, " + (f"{size / 1048576:.1f} МБ" if size > 100000 else f"{size / 1024:.0f} КБ"))
     if re.search(r"[\u202a-\u202e\u2066-\u2069]", name):
         case.add("FAKE_NAME", "в имени спрятан знак, который переворачивает буквы")
-    if kind in ("exe", "script", "link") and re.search(r"\." + DOC_EXT + r"[\s_]*\.[a-z0-9]{2,4}$", name, re.I):
+    soft = name.lower().endswith((".ps1", ".psm1", ".bat", ".cmd"))      # backup.zip.bat — обычное имя рабочего скрипта, а договор.pdf.bat — нет
+    if kind in ("exe", "script") and re.search(r"\." + (r"(?:pdf|docx?|xlsx?|jpe?g|png|mp4)" if soft else DOC_EXT) + r"[\s_]*\.[a-z0-9]{2,4}$", name, re.I):
         case.add("FAKE_NAME", name)
     if kind in ("exe", "dll") or name.lower().endswith(".msi"):
         s = system.signatures([path]).get(path, {})
@@ -378,8 +408,12 @@ def passport(case, path, name, emit, main=True):
         if kind == "script":
             told = False
             layers = text_layers(data[:4 << 20])
-            if name.lower().endswith(".vba") and AUTO_RE.search(layers[0]) and (m := next(filter(None, map(MACRO_RE.search, layers)), None)):
-                case.add("MACRO_RUN", m.group(0)[:80])
+            if name.lower().endswith(".vba"):
+                case.auto = case.auto or bool(AUTO_RE.search(layers[0]))
+                m = next(filter(None, map(MACRO_RE.search, layers)), None)
+                case.macro = case.macro or (m.group(0)[:80] if m else "")
+                if case.auto and case.macro:
+                    case.add("MACRO_RUN", case.macro)
             for i, t in enumerate(layers):
                 known = len(case.acts)
                 for code, ev in hunter.script_signals(t):
@@ -392,7 +426,7 @@ def passport(case, path, name, emit, main=True):
     return kind, trusted
 
 
-AUTO_RE = re.compile(r"\bsub\s+(?:auto_?(?:open|exec|close|new)|(?:document|workbook)_(?:open|close|activate|beforeclose)|\w+_(?:layout|gotfocus|mousemove))\b", re.I)
+AUTO_RE = re.compile(r"\b(?:sub|function)\s+(?:auto_?(?:open|exec|close|new)|(?:document|workbook)_(?:open|close|activate|beforeclose)|\w+_(?:layout|gotfocus|mousemove))\b", re.I)
 MACRO_RE = re.compile(r"\bshell\s*[(\"]|\bshell\s+\w|createobject\s*\([^\n)]{0,60}(?:wscript|shell|xmlhttp|adodb|winhttp)|urldownloadtofile|getobject\s*\([^\n)]{0,20}winmgmts"
                       r"|virtualalloc|rtlmovememory|createthread|powershell|mshta|callbyname", re.I)
 LINK_HOSTS = {"powershell", "pwsh", "cmd", "mshta", "wscript", "cscript", "rundll32", "regsvr32", "certutil", "bitsadmin", "forfiles", "conhost", "curl", "wmic", "ssh", "pcalua"}
@@ -403,20 +437,20 @@ def contents(case, name, cmds, notes, depth, emit):
     """Команды, найденные без запуска: в ярлыке, в установщике, ссылка на чужой шаблон в документе."""
     for kind, cmd in cmds:
         if kind == "template":
-            if not re.match(r"https?://[^/]*\.(?:sharepoint\.com|office\.com|microsoft\.com)/", cmd, re.I):
+            if not re.match(r"https?://[\w.\-]+\.(?:sharepoint\.com|office\.com|microsoft\.com)(?::\d+)?/", cmd, re.I):
                 case.add("TEMPLATE", cmd[:160])
             continue
         judge_command(case, cmd)
         if kind == "link":
             emit("Ярлык запускает: " + cmd[:300])
             sly = "hidden_args" in notes or "minimized" in notes or hunter.HIDDEN_RE.search(cmd) or re.search(r"\." + DOC_EXT + r"\.lnk$", name, re.I)
-            if hunter.base_name(hunter.exe_from_command(cmd)) in LINK_HOSTS and (sly or depth) and not OPEN_RE.search(cmd):
+            if hunter.base_name(hunter.exe_from_command(cmd)) in LINK_HOSTS and (sly or depth and not OPEN_RE.search(cmd)):
                 case.add("LINK_RUN", cmd[:160])
 
 
 # ------------------------------------------------------------------ поступки
 
-def assess(case, rep, decoys, disk, mem, sha, name, trusted):
+def assess(case, rep, decoys, disk, mem, sha, name, trusted, setup=False):
     """Разобрать один прогон. → новые файлы на диске поддельного ПК"""
     by = collections.defaultdict(list)
     for e in rep["events"]:
@@ -431,8 +465,12 @@ def assess(case, rep, decoys, disk, mem, sha, name, trusted):
     elif hurt:
         case.add("DAMAGE", ", ".join(os.path.basename(p) for p in hurt[:3]))
     new = {p: v for p, v in disk.items() if v[0] == "new"}
-    notes = collections.Counter(os.path.basename(p) for p in new
-                                if re.search(r"\\(?:documents|desktop|pictures|downloads)\\", p) and p.endswith((".txt", ".html", ".hta", ".bmp", ".png")))
+    seen = set()                                           # одинаковая записка хотя бы в двух разных папках
+    for p, v in new.items():
+        m = re.search(r"\\(documents|desktop|pictures|downloads|music|videos)\\", p)
+        if m and p.endswith((".txt", ".html", ".hta", ".bmp", ".png")):
+            seen.add((os.path.basename(p), v[2], m.group(1)))
+    notes = collections.Counter(n for n, _, _ in seen)
     for n, k in notes.items():
         if k >= 2:
             case.add("NOTE", n)
@@ -449,7 +487,9 @@ def assess(case, rep, decoys, disk, mem, sha, name, trusted):
         backup = trusted and len(mine) >= 5 and sum(p in read for p in mine) >= 0.8 * len(mine)
         case.add("STEAL" if len(got) >= 2 and not backup else "STEAL_ONE", ", ".join(sorted(x for v in got.values() for x in v)[:6]))
     # чужие программы. Своя же копия не в счёт: так браузеры изолируют вкладки
-    own = {name.lower()}
+    own = {name.lower(), re.sub(r"[^\w.\-()\[\] ]", "_", name).lower()}
+    if not trusted and os.path.isfile(os.path.join(os.environ.get("SystemRoot", "C:\\Windows"), "System32", os.path.basename(name))):
+        own = set()                                        # назвалась системной программой: внедрение в настоящую — не «своя копия»
     wrote = {x.lower() for x in texts("remote_write")} - own
     ran = {x.lower() for x in texts("remote_thread") + texts("remote_context")} - own
     if wrote & ran:
@@ -469,7 +509,7 @@ def assess(case, rep, decoys, disk, mem, sha, name, trusted):
         if h == sha:
             case.add("SELF_COPY", p)
         if "\\start menu\\programs\\startup\\" in p and not p.endswith("desktop.ini"):
-            case.add("AUTORUN_ODD", p)
+            case.add("AUTORUN" if p.endswith(".lnk") else "AUTORUN_ODD", p)
         if head[:2] == b"MZ" and hunter.masquerade_signals(os.path.basename(p), p):
             case.add("MASQ", p)
     # запуски
@@ -480,10 +520,11 @@ def assess(case, rep, decoys, disk, mem, sha, name, trusted):
         case.runs.append(cmd)
         judge_command(case, cmd)
         target = os.path.normcase(exe or hunter.exe_from_command(cmd) or "")
-        if target in loaded:
+        low = os.path.normcase(cmd)
+        if target in loaded or any(p and p in low for p in loaded):       # запуск бывает и через rundll32 или powershell
             case.add("LOADER", target)
         elif target in new and "temp\\" in target and not trusted and new[target][2] != sha:
-            case.add("HIDDEN_RUN", target)
+            case.add("TEMP_RUN" if setup else "HIDDEN_RUN", target)       # распакованное установщиком проверяется отдельно
     for x in by["service_new"]:
         exe = str((x + ["", ""])[1])
         if x[-1] in (1, 2):

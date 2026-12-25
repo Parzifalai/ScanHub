@@ -24,6 +24,7 @@ import polygon_box as box
 import polygon_judge as judge
 from polygon_worker import STUB
 import polygon_pc as pc
+import system
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = os.path.join(HERE, "data", "polygon")
@@ -144,10 +145,10 @@ def run(path, name, kind, limit, stopped=lambda: False, neighbours=True, emit=la
     """Прогон; если эмулятор споткнулся о незнакомый вызов Windows — ещё раз, уже без него. → (отчёт, приманки, диск, снимки памяти)"""
     skip, parts, end = ["NtUserDoInitMessagePumpHook", "NtUserDoUninitMessagePumpHook"], [], time.time() + limit * 1.5
     while True:
-        res = _run(path, name, kind, limit, stopped, neighbours, emit, args, skip, parts)
+        res = _run(path, name, kind, max(10, min(limit, int(end - time.time()))), stopped, neighbours, emit, args, skip, parts)
         rep, bad = res[0], res[0].get("detail", "")
         need = re.search(r"side-by-side assembly: ([\w.\-]{1,80}), version=([\d.]{1,40})", rep.get("error") or "")
-        if need and need.groups() not in parts and len(parts) < 4 and not stopped():
+        if need and need.groups() not in parts and len(parts) < 4 and time.time() < end and not stopped():
             parts.append(need.groups())                    # программа требует описание своей библиотеки: составляем его сами
             continue
         if rep.get("stop") == "break" and rep.get("reason") != "unimplemented_syscall" and len(rep.get("last", ())) == 3:
@@ -241,7 +242,7 @@ def _run(path, name, kind, limit, stopped, neighbours, emit, args, skip, parts=(
 def read_report(p):
     """Отчёт пишет процесс, которому мы не верим: размер, вид и длину строк проверяем."""
     try:
-        if os.path.islink(p) or os.path.getsize(p) > MAX_REPORT:
+        if os.path.islink(p) or os.path.isjunction(os.path.dirname(p)) or os.path.getsize(p) > MAX_REPORT:
             return None
         with open(p, encoding="utf-8") as f:
             r = json.load(f)
@@ -259,6 +260,8 @@ def read_report(p):
 
 def dumps(out, rep):
     res = []
+    if os.path.isjunction(out) or os.path.islink(out):
+        return res
     for x in rep.get("dumps", ()):
         n = str(x.get("file"))
         p = os.path.join(out, n)
@@ -271,6 +274,8 @@ def dumps(out, rep):
 def changes(root, decoys, sample):
     """Диск поддельного ПК до и после. → {путь: (new|changed|gone, начало файла, sha256, весь файл, если это программа или скрипт)}"""
     base = os.path.join(root, "filesys", "c")
+    if any(os.path.islink(p) or os.path.isjunction(p) for p in (root, os.path.dirname(base), base)):
+        raise OSError("папка прогона подменена")           # иначе вместо поддельного диска прочитали бы настоящий
     left, res, total = dict(decoys), {}, 0
     for b, _, fs in os.walk(base):
         for f in fs:
@@ -339,7 +344,7 @@ def analyze(path, emit=print, stopped=lambda: False, deep=False, progress=lambda
 
 
 def _analyze(path, emit, stopped, deep, progress):
-    case, cov, t0, boxed = judge.Case(), [], time.time(), set()
+    case, cov, t0, boxed, opened = judge.Case(), [], time.time(), set(), 0
     _sweep()
     with tempfile.TemporaryDirectory(prefix="kids_", dir=_base(), ignore_cleanup_errors=True) as kids:
         todo, seen, n = [(path, os.path.basename(path), 0)], set(), 0
@@ -353,19 +358,25 @@ def _analyze(path, emit, stopped, deep, progress):
                 emit("Файл не открывается: " + ("его уже забрал антивирус." if virus else str(e)))
                 if not depth:
                     return (1, ["threat", "Узнал антивирус"], None) if virus else (3, ["error", "Не открывается"], None)
+                case.add("AV_TOOK", name) if virus else cov.append("none")
                 continue
             if sha in seen:
                 continue
+            if time.time() - t0 > (BUDGET_DEEP if deep else BUDGET):
+                todo.insert(0, (p, name, depth))
+                break
             seen.add(sha)
             if depth:
                 emit(f"\nПроверяю и то, что было внутри: {name}")
             kind, trusted = judge.passport(case, p, name, emit, main=depth == 0)
+            trusted = trusted and p not in case.loose
             if kind in ("zip", "link"):
-                if depth > MAX_DEPTH:
+                opened += 1
+                if depth > MAX_DEPTH or opened > 12:
                     cov.append("part")
                     emit("Слишком глубокая вложенность, дальше не разбираю.")
                     continue
-                more, told, lost = inside(case, p, name, depth, kids, emit)
+                more, told, lost = inside(case, p, name, depth, kids, emit, stopped)
                 todo += [(q, os.path.basename(q), depth + 1) for q in more[:20]]
                 boxed.update(more)
                 if lost or len(more) > 20:
@@ -377,7 +388,7 @@ def _analyze(path, emit, stopped, deep, progress):
                 continue
             if kind == "exe" and judge.frozen(p):
                 emit("Программа собрана из кода на Python: достаю его и читаю отдельно.")
-                for q in unpack(p, name, kids)[1]:
+                for q in unpack(p, name, kids, stopped)[1]:
                     with open(q, "rb") as f:
                         judge.python_code(case, f.read(), name, os.path.basename(q).startswith("entry"), trusted)
             ext = os.path.splitext(name)[1].lower()
@@ -396,7 +407,14 @@ def _analyze(path, emit, stopped, deep, progress):
                 continue
             if stopped():
                 break
-            new = judge.assess(case, rep, decoys, disk, mem, sha, name, trusted)
+            new = judge.assess(case, rep, decoys, disk, mem, sha, name, trusted, bool(args))
+            if depth < MAX_DEPTH:                          # выложенное проверяем в любом случае, даже если сам скрипт вышел с ошибкой
+                for g, (_, _, h, data) in new.items():
+                    if data and h not in seen and data[:200] != STUB[:200] and len(todo) < 8:
+                        q = os.path.join(tempfile.mkdtemp(dir=kids), os.path.basename(g))
+                        with open(q, "wb") as f:
+                            f.write(data)
+                        todo.append((q, os.path.basename(g), depth + 1))
             c = coverage(rep, kind)
             if kind == "script" and (c == "none" or rep.get("exit")):      # обработчик не запустился или скрипт споткнулся: остаётся разбор текста
                 cov.append("static")
@@ -409,14 +427,12 @@ def _analyze(path, emit, stopped, deep, progress):
                 emit("  причина: " + rep["error"])
             elif c == "none":
                 emit("  код: " + " ".join(x for x in (f"{int(rep.get('exit') or 0):#x}", rep.get("reason", ""), rep.get("detail", "")) if x))
-            if depth < MAX_DEPTH:
-                for g, (_, _, h, data) in new.items():
-                    if data and h not in seen and data[:200] != STUB[:200] and len(todo) < 8:
-                        q = os.path.join(tempfile.mkdtemp(dir=kids), os.path.basename(g))
-                        with open(q, "wb") as f:
-                            f.write(data)
-                        todo.append((q, os.path.basename(g), depth + 1))
         if todo and not stopped():
+            for p, name, _ in todo[:30]:                   # до запуска не дошло, но узнать знакомое можно и так
+                try:
+                    judge.glance(case, p, name, False)
+                except OSError:
+                    pass
             cov.append("part")
             emit("\nВнутри оказалось больше программ, чем полигон проверяет за раз. Остальные не проверены.")
     if stopped():
@@ -477,12 +493,19 @@ def pick(folder, most=5):
     return [p for p in out if sigs.get(p, {}).get("status") != "Valid"][:most]
 
 
-INSIDE = {"password": "Часть содержимого закрыта паролем, внутрь не попасть.", "closed": "Содержимое не открылось: формат незнаком или файл повреждён.",
+KIDS = 1500 << 20                                         # сколько всего распаковываем за одну проверку
+
+
+def _size(folder):
+    return sum(os.path.getsize(os.path.join(b, f)) for b, _, fs in os.walk(folder) for f in fs)
+
+
+INSIDE = {"av": "Один из файлов внутри сразу забрал антивирус.", "password": "Часть содержимого закрыта паролем, внутрь не попасть.", "closed": "Содержимое не открылось: формат незнаком или файл повреждён.",
           "broken": "Содержимое прочиталось не до конца.", "many": "Внутри слишком много файлов, взял не все.",
           "hidden_args": "Команда в ярлыке спрятана за сотнями пробелов.", "minimized": "Ярлык открывает окно свёрнутым, чтобы его не заметили."}
 
 
-def unpack(path, name, dst):
+def unpack(path, name, dst, stopped=lambda: False):
     """Вскрыть архив, образ, установщик, ярлык или документ в клетке. → (папка, файлы, команды, заметки)"""
     d = tempfile.mkdtemp(prefix="run_", dir=_base())
     into = tempfile.mkdtemp(dir=dst)
@@ -494,22 +517,35 @@ def unpack(path, name, dst):
         with open(os.path.join(d, "job.json"), "w", encoding="utf-8") as f:
             json.dump({"file": src, "name": name, "out": out}, f)
         box.low_dir(d)
-        box.run([_python(), "-I", "-X", "utf8", os.path.join(HERE, "polygon_open.py"), os.path.join(d, "job.json")], d, box.clean_env(d), 60,
+        box.run([_python(), "-I", "-X", "utf8", os.path.join(HERE, "polygon_open.py"), os.path.join(d, "job.json")], d, box.clean_env(d), 60, stopped,
                 reads=(os.path.join(HERE, "polygon_open.py"),))
         idx = os.path.join(out, "~index.json")
+        if os.path.isjunction(out) or os.path.islink(out):
+            return into, [], [], ["closed"]
         if os.path.islink(idx) or not os.path.isfile(idx) or os.path.getsize(idx) > 4 << 20:
             return into, [], [], ["closed"]
         with open(idx, encoding="utf-8") as f:
             r = json.load(f)
-        files = []
+        files, notes, left = [], [str(x)[:300] for x in r.get("notes", [])[:20]], min(700 << 20, KIDS - _size(dst))
         for n in r.get("files", [])[:300]:                # списку верим только на слово: берём обычные файлы из этой папки
             p = os.path.join(out, os.path.basename(str(n)))
             if os.path.isfile(p) and not os.path.islink(p):
                 q = os.path.join(into, os.path.basename(p))
-                shutil.copyfile(p, q)
-                files.append(q)
+                left -= os.path.getsize(p)
+                if left < 0:
+                    notes.append("many")
+                    break
+                try:
+                    shutil.copyfile(p, q)
+                    with open(q, "rb") as f:
+                        f.read(1)
+                    files.append(q)
+                except OSError as e:
+                    notes.append("av" if getattr(e, "winerror", 0) in (225, 226) else "broken")
+            elif not os.path.exists(p):
+                notes.append("av")                         # распаковщик его сохранил, а файла уже нет
         cmds = [(str(c[0]), str(c[1])[:8000]) for c in r.get("commands", [])[:50] if isinstance(c, list) and len(c) == 2]
-        return into, files, cmds, [str(x)[:300] for x in r.get("notes", [])[:20]]
+        return into, files, cmds, notes
     except (OSError, ValueError, TypeError, AttributeError):
         return into, [], [], ["closed"]
     finally:
@@ -520,18 +556,33 @@ def _python():
     return os.path.join(os.path.dirname(sys.executable), "python.exe") if sys.executable.lower().endswith("pythonw.exe") else sys.executable
 
 
-def inside(case, path, name, depth, kids, emit):
+def inside(case, path, name, depth, kids, emit, stopped=lambda: False):
     """Что проверять внутри: сначала ярлыки и скрипты, потом программы, потом вложенные архивы, библиотеки последними."""
-    _, files, cmds, notes = unpack(path, name, kids)
+    _, files, cmds, notes = unpack(path, name, kids, stopped)
+    if "av" in notes:
+        case.add("AV_TOOK", name)
     for n in notes:
         if n in INSIDE:
             emit(INSIDE[n])
     judge.contents(case, name, cmds, notes, depth, emit)
     rank = {"link": 0, "script": 1, "exe": 2, "zip": 3, "dll": 4}
-    todo = sorted(((rank[k], os.path.basename(f).lower(), f) for f in files for k in [judge.kind_of(f)[0]] if k in rank))
+    count, todo = {}, []
+    for f in sorted(files, key=lambda f: os.path.basename(f).lower()):
+        k = judge.kind_of(f)[0]
+        if k in rank:                                      # по очереди от каждого вида: пять пустых скриптов не должны заслонить программу
+            count[k] = count.get(k, -1) + 1
+            todo.append((count[k] * 4 + rank[k] if k != "dll" else 9999, rank[k], f))
+    todo = [(r, _, f) for _, r, f in sorted(todo)]
     progs = [f for r, _, f in todo if r < 4]
     # библиотеки проверяем сами по себе, только если программ нет: иначе они нужны программе как соседи
     pick = progs or [f for _, _, f in todo]
+    dlls = [f for r, _, f in todo if r == 4] if progs else []
+    if dlls:
+        signed = system.signatures([f for r, _, f in todo if r == 2][:20])
+        beside = any(x.get("status") == "Valid" for x in signed.values())
+        for f in dlls[:40]:
+            if not judge.glance(case, f, os.path.basename(f), beside):
+                case.loose.update(progs)                   # рядом чужая библиотека: подпись программы за неё не ручается
     if pick:
         emit("Внутри: " + ", ".join(os.path.basename(f) for f in pick[:6]) + (f" и ещё {len(pick) - 6}" if len(pick) > 6 else ""))
     return pick, bool(cmds), any(n in ("password", "closed", "broken", "many") for n in notes)

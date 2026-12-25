@@ -28,15 +28,21 @@ class Out:
     def save(self, name, data):
         """Имя из архива — чужое: оставляем только последнюю часть и безопасные знаки."""
         n = re.sub(r"[^\w.\-+()\[\] ]", "_", name.replace("\\", "/").rsplit("/", 1)[-1]).strip(". ")[-120:] or "file"
-        if n.lower() in self.names:
-            n = f"{len(self.names)}_{n}"
+        if re.match(r"(?:con|prn|aux|nul|com\d|lpt\d|conin\$|conout\$)(?:\.|$)", n, re.I):
+            n = "_" + n                                    # такие имена Windows держит за устройства
+        k, was = 1, n
+        while n.lower() in self.names:
+            n, k = f"{k}_{was}", k + 1
         if len(self.files) >= MAX_KEEP or len(data) > self.left:
             return self.note("many")
         self.names.add(n.lower())
         self.left -= len(data)
-        with open(os.path.join(self.dir, n), "wb") as f:
-            f.write(data)
-        self.files.append(n)
+        try:
+            with open(os.path.join(self.dir, n), "wb") as f:
+                f.write(data)
+            self.files.append(n)
+        except OSError as e:
+            self.note("av" if getattr(e, "winerror", 0) in (225, 226) else "broken")
 
     def note(self, code):
         if code not in self.notes:
@@ -90,7 +96,10 @@ def archive(path, out, names=None):
             seen += 1
             name = la.archive_entry_pathname_w(e) or (la.archive_entry_pathname(e) or b"").decode("utf-8", "replace") or "file"
             name = (names or {}).get(name, name)
-            if la.archive_entry_filetype(e) != 0x8000 or la.archive_entry_size(e) > MAX_ONE:
+            if la.archive_entry_filetype(e) != 0x8000:
+                continue
+            if la.archive_entry_size(e) > MAX_ONE:
+                out.note("many")
                 continue
             got, size, bad = [], 0, False
             while size <= MAX_ONE:
@@ -108,17 +117,22 @@ def archive(path, out, names=None):
                 if name.lower().endswith(RUN + PACK + SIDE):
                     out.note("password" if b"encrypt" in why or b"passphrase" in why or b"password" in why else "broken")
                 continue
+            if size > MAX_ONE:
+                out.note("many")
             if not got or size > MAX_ONE:
                 continue
             data = b"".join(got)
             if name.lower().endswith("vbaproject.bin"):
                 macros(data, out)
             elif name.lower().endswith("settings.xml.rels"):
-                m = re.search(rb'attachedTemplate"[^>]*Target="(https?://[^"]{4,400})', data)
-                if m:
-                    out.commands.append(["template", m.group(1).decode("utf-8", "replace")])
+                for tag in re.findall(rb"<Relationship\b[^>]{0,2000}>", data):
+                    m = re.search(rb"""Target\s*=\s*["']((?:https?://|file:|\\\\)[^"']{4,400})""", tag, re.I)
+                    if m and b"attachedTemplate" in tag:
+                        out.commands.append(["template", m.group(1).decode("utf-8", "replace")])
             else:
                 out.save(name, data)
+        else:
+            out.note("many")
     finally:
         la.archive_read_free(a)
 
@@ -139,7 +153,7 @@ def ole(b):
         fats += x[:-1]
         nxt, k = x[-1], k + 1
     fat = []
-    for s in fats:
+    for s in list(dict.fromkeys(fats))[:len(b) // (sz * sz // 4) + 2]:      # больше таблиц, чем нужно файлу такого размера, не бывает
         if s < 0xFFFFFFFA and len(sec(s)) == sz:
             fat += struct.unpack(f"<{sz // 4}I", sec(s))
 
@@ -202,8 +216,8 @@ def unvba(b):
 
 def macros(data, out):
     for b in ole(data).values():
-        at = b.find(b"\0Attribut")
-        if at >= 3 and b[at - 3] == 1:
+        at = next((m.start() for m in re.finditer(rb"\0Attribut", b) if m.start() >= 3 and b[m.start() - 3] == 1), -1)
+        if at >= 0:
             t = unvba(b[at - 3:])
             if len(t) > 300 or re.search(rb"(?im)^\s*(?:private |public )?(?:sub|function) ", t):
                 out.save(f"macro{len(out.files) + 1}.vba", t.decode("cp1251", "replace").encode("utf-8"))
@@ -225,7 +239,7 @@ def msi(path, out):
         m.MsiRecordGetStringW(r, i, c.create_unicode_buffer(1), c.byref(n))
         n = U(min(n.value, 1 << 20) + 1)
         b = c.create_unicode_buffer(n.value)
-        return b.value if not m.MsiRecordGetStringW(r, i, b, c.byref(n)) else ""
+        return b.value if m.MsiRecordGetStringW(r, i, b, c.byref(n)) in (0, 234) else ""      # 234: строка длиннее, берём начало
 
     def stream(r, i):
         got, left, b = [], min(m.MsiRecordDataSize(r, i), MAX_ONE), c.create_string_buffer(1 << 20)
@@ -251,11 +265,11 @@ def msi(path, out):
                     m.MsiCloseHandle(r)
         finally:
             m.MsiCloseHandle(v)
-    use = set()
+    use = {}
     for r in rows("SELECT `Action`,`Type`,`Source`,`Target` FROM `CustomAction`"):
         name, kind, src, tgt = text(r, 1), m.MsiRecordGetInteger(r, 2) & 0x3F, text(r, 3), text(r, 4)
         if kind in (2, 5, 6):
-            use.add(src)                                  # программа или скрипт, спрятанные в самом установщике
+            use[src] = kind                                  # программа или скрипт, спрятанные в самом установщике
         if kind in (2, 18, 34, 50) and tgt:
             out.commands.append(["msi", tgt])
         if kind in (37, 38) and tgt:
@@ -264,11 +278,11 @@ def msi(path, out):
         n = text(r, 1)
         data = stream(r, 2) if n in use or m.MsiRecordDataSize(r, 2) < 50 << 20 else b""
         if n in use and data[:2] != b"MZ":
-            out.save(n if n.lower().endswith((".js", ".vbs")) else n + ".vbs", data)
-        elif data[:2] == b"MZ" and data[:4096].find(b"PE\0\0") > 0:
-            pe = data.find(b"PE\0\0")
-            if not data[pe + 23] & 0x20:                  # библиотеки установщика не берём: они рассчитаны на msiexec
-                out.save(n + ".exe", data)
+            out.save(n if n.lower().endswith((".js", ".vbs")) else n + (".js" if use[n] == 5 else ".vbs"), data)
+        elif data[:2] == b"MZ" and len(data) > 64:
+            pe = int.from_bytes(data[60:64], "little")
+            if data[pe:pe + 4] == b"PE\0\0" and pe + 24 < len(data):      # библиотеки установщика рассчитаны на msiexec: их не запускаем, а только осматриваем
+                out.save(n + (".dll" if data[pe + 23] & 0x20 else ".exe"), data)
     names = {}
     for r in rows("SELECT `File`,`FileName` FROM `File`"):
         names[text(r, 1)] = text(r, 2).split("|")[-1]
@@ -292,11 +306,35 @@ def link(b, out):
     flags, show, at = struct.unpack_from("<I", b, 20)[0], struct.unpack_from("<I", b, 60)[0], 76
     target = ""
     if flags & 1:
-        at += 2 + struct.unpack_from("<H", b, at)[0]
+        n = struct.unpack_from("<H", b, at)[0]
+        i, parts = at + 2, []
+        while i + 2 < at + n:                              # путь по кусочкам: диск, папки, файл
+            step = struct.unpack_from("<H", b, i)[0]
+            if step < 4:
+                break
+            item = b[i:i + step]
+            if item[2] & 0x70 == 0x20:
+                parts.append(item[3:].split(b"\0")[0].decode("mbcs", "replace").rstrip("\\"))
+            elif item[2] & 0x70 == 0x30 and step > 16:
+                short, e = item[14:].split(b"\0")[0].decode("mbcs", "replace"), item.find(b"\4\0\xef\xbe")
+                if e >= 4:                                 # длинное имя лежит в приписке, её вид зависит от возраста Windows
+                    ver = struct.unpack_from("<H", item, e - 2)[0]
+                    long = item[e - 4 + {3: 20, 7: 38, 8: 42}.get(ver, 46):].decode("utf-16le", "ignore").split("\0")[0]
+                    short = long or short
+                parts.append(short)
+            i += step
+        if parts and re.match(r"[A-Za-z]:", parts[0]):
+            target = "\\".join(parts)
+        at += 2 + n
     if flags & 2:
-        size, _, lf, _, base, _, _ = struct.unpack_from("<7I", b, at)
+        size, _, lf, _, base, net, tail = struct.unpack_from("<7I", b, at)
+
+        def word(o):
+            return b[at + o:at + size].split(b"\0")[0].decode("mbcs", "replace") if o < size else ""
         if lf & 1 and base < size:
-            target = b[at + base:at + size].split(b"\0")[0].decode("mbcs", "replace")
+            target = word(base) + word(tail)
+        elif lf & 2 and net + 12 < size:                   # ярлык на файл с чужого сервера
+            target = word(net + struct.unpack_from("<I", b, at + net + 8)[0]) + "\\" + word(tail)
         at += size
     got = {}
     for bit, k in ((4, "name"), (8, "rel"), (16, "dir"), (32, "args"), (64, "icon")):
@@ -313,7 +351,7 @@ def link(b, out):
     out.commands.append(["link", f"{target} {args}".strip()[:8000]])
     if len(got.get("args", "")) > 260 and re.search(r"\s{100,}", got["args"]):
         out.note("hidden_args")
-    if show == 7:
+    if show in (2, 6, 7):
         out.note("minimized")
 
 

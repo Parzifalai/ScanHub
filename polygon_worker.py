@@ -198,7 +198,7 @@ class Watch:
     # между вопросами проходят доли миллисекунды, сон прибавляется целиком, а кто крутится в ожидании, тому время ускоряем.
     def clock(self, own=True):
         self.asked += own
-        self.ms += 0.02 if self.asked < 300 or not own else min(3000, 0.02 * 1.1 ** min(self.asked - 300, 200))
+        self.ms += 0.02 if self.asked < 3000 or not own else min(3000, 0.02 * 1.1 ** min(self.asked - 3000, 200))
         return self.ms
 
     def filetime(self):

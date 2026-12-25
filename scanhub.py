@@ -3959,6 +3959,7 @@ def self_traces():
         {"id": "sensors", "title": "Датчики Lenovo — задача планировщика и скрипт в Program Files", "found": bool(metrics and metrics.sensors_installed()), "admin": True},
         {"id": "memclean", "title": "Полная очистка памяти — задача планировщика и скрипт", "found": bool(system and system.memclean_installed()), "admin": True},
         {"id": "hosts", "title": "Блокировка майнинг-сайтов в файле hosts", "found": bool(hosts.get("enabled")), "admin": True},
+        {"id": "polygon", "title": "Запись о клетке Полигона в Windows", "found": polygon.box.known(), "admin": False},
         {"id": "pf", "title": "Папки ScanHub в Program Files и ProgramData",
          "found": bool(pf_dir and os.path.isdir(pf_dir)) or os.path.isdir(os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "ScanHub")), "admin": True},
     ]
@@ -3977,6 +3978,9 @@ def uninstall_self(delete_folder):
     if "links" in found:
         system.ps(LINKS_DEL_PS, env={"SH_ARGS": json.dumps({"root": ROOT})}, timeout=60)
         done.append("links")
+    if "polygon" in found:
+        polygon.box.forget()
+        done.append("polygon")
     if "watch" in found:
         system.watch_set(False)
         done.append("watch")
