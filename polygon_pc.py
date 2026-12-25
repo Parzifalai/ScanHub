@@ -20,7 +20,7 @@ READ64 = winreg.KEY_READ | winreg.KEY_WOW64_64KEY
 VERSION = 7                                       # поменялось содержимое реестра — собрать заново
 SYSTEM_DIRS = ("System32", "SysWOW64", "Fonts", "Globalization", "WinSxS", "SystemResources", "Cursors", "Microsoft.NET", "assembly", "INF", "Registration")
 SYSTEM_FILES = ("explorer.exe", "notepad.exe", "WindowsShell.Manifest", "win.ini", "system.ini")
-ENV = {
+ENV = {"DOTNET_EnableWriteXorExecute": "0", 
     "ALLUSERSPROFILE": r"C:\ProgramData", "APPDATA": HOME + r"\AppData\Roaming", "CommonProgramFiles": r"C:\Program Files\Common Files",
     "COMPUTERNAME": PCNAME, "ComSpec": r"C:\Windows\system32\cmd.exe", "HOMEDRIVE": "C:", "HOMEPATH": rf"\Users\{USER}",
     "LOCALAPPDATA": HOME + r"\AppData\Local", "LOGONSERVER": "\\\\" + PCNAME, "NUMBER_OF_PROCESSORS": "8", "OS": "Windows_NT",

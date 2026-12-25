@@ -25,7 +25,7 @@ class Out:
 
     def save(self, name, data):
         """Имя из архива — чужое: оставляем только последнюю часть и безопасные знаки."""
-        n = re.sub(r"[^\w.\-()\[\] ]", "_", name.replace("\\", "/").rsplit("/", 1)[-1]).strip(". ")[-120:] or "file"
+        n = re.sub(r"[^\w.\-+()\[\] ]", "_", name.replace("\\", "/").rsplit("/", 1)[-1]).strip(". ")[-120:] or "file"
         if n.lower() in self.names:
             n = f"{len(self.names)}_{n}"
         if len(self.files) >= MAX_KEEP or len(data) > self.left:
