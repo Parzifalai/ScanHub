@@ -25,7 +25,7 @@ RULES = [
     ("AV_OFF", _r(rf"(?:uninstall|remove)-windowsfeature{G}windows-defender|/disable-feature{G}windows-defender")),
     ("AV_OFF", _r(r"\breg(?:\.exe)?\s+delete\s+\"?(?:hklm|hkey_local_machine)\\software\\(?:policies\\)?microsoft\\(?:windows defender|amsi\\providers)")),
     ("AV_KILL", _r(rf"(?:\bsc(?:\.exe)?\s+(?:stop|delete|config)|\bnet1?(?:\.exe)?\s+stop|stop-service|set-service){G}\b(?:windefend|wdnissvc|sense|wscsvc|sysmon(?:64)?|sophos\w*|mcshield|savservice|ekrn|avp|csfalconservice)\b")),
-    ("AV_KILL", _r(rf"fltmc(?:\.exe)?\s+unload\s+(?:sysmondrv|wdfilter)|sysmon(?:64)?(?:\.exe)?\s+-u\b")),
+    ("AV_KILL", _r(r"fltmc(?:\.exe)?\s+unload\s+(?:sysmondrv|wdfilter)|sysmon(?:64)?(?:\.exe)?\s+-u\b")),
     ("LOG_WIPE", _r(r"wevtutil(?:\.exe)?\s+(?:cl|clear-log)\s|\bclear-eventlog\b|remove-eventlog\b|auditpol(?:\.exe)?\s+/(?:clear|remove)")),
     ("LOG_WIPE", _r(rf"wevtutil(?:\.exe)?\s+(?:sl|set-log)\s{G}/e:false|(?:\bsc(?:\.exe)?\s+(?:stop|config)|\bnet1?(?:\.exe)?\s+stop|stop-service){G}\beventlog\b|fsutil(?:\.exe)?\s+usn\s+deletejournal")),
     ("FW_OFF", _r(rf"netsh(?:\.exe)?\s+(?:advfirewall\s+set\s+\w+\s+state\s+off|firewall\s+set\s+opmode\s+(?:mode=)?disable)|set-netfirewallprofile{G}-enabled\s+(?:\$?false|0)")),
@@ -38,8 +38,45 @@ RULES = [
     ("INJECT_TRY", _r(rf"mavinject(?:32|64)?(?:\.exe)?\W{G}/injectrunning")),
     ("LOGON", _r(rf"(?:copy|move|mklink|takeown){G}\\(?:sethc|utilman|osk|magnify|narrator|displayswitch|atbroker)\.exe")),
     ("WRECK", _r(rf"icacls(?:\.exe)?\W{G}/grant\W{{1,3}}everyone:f{G}/t\b{G}/c\b|\bcipher(?:\.exe)?\s+/w:")),
+    ("ROOT_CERT", _r(rf"certutil(?:\.exe)?\W{G}[-/]addstore\W{G}\b(?:root|authroot)\b|certmgr(?:\.exe)?\W{G}[-/]add\b{G}\broot\b|import-certificate{G}[\\/](?:auth)?root\b")),
+    ("HIDE_USER", _r(r"winlogon\\specialaccounts\\userlist[^\n]{0,120}(?:/d\s+\"?|-value\s+[\"']?)(?:0x)?0+(?![\dx])")),
+    ("SAFE_MODE", _r(rf"bcdedit(?:\.exe)?\W{G}\bsafeboot\s+(?:minimal|network)|\breg(?:\.exe)?\s+(?:add|delete|copy)\s+\"?(?:hklm|hkey_local_machine)\\system\\\w+\\control\\safeboot")),
+    ("BOOT_FIX", _r(r"reagentc(?:\.exe)?\"?\s+/disable\b")),
+    ("TUNNEL", _r(rf"\bngrok(?:\.exe)?\"?\s+(?:tcp|http|start|config\s+add-authtoken)\b|cloudflared(?:\.exe)?\"?\s+tunnel\b|\b(?:plink|ssh)(?:\.exe)?\"?\s(?:{G}\s)?(?-i:-R)\s*\S*\d+:|portproxy\s+add\s+v4tov4{G}listenport")),
+    ("REMOTE", _r(r"\b(?:ncat|nc|nc64|netcat)(?:\.exe)?\"?\s(?:[^\n]{0,80}\s)?(?:-e|-c|--exec|--sh-exec)\s+\S*(?:cmd|powershell|bash|\bsh)\b")),
+    ("TUNNEL", _r(rf"anydesk(?:\.exe)?\W{G}--(?:set-password|silent)|\brustdesk(?:\.exe)?\W{G}--password|\bmsiexec(?={G}\s/q){G}(?:screenconnect|connectwise|atera|simplehelp|meshagent|netsupport)")),
+    ("BROWSER_SPY", _r(rf"(?:chrome|msedge|brave|opera)(?:\.exe)?\W{G}(?:--remote-debugging-port{G}\\user data\b|\\user data\b{G}--remote-debugging-port|--load-extension=\W{{0,3}}(?:[a-z]:\\users\\\S{{0,80}}\\(?:appdata|temp)|%\w+%|\$env:))")),
+    ("UPLOAD", _r(rf"\bcurl(?:\.exe)?\b(?={G}\s(?:(?-i:-F|-T)|--form\s|--upload-file\s|(?:--data(?:-binary|-raw)?|-d)\s+\W{{0,2}}@)){G}(?:api\.telegram\.org|discord(?:app)?\.com/api/webhooks|transfer\.sh|file\.io|gofile\.io|catbox\.moe|0x0\.st|anonfiles|bashupload|temp\.sh|https?://(?!127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)\d+\.\d+\.\d+\.\d+)")),
+    ("UPLOAD", _r(rf"(?:api\.telegram\.org/bot|discord(?:app)?\.com/api/webhooks/){G}(?:\s(?-i:-F)|--form\s|-infile\b|-form\b|senddocument)|send-mailmessage{G}-attachments?\b{G}(?:smtp\.gmail|smtp\.mail|smtp\.yandex)|\brclone(?:\.exe)?\W{G}(?:copy|sync|move){G}(?:mega|pcloud):")),
+    ("TRACES", _r(rf"(?:del|erase|remove-item|rm|clear-content)\W{G}consolehost_history\.txt|set-psreadlineoption{G}savenothing|\breg(?:\.exe)?\s+delete\W{G}\\explorer\\runmru")),
+    ("WIFI", _r(rf"netsh(?:\.exe)?\s+wlan\s+(?:show\s+profiles?{G}key\s*=\s*clear|export\s+profile{G}key\s*=\s*clear)")),
+    ("LOL_RUN", _r(rf"\brundll32(?:\.exe)?\W{G}(?:javascript:|vbscript:|\.(?:png|jpe?g|gif|txt|dat|tmp|log)\"?[,\s]+[#\w])|\b(?:regasm|regsvcs|installutil|msbuild|odbcconf|cmstp|pcalua)(?:\.exe)?\"?\s{G}(?:%temp%|%appdata%|%public%|\\appdata\\(?:local\\temp|roaming)\\|\\users\\public\\)")),
+    ("LOL_RUN", _r(rf"\bcontrol(?:\.exe)?\"?\s+\"?(?:%temp%|%appdata%|%public%|[a-z]:\\users\\\S{{1,60}}\\appdata|[a-z]:\\users\\public)\S{{0,120}}\.(?:cpl|dll|inf|dat|png|txt)\b")),
+    ("LOL_RUN", _r(rf"syncappvpublishingserver(?:\.(?:exe|vbs))?\W{G};|\bwmic(?:\.exe)?\W{G}/format:\W{{0,2}}https?:|msxsl(?:\.exe)?\W{G}https?:|\bcertutil(?:\.exe)?\W{G}[-/]decode(?:hex)?\b{G}\.(?:exe|dll|scr|bat|ps1|vbs)\b|\bmshta(?:\.exe)?\W{G}(?:javascript|vbscript):{G}(?:powershell|wscript\.shell)|\bmshta(?:\.exe)?\"?\s+\"?https?://|\bexpand(?:\.exe)?\s(?:{G}\s)?\\\\\w[\w.\-]+\\\S+\.\w")),
+    ("CRED_DUMP", _r(rf"\b(?:get-process|gps)\s+(?:-name\s+)?\W{{0,2}}lsass\b|\blazagne(?:\.exe)?\b|vaultcmd(?:\.exe)?\W{G}/listcreds")),
+    ("AV_KILL", _r(rf"\b(?:stop-process|taskkill(?:\.exe)?)\b{G}\b(?:msmpeng|mssense|avp(?:ui)?|avast(?:ui|svc)|ekrn|egui|mbamservice|bdagent|dwservice)\b|\bget-process\b{G}\b(?:msmpeng|mssense|avp(?:ui)?|avast(?:ui|svc)|ekrn|egui|mbamservice|bdagent|dwservice)\b{G}(?:\bkill\b|stop-process)")),
     ("SELF_COPY", _r(rf"(?:copy(?:-item)?|move(?:-item)?|createshortcut|out-file|set-content|>)\W{G}\\start menu\\programs\\startup\\")),
 ]
+
+
+# то, что видно только по скрипту целиком: нужно сразу несколько частей → (код, что показать, [все эти части])
+WHOLE = [(c, n, [_r(x) for x in xs]) for c, n, xs in (
+    ("REMOTE", "обратное соединение", (r"net\.sockets\.tcpclient", r"getstream\(", r"\biex\b|invoke-expression|(?<![\w$.\-])cmd(?:\.exe)?[\"']?\s*(?:/c|/k|\)|,)|filename\s*=\s*[\"'](?:cmd|powershell)|scriptblock\]?::create")),
+    ("SHELLCODE", "машинный код в скрипте", (r"virtualalloc|ntallocatevirtualmemory", r"createthread|createremotethread|queueuserapc|callwindowproc|getdelegateforfunctionpointer|enumsystemlocales", r"marshal\]?::copy|rtlmovememory|writeprocessmemory|dllimport|declare\s")),
+    ("SHELLCODE", "программа собрана в памяти", (r"(?:assembly\]?::|\bassembly\.|currentdomain\.)load\s*\(", r"frombase64string|downloaddata|gzipstream|deflatestream", r"\.invoke\(|entrypoint|createinstance")),
+    ("KEYLOG", "опрос клавиш в скрипте", (r"getasynckeystate|setwindowshookex", r"send-mailmessage|smtpclient|webhooks/|api\.telegram|uploadstring|uploadfile|invoke-(?:webrequest|restmethod)")),
+    ("KEYLOG", "опрос клавиш в скрипте", (r"getasynckeystate", r"tounicode|mapvirtualkey|getkeyboardstate", r"out-file|add-content|appendalltext|streamwriter")),
+    ("SCREEN", "снимок экрана в скрипте", (r"copyfromscreen", r"send-mailmessage|smtpclient|webhooks/|api\.telegram|uploadfile|uploaddata|uploadstring|net\.sockets|invoke-(?:webrequest|restmethod)[^\n]{0,200}(?:-infile|-body|-form)\b")),
+)]
+
+
+def whole(text):
+    text = re.sub(r"(?m)^[ \t]*(?:#|//|'|rem\b)[^\n]*$", "", text[:12 << 20], flags=re.I)      # примечания убираем до обрезки: ими любят отодвигать главное
+    out, text = [], text if len(text) <= 5 << 20 else text[:4 << 20] + "\n" + text[-(1 << 20):]
+    for code, name, parts in WHOLE:
+        if all(rx.search(text) for rx in parts):
+            out.append((code, name))
+    return out
 
 
 def signals(cmd):
@@ -106,6 +143,7 @@ def registry(cmd):
 ON = _r(r"^(?:0x)?0*1\b|^0x0*1$|^2$")
 OFF = _r(r"^(?:0x)?0+$")
 # (ключ, имя значения, какое значение опасно, код)
+AV_NAMES = r"(?:^|[\\/\s\"._-])(?:windows defender|msmpeng|mssense|wdfilter|avp(?:ui)?|avast\w*|avgui|eset|ekrn|kaspersky(?: lab)?|malwarebytes|mbam\w*|drweb|bitdefender|bdagent)(?=$|[\\/\s\"._-])"
 REG = [(_r(k), _r(v), d, c) for k, v, d, c in (
     (r"\\winlogon$", r"^(?:shell|userinit|taskman|gpextensions)$", None, "LOGON"),
     (r"\\winlogon\\notify\\", r"dllname", None, "LOGON"),
@@ -123,6 +161,18 @@ REG = [(_r(k), _r(v), d, c) for k, v, d, c in (
     (r"\\microsoft\\netsh$", r"", r"^(?!(?:(?:[a-z]:\\windows|%systemroot%|%windir%)\\system32\\)?[\w.\-]+$).*\.dll$", "LOGON"),
     (r"\\w32time\\timeproviders\\", r"^dllname$", r"^(?!.*\\(?:w32time|vmictimeprovider)\.dll$)\S", "LOGON"),
     (r"\\services\\ntds$", r"^(?:lsadbextpt|directoryserviceextpt)$", r"\S", "LOGON"),
+    (r"\\(?:system|enterprise)certificates\\(?:root|authroot)\\certificates\\", r"^blob$", None, "ROOT_CERT"),
+    (r"\\internet settings$", r"^autoconfigurl$", r"^\s*(?!(?:https?://)?(?:127(?:\.\d{1,3}){3}|localhost|\[::1\])(?:[:/]|$))\S", "PROXY"),
+    (r"\\internet settings$", r"^proxyserver$", r"(?:^|;)\s*(?!(?:\w+=)?(?:\w+://)?(?:127(?:\.\d{1,3}){3}|localhost|\[?::1\]?)(?:[:/;]|\s*$))[^\s;]", "PROXY"),
+    (r"\\winlogon\\specialaccounts\\userlist$", r"\S", OFF.pattern, "HIDE_USER"),
+    (r"\\(?:chrome|edge|brave)\\extensioninstallforcelist$", r"", r"\S", "BROWSER_SPY"),
+    (r"\\scriptblocklogging$|\\modulelogging$", r"^enable", OFF.pattern, "LOCKS"),
+    (r"\\policies\\microsoft\\windows\\system$", r"^enablesmartscreen$", OFF.pattern, "LOCKS"),
+    (r"\\currentversion\\explorer$", r"^smartscreenenabled$", r"^off$", "LOCKS"),
+    (r"\\safer\\codeidentifiers\\0\\paths\\", r"^itemdata$", AV_NAMES, "AV_KILL"),
+    (r"\\explorer\\disallowrun$", r"\S", AV_NAMES, "AV_KILL"),
+    (r"\\control\\safeboot\\(?:minimal|network)\\", r"", None, "SAFE_MODE"),
+    (r"\\session manager$", r"^pendingfilerenameoperations$", AV_NAMES, "AV_KILL"),
     (r"\\systemrestore$", r"^disable(?:sr|config)$", ON.pattern, "BOOT_FIX"),
     (r"windows defender", r"^disable", r"^(?!(?:0x)?0+$)", "AV_OFF"),
     (r"windows defender.*\\exclusions", r"", None, "AV_OFF"),

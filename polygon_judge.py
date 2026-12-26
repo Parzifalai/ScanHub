@@ -51,6 +51,7 @@ A = {
     "DRIVER": (40, "core", "defense", "пыталась загрузить драйвер в ядро Windows", "T1068"),
     "CRITICAL": (60, "core", "defense", "сделала так, чтобы при её закрытии Windows падала", "T1499"),
     "YARA_MEM": (70, "core", "known", "в памяти открылся спрятанный код, знакомый исследователям вирусов", "T1027"),
+    "YARA_AUTO": (20, "mod", "known", "похожа на код из каталога вирусов, но это правило составлено автоматически и ошибается", ""),
     "YARA_FILE": (60, "core", "known", "внутри файла код, знакомый исследователям вирусов", ""),
     "CRED_DUMP": (90, "decisive", "steal", "пыталась вытащить пароли Windows из памяти или реестра", "T1003"),
     "UAC_SKIP": (60, "core", "defense", "пыталась получить права администратора тайком, без вопроса Windows", "T1548"),
@@ -61,6 +62,25 @@ A = {
     "LOL_LOAD": (40, "core", "load", "скачивала файл через системную программу, которая для этого не нужна", "T1105"),
     "COM_HIJACK": (45, "core", "persist", "подменила компонент Windows своей библиотекой", "T1546"),
     "STEAL_KIT": (50, "core", "steal", "хранит внутри адреса чужих паролей и кошельков и место, куда их отправить", "T1555"),
+    "LEAK": (100, "decisive", "steal", "отправила в интернет содержимое файла с паролями", "T1041"),
+    "LEAK_DOC": (60, "core", "steal", "отправила в интернет содержимое чужого документа", "T1041"),
+    "STEAL_SEND": (50, "core", "net", "после паролей сразу что-то отправила в интернет", "T1041"),
+    "DOC_SEND": (50, "core", "steal", "прочитала чужие документы и что-то отправила в интернет", "T1041"),
+    "SCREEN": (45, "core", "spy", "сфотографировала экран и что-то отправила в интернет", "T1113"),
+    "HOSTS": (45, "core", "defense", "правит список адресов Windows: так перекрывают сайты антивирусов или подменяют банк", "T1565"),
+    "ROOT_CERT": (45, "core", "defense", "ставит свой корневой сертификат: с ним можно подделать любой сайт", "T1553"),
+    "PROXY": (45, "core", "net", "заворачивает интернет через чужой сервер", "T1090"),
+    "BROWSER_SPY": (45, "core", "steal", "запускает браузер так, чтобы управлять им или забрать из него входы на сайты", "T1185"),
+    "HIDE_USER": (45, "core", "persist", "прячет учётную запись с экрана входа", "T1564"),
+    "SAFE_MODE": (30, "core", "defense", "меняет безопасный режим Windows: в нём антивирус не работает", "T1562"),
+    "TUNNEL": (40, "core", "net", "открывает к компьютеру доступ снаружи", "T1572"),
+    "REMOTE": (60, "core", "net", "даёт чужому человеку выполнять команды на компьютере", "T1059"),
+    "UPLOAD": (45, "core", "net", "отправляет файлы на чужой сервер", "T1567"),
+    "TRACES": (30, "core", "evade", "стирает следы своих команд", "T1070"),
+    "WIFI": (40, "core", "steal", "вытаскивает пароли от Wi-Fi", "T1555"),
+    "LOL_RUN": (45, "core", "load", "запускает чужой код через системную программу Windows", "T1218"),
+    "SHELLCODE": (60, "core", "inject", "собирает в памяти машинный код и запускает его", "T1620"),
+    "TASK_COM": (10, "mod", "persist", "обращалась к планировщику заданий", "T1053"),
     "HOOK": (15, "mod", "spy", "следит за нажатиями клавиш", "T1056"),
     "AUTORUN": (10, "mod", "persist", "добавила программу в автозагрузку", "T1547"),
     "SERVICE": (10, "mod", "persist", "создала службу Windows", "T1543"),
@@ -386,7 +406,8 @@ def yara_hits(case, data, name, code, trusted):
             sc.set_global(k, v)
         for r in sc.scan(data).matching_rules:
             if yarascan.severity(r.identifier) == "threat" and r.identifier not in case.acts.get("YARA_FILE", ()):
-                case.add(code, r.identifier)
+                # правила «…_Auto» собирает программа по кускам машинного кода: на самом файле они путают его с обычными сборками
+                case.add("YARA_AUTO" if code == "YARA_FILE" and r.identifier.lower().endswith("_auto") else code, r.identifier)
     except Exception as e:
         case.notes.append(f"правила YARA не сработали: {type(e).__name__}")
 
@@ -444,6 +465,8 @@ def passport(case, path, name, emit, main=True):
                 for code, ev in hunter.script_signals(t):
                     if code != "SCR_DEFENDER":
                         case.add(code, ev)
+                for code, ev in rules.whole(t):
+                    case.add(code, ev)
                 judge_text(case, t, not i and name.lower().endswith((".vbs", ".vba", ".vbe", ".bas")))      # апостроф — примечание только здесь
                 if i and not told and len(case.acts) > known:
                     told = True
@@ -508,6 +531,7 @@ def assess(case, rep, decoys, disk, mem, sha, name, trusted, setup=False):
         if k >= 2:
             case.add("NOTE", n)
     # хранилища паролей
+    backup = False
     got = collections.defaultdict(set)
     for p in texts("read"):
         g = decoys.get(p.lower(), ("",))[0]
@@ -519,6 +543,32 @@ def assess(case, rep, decoys, disk, mem, sha, name, trusted, setup=False):
         read = {p.lower() for p in texts("read")}
         backup = trusted and len(mine) >= 5 and sum(p in read for p in mine) >= 0.8 * len(mine)
         case.add("STEAL" if len(got) >= 2 and not backup else "STEAL_ONE", ", ".join(sorted(x for v in got.values() for x in v)[:6]))
+    # что было отправлено после чтения чужого. По порядку: сначала прочитала, потом отправила
+    # простой запрос «дай страницу» ничего не уносит: считаем только отправку
+    when = [n for n, e in enumerate(rep["events"]) if e[1] == "http" and str(e[2]).upper() in ("POST", "PUT") or e[1] == "net_send" and isinstance(e[2], int) and e[2] >= 200]
+    last = max(when, default=-1)
+    dumped = max((n for n, e in enumerate(rep["events"]) if e[1] == "net_send" or e[1] == "http"), default=-1) if got else -1
+    if not trusted and max(last, dumped) >= 0:
+        if got and any(n < dumped for n, e in enumerate(rep["events"]) if e[1] == "read" and decoys.get(str(e[2]).lower(), ("",))[0].startswith("secret:")):
+            case.add("STEAL_SEND", ", ".join(sorted(got)))
+        docs = {str(e[2]).lower() for n, e in enumerate(rep["events"]) if e[1] == "read" and n < last and decoys.get(str(e[2]).lower(), ("",))[0] == "user"}
+        if len(docs) >= 3:
+            case.add("DOC_SEND", ", ".join(sorted(map(os.path.basename, docs))[:3]))
+        if any(n < last for n, e in enumerate(rep["events"]) if e[1] == "screenshot"):
+            case.add("SCREEN")
+    for p in texts("leak") if not backup else ():
+        case.add("LEAK" if decoys.get(p.lower(), ("",))[0].startswith("secret:") else "LEAK_DOC", p)
+    for p in texts("write_open") + texts("delete"):
+        if re.search(r"\\windows\\(?:system32|sysnative|syswow64)\\drivers\\etc\\hosts(?:::\$data)?$", p, re.I):
+            case.add("HOSTS", p)
+    for x in texts("moniker"):
+        if x.lower().startswith("elevation:"):             # обычный установщик тоже так спрашивает разрешение; без вопроса права дают только эти части Windows
+            if re.search(r"3e5fc7f9-9a51-4367-9063-a120244fbec7|d2e7041b-2927-42fb-8e9f-7ce93b6dc937|17cca47d-dae5-4e4a-ac42-cc54e28f334a|e9495b87-d950-4ab5-87a5-ff6d70bf3e90", x, re.I):
+                case.add("UAC_SKIP", x)
+        elif re.match(r"\s*(?:script:|soap:|https?://\S+\.(?:sct|wsc|hta)|winmgmts:.*win32_process)", x, re.I):
+            case.add("LOL_RUN", x)
+    if "планировщик заданий" in texts("com"):
+        case.add("TASK_COM")
     # чужие программы. Своя же копия не в счёт: так браузеры изолируют вкладки
     own = {name.lower(), re.sub(r"[^\w.\-()\[\] ]", "_", name).lower()}
     win = os.environ.get("SystemRoot", "C:\\Windows")

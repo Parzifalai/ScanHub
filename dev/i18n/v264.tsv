@@ -1,0 +1,30 @@
+абвгдеёжзийклмнопрстуфхцчшщъыьэюя	-
+вытаскивает пароли от Wi-Fi	extracts Wi-Fi passwords
+даёт чужому человеку выполнять команды на компьютере	lets a stranger run commands on the computer
+заворачивает интернет через чужой сервер	routes your internet traffic through someone else's server
+запускает браузер так, чтобы управлять им или забрать из него входы на сайты	starts the browser in a way that lets it control the browser or take your site logins from it
+запускает чужой код через системную программу Windows	runs someone else's code through a Windows system program
+командная строка по сети	command line over the network
+машинный код в скрипте	machine code in the script
+меняет безопасный режим Windows: в нём антивирус не работает	changes Windows Safe Mode, where the antivirus does not run
+обратное соединение	reverse connection
+обращалась к планировщику заданий	accessed Task Scheduler
+опрос клавиш в скрипте	key polling in the script
+открывает к компьютеру доступ снаружи	opens outside access to the computer
+отправила в интернет содержимое файла с паролями	sent the contents of a password file to the internet
+отправила в интернет содержимое чужого документа	sent the contents of someone else's document to the internet
+отправляет файлы на чужой сервер	uploads files to someone else's server
+планировщик заданий	Task Scheduler
+после паролей сразу что-то отправила в интернет	sent something to the internet right after reading passwords
+правит список адресов Windows: так перекрывают сайты антивирусов или подменяют банк	edits the Windows address list, which is how antivirus sites get blocked or a bank gets swapped for a fake
+программа собрана в памяти	program assembled in memory
+прочитала чужие документы и что-то отправила в интернет	read other people's documents and sent something to the internet
+прячет учётную запись с экрана входа	hides an account from the sign-in screen
+снимок экрана в скрипте	screenshot in the script
+собирает в памяти машинный код и запускает его	assembles machine code in memory and runs it
+ставит свой корневой сертификат: с ним можно подделать любой сайт	installs its own root certificate, which can be used to fake any website
+стирает следы своих команд	erases traces of its commands
+страница времени не встала на место	the time page could not be set up
+сфотографировала экран и что-то отправила в интернет	took a screenshot and sent something to the internet
+похожа на код из каталога вирусов, но это правило составлено автоматически и ошибается	resembles code from a malware catalog, but this rule was generated automatically and is sometimes wrong
+Скрипты PowerShell полигон не запускает, а читает: раскрывает спрятанное и ищет опасные команды.	Test Range reads PowerShell scripts instead of running them: it unpacks hidden parts and looks for dangerous commands.
