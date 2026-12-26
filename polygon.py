@@ -80,6 +80,39 @@ def _base():
     return BASE
 
 
+# библиотеки Microsoft Visual C++: на новой Windows их нет, пока их не принесёт какая-нибудь программа
+RUNTIME = ("https://files.pythonhosted.org/packages/57/99/0571bb13baed5596b7b941254a51ed1bb70fa81e6f8d2bac25b104a84aa3/msvc_runtime-14.51.36231-cp314-cp314-win_amd64.whl",
+           "55a017355394fa78f87dbab6967cf2131398671ca0a77f8c97dadfc6c6f3de38")
+RUNTIME_DLLS = ("msvcp140.dll", "msvcp140_atomic_wait.dll")
+
+
+def _fetch(url, want):
+    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "ScanHub"}), timeout=60) as r:
+        data = r.read(64 << 20)
+    if hashlib.sha256(data).hexdigest() != want:
+        raise RuntimeError("Скачанный файл не совпал с проверенным: ничего не установлено. Попробуй позже.")
+    return zipfile.ZipFile(io.BytesIO(data))
+
+
+def _runtime(folder, emit):
+    """Положить рядом с эмулятором библиотеки Microsoft, если в Windows их нет. В саму Windows ничего не ставим."""
+    sys32 = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32")
+    if all(os.path.isfile(os.path.join(sys32, n)) for n in RUNTIME_DLLS):
+        return
+    emit("Скачиваю библиотеки Microsoft Visual C++…")
+    got = {}
+    with _fetch(*RUNTIME) as z:
+        for n in z.namelist():
+            low = n.rsplit("/", 1)[-1].lower()
+            if low in RUNTIME_DLLS and low not in got:
+                got[low] = os.path.join(folder, low)
+                with open(got[low], "wb") as f:
+                    f.write(z.read(n))
+    signed = system.signatures(list(got.values()))
+    if len(got) < len(RUNTIME_DLLS) or any(signed.get(p, {}).get("status") != "Valid" or "Microsoft" not in signed[p].get("signer", "") for p in got.values()):
+        raise RuntimeError("Библиотеки Microsoft не прошли проверку подписи: ничего не установлено. Попробуй позже.")
+
+
 def install(emit=print):
     if why_not():
         raise RuntimeError(why_not())
@@ -90,12 +123,9 @@ def install(emit=print):
     try:
         for url, want in WHEELS:
             emit(f"Скачиваю {url.rsplit('/', 1)[1].split('-')[0]}…")
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "ScanHub"}), timeout=60) as r:
-                data = r.read(64 << 20)
-            if hashlib.sha256(data).hexdigest() != want:
-                raise RuntimeError("Скачанный файл не совпал с проверенным: ничего не установлено. Попробуй позже.")
-            with zipfile.ZipFile(io.BytesIO(data)) as z:
+            with _fetch(url, want) as z:
                 z.extractall(tmp)
+        _runtime(tmp, emit)
         open(os.path.join(tmp, "ready"), "w").close()
         shutil.rmtree(pkg_dir(), ignore_errors=True)
         os.replace(tmp, pkg_dir())
