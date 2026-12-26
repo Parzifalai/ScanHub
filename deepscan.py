@@ -1732,7 +1732,7 @@ class DeepScan:
             s["findings"].append(f"к сведению: не хватило времени на файлы: {late} — их можно проверить по одному в «Проверка»")
         ok = seen - blind - len(bad)
         s.update(verdict="threat" if "threat" in bad else "suspicious" if bad else "clean" if ok else "unknown",
-                 label=(f"опасных: {bad.count('threat')}, подозрительных: {bad.count('suspicious')}" if bad else f"проверено программ: {ok}, плохого не увидел" if ok
+                 label=(", ".join(f"{t}: {bad.count(k)}" for k, t in (("threat", "опасных"), ("suspicious", "подозрительных")) if k in bad) if bad else f"проверено программ: {ok}, плохого не увидел" if ok
                         else "программы не заработали на поддельном компьютере"))
 
     def s_online(self, s):

@@ -1,0 +1,19 @@
+Эмулятор Полигона не скачался	The Test Range emulator didn't download
+их можно проверить по одному в «Проверка»	you can check them one by one in “Scan”
+к сведению: не удалось проверить на поддельном компьютере:	for your information: couldn't be checked on the fake computer:
+к сведению: не хватило времени на файлы:	for your information: files there wasn't time for:
+настройки Defender, браузеры, источники скачанных программ, антивирусы, «Полигон» (запуск на поддельном компьютере) и онлайн-сверка. Оцени результат.	-
+не для этого компьютера	not for this computer
+не скачан	not downloaded
+опасных	dangerous
+плохого не увидел	saw nothing bad
+проверено программ:	programs checked:
+проверять нечего: подозрительных программ нет	nothing to check: no suspicious programs
+программы не заработали на поддельном компьютере	the programs didn't work on the fake computer
+свой движок ScanHub: запускает подозрительные и свежие программы без подписи на поддельном компьютере	ScanHub's own engine: runs suspicious and recent unsigned programs on a fake computer
+скачиваю эмулятор Полигона (~8 МБ)	downloading the Test Range emulator (~8 MB)
+эмулятор Полигона	Test Range emulator
+эмулятор Полигона (~8 МБ)	Test Range emulator (~8 MB)
+эмулятор Полигона не скачан — подозрительные программы не запускались на поддельном компьютере	the Test Range emulator isn't downloaded, so suspicious programs weren't run on the fake computer
+эмулятор Полигона:	Test Range emulator:
+Запускает незнакомую программу на поддельном компьютере внутри эмулятора Sogen и смотрит, что она делает: портит ли документы, читает ли пароли, лезет ли в чужие программы и автозагрузку. В настоящей Windows файл не запускается. Если программа долго ждёт, прежде чем начать, время на поддельном компьютере проматывается. Интернет ей не нужен и не даётся, файл никуда не отправляется. Скрипты .bat, .js и .vbs выполняются там же, а скрипты PowerShell движок только читает. Архивы, установщики MSI, ярлыки и документы с макросами вскрываются, и проверяется то, что внутри. «Плохого не увидел» не означает, что файл безопасен: часть программ в эмуляторе не работает, а хитрый вирус может притихнуть.	Runs an unknown program on a fake computer inside the Sogen emulator and watches what it does: whether it damages documents, reads passwords, or gets into other programs and startup. The file never runs in your real Windows. If the program waits a long time before starting, the fake computer's clock is moved forward. It doesn't need the internet and doesn't get it, and the file isn't sent anywhere. .bat, .js and .vbs scripts run there too, while PowerShell scripts are only read. Archives, MSI installers, shortcuts and documents with macros are opened and whatever is inside is checked. “Saw nothing bad” doesn't mean the file is safe: some programs don't work in the emulator, and a clever virus may lie low.
