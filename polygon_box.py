@@ -7,6 +7,7 @@ AppContainer: документы и пароли хозяина ПК ему не
 """
 import contextlib
 import ctypes
+import hashlib
 import os
 import subprocess
 import time
@@ -204,14 +205,16 @@ def _spawn(tok, args, cmd, block, cwd, pi, reads):
 
 
 @contextlib.contextmanager
-def alone(wait=90):
-    """Один процесс ScanHub за раз: клетку заводят и права на папки меняют по очереди."""
+def alone(stopped=lambda: False, wait=3600):
+    """Один процесс из этой папки ScanHub за раз: у всех прогонов одна клетка, и чужой прогон она бы видела. → пустили ли"""
     k32.CreateMutexW.restype, k32.CreateMutexW.argtypes = w.HANDLE, [ctypes.c_void_p, w.BOOL, w.LPCWSTR]
     k32.ReleaseMutex.argtypes = [w.HANDLE]
-    h = k32.CreateMutexW(None, False, "Local\\ScanHub.Polygon.Cage")
-    got = h and k32.WaitForSingleObject(h, wait * 1000) in (0, 0x80)      # 0x80 — прежний хозяин закрылся
+    h = k32.CreateMutexW(None, False, "Local\\ScanHub.Polygon." + hashlib.sha256(os.path.normcase(os.path.realpath(HOME)).encode()).hexdigest()[:16])
+    got, end = False, time.time() + wait
+    while h and not got and not stopped() and time.time() < end:
+        got = k32.WaitForSingleObject(h, 500) in (0, 0x80)      # 0x80 — прежний хозяин закрылся
     try:
-        yield
+        yield got
     finally:
         if got:
             k32.ReleaseMutex(h)
@@ -251,10 +254,17 @@ def run(args, cwd, env, limit, stopped=lambda: False, reads=(), full=True):
         si.cb = ctypes.sizeof(si)
         block = ctypes.create_unicode_buffer("".join(f"{k}={v}\0" for k, v in sorted(env.items(), key=lambda t: t[0].upper())) + "\0")
         cmd = ctypes.create_unicode_buffer(subprocess.list2cmdline(args))
-        last["container"] = full and _spawn(tok, args, cmd, block, cwd, pi, [os.path.dirname(os.path.abspath(args[0])), *reads])
-        if not last["container"]:
+        for i in range(2 if full else 0):
+            last["container"] = _spawn(tok, args, cmd, block, cwd, pi, [os.path.dirname(os.path.abspath(args[0])), *reads])
+            if last["container"]:
+                break
+            again()                                        # права могли пропасть: выдаём заново и пробуем ещё раз
+        if full and not last["container"]:
+            raise OSError("клетка не запустилась")         # сами на клетку попроще не переходим: это решают заранее и не по проверяемому файлу
+        if not full:
+            last["container"] = False
             home = os.path.normcase(os.path.realpath(HOME)) + os.sep
-            for p in (*([cwd] if full else []), os.path.dirname(os.path.abspath(args[0])), *reads):      # с правом для полной клетки старый способ эти папки не видит
+            for p in (os.path.dirname(os.path.abspath(args[0])), *reads):      # с правом для полной клетки старый способ эти папки не видит
                 if p in _shut or p != cwd and p not in _open and not os.path.normcase(os.path.realpath(p)).startswith(home):
                     continue                               # чужие папки не трогаем
                 try:

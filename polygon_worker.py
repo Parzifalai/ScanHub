@@ -23,7 +23,7 @@ MAX_DUMPS = 64 << 20                             # всего снимков
 XOR = bytes(b ^ 0xA5 for b in range(256))        # снимки кладём «перевёрнутыми», чтобы их не хватал антивирус
 M64 = (1 << 64) - 1
 SELF = {M64, 0xFFFFFFFF}
-NEW_PROC, NEW_THREAD, KID = 0x7F0000, 0x7F8000, 0x7FC000       # выдуманные номера: чужие процессы, потоки, «запущенные» программы
+NEW_PROC, NEW_THREAD = 0x7F0000, 0x7F8000                  # выдуманные номера: чужие и «запущенные» процессы, их потоки
 OK, DENIED, UNSUCCESSFUL, TOO_SMALL, INVALID = 0, 0xC0000022, 0xC0000001, 0xC0000004, 0xC000000D
 EXEC = 0xF0
 PROCESSES = (("System", 4, 0), ("smss.exe", 412, 4), ("csrss.exe", 624, 412), ("wininit.exe", 712, 412), ("services.exe", 792, 712),
@@ -42,7 +42,9 @@ SHELL, SHELL_TID = 0x10074, 4692                           # «рабочий с
 
 
 LOUD = {"mutex", "write_open", "open", "mkdir", "delete", "write", "rename", "device", "reg_del", "reg_probe", "sleep"}      # чем легко забить запись
+NOISE = {"mutex", "mkdir", "device", "reg_probe", "sleep"}      # пустые поступки: их не больше 400 каждого вида
 MAX_WRITE = 1 << 30                                        # больше за прогон на диск не пишем
+SYSTEM_DLLS = ("ntdll.dll", "amsi.dll", "kernelbase.dll", "kernel32.dll")
 PEB, IMAGE = 0x2F0000, 0x7FF5A0000000                      # как выглядит изнутри чужая программа
 SERVICES = set("""appinfo audiosrv audioendpointbuilder bfe bits bthserv browser certpropsvc clipsvc cryptsvc dcomlaunch dhcp diagtrack dnscache dosvc dps eventlog
 eventsystem fontcache gpsvc ikeext iphlpsvc keyiso lanmanserver lanmanworkstation lmhosts mpssvc msiserver netlogon netman netprofm nlasvc nsi pcasvc plugplay power
@@ -147,7 +149,7 @@ class Watch:
         self.ms, self.cyc, self.asked, self.sleeps = 0.0, 0, 0, 0
         self.h, self.pend, self.exec, self.mods, self.back = {}, {}, {}, [], {}
         self.dumps, self.dumped, self.t0, self.main = [], 0, time.time(), None
-        self.clips = []
+        self.clips, self.pids, self.noise = [], {}, collections.Counter()
         self.payload, self.kids, self.fake_alloc, self.last_sys = {}, 0, 0x1F0000000, time.time()
         self.near = {m[1].lower().rsplit("/", 1)[-1] for m in job["mounts"] if "/downloads/" in m[1].lower()}
         self.wrote_to, self.disk, self.svc, self.stopped, self.kid = set(), 0, {}, set(), {}
@@ -197,7 +199,13 @@ class Watch:
         a = [x if isinstance(x, int) else str(x)[:1500] for x in a]
         k = (kind, *a)
         self.seen[k] += 1
-        if (once and self.seen[k] > 1) or len(self.ev) >= (MAX_EVENTS * 2 // 3 if kind in LOUD else MAX_EVENTS):
+        if once and self.seen[k] > 1:
+            return
+        # приманки записываем всегда: шумом их из журнала не вытеснить
+        loud = kind in LOUD and not (a and str(a[0]).lower() in self.decoys)
+        if kind in NOISE:
+            self.noise[kind] += 1
+        if len(self.ev) >= (MAX_EVENTS * 2 // 3 if loud else MAX_EVENTS) or self.noise[kind] > 400:
             return
         self.ev.append([round(time.time() - self.t0, 2), kind, *a])
 
@@ -218,9 +226,16 @@ class Watch:
         m = next((m for m in self.mods if m[1] <= ret < m[1] + m[2]), None)
         return not m or bool(self.main and m[1] == self.main[1])
 
+    def own_code(self, ip):
+        """Код самой программы: её образ, библиотеки из её папки или то, что она распаковала в память."""
+        m = next((m for m in self.mods if m[1] <= ip < m[1] + m[2]), None)
+        if m:
+            return bool(self.main and m[1] == self.main[1]) or m[0].lower() in self.near
+        return any(b <= ip < b + n for b, n in self.exec.items())
+
     def rdtsc(self, _):
         ip = self.app.read_register(self.R.rip)
-        if not self.main or not self.main[1] <= ip < self.main[1] + self.main[2]:
+        if not self.main or not self.own_code(ip):
             return self.sg.HookContinuation.run
         self.cyc += 38 if self.cyc < 200000 else 5 * 10 ** 7
         v = int((self.born % 10 ** 6 * 1000 + self.ms) * 3.6e6) + self.cyc
@@ -314,6 +329,8 @@ class Watch:
             return None
         try:
             app, R = self.app, self.R
+            if name in ("NtAllocateVirtualMemory", "NtProtectVirtualMemory", "NtWriteVirtualMemory", "NtCreateThreadEx", "NtMapViewOfSection") and not self.wow and self.own_code(app.read_register(R.rip)):
+                self.note("direct", name)                  # обычная программа просит Windows через ntdll, а не сама
             sp = app.read_register(R.rsp)
             regs = (app.read_register(R.r10), app.read_register(R.rdx), app.read_register(R.r8), app.read_register(R.r9))
 
@@ -325,7 +342,7 @@ class Watch:
             return None
 
     def fake(self, h):
-        return NEW_PROC <= h < NEW_PROC + 0x10000
+        return NEW_PROC <= h < NEW_THREAD
 
     def me(self, h):
         return h in SELF or self.h.get(h, ("",))[0] == "self"
@@ -430,9 +447,10 @@ class Watch:
     def sys_procs(self, a):
         """Список процессов: в эмуляторе программа одна, показываем обычный ПК."""
         cls = a(1) & 0xFFFFFFFF
-        if cls != 5:
+        if cls not in (5, 57):                             # 57 — то же с подробностями о потоках
             return None
         self.note("list_processes")
+        th = 0x50 if cls == 5 else 0x88
         teb = self.app.read_register(self.R.gs_base)
         pid, tid = self.u(teb + 0x40), self.u(teb + 0x48)
         rows = list(PROCESSES) + [(self.job["name"], pid, 4688)]
@@ -440,15 +458,15 @@ class Watch:
         blobs, off = [], 0
         for i, (name, p, parent) in enumerate(rows):
             nm = name.encode("utf-16le")
-            ln = (0x100 + 0x50 + len(nm) + 2 + 15) & ~15
+            ln = (0x100 + th + len(nm) + 2 + 15) & ~15
             b = bytearray(ln)
             struct.pack_into("<II", b, 0, 0 if i == len(rows) - 1 else ln, 1)
-            struct.pack_into("<HHIQ", b, 0x38, len(nm), len(nm) + 2, 0, buf + off + 0x150)
+            struct.pack_into("<HHIQ", b, 0x38, len(nm), len(nm) + 2, 0, buf + off + 0x100 + th)
             struct.pack_into("<i", b, 0x48, 8)
             struct.pack_into("<QQII", b, 0x50, p, parent, 120, 0 if parent < 1000 else 1)
             struct.pack_into("<QQ", b, 0x100 + 0x28, p, tid if p == pid else p + 4)
             struct.pack_into("<ii", b, 0x100 + 0x38, 8, 8)
-            b[0x150:0x150 + len(nm)] = nm
+            b[0x100 + th:0x100 + th + len(nm)] = nm
             blobs.append(bytes(b))
             off += ln
         self.put(rl, off, 4)
@@ -459,6 +477,9 @@ class Watch:
 
     def sys_openprocess(self, a):
         pid = self.u(a(4)) if a(4) else 0
+        if pid and pid == self.u(self.app.read_register(self.R.gs_base) + 0x40):      # открыла сама себя: это не чужая программа
+            self.later(a(1), "self", "")
+            return None
         name = next((n for n, p, _ in PROCESSES if p == pid), None)
         kid = next((h for h, x in self.kid.items() if x[0] == pid), None)
         if kid:
@@ -470,7 +491,7 @@ class Watch:
         if pid < 1000 or name == "MsMpEng.exe":
             return self.ret(DENIED)
         h = NEW_PROC + pid * 4 % 0x7000
-        self.h[h] = ("process", name)
+        self.h[h], self.pids[h] = ("process", name), pid
         self.put(a(1), h)
         return self.ret(OK)
 
@@ -525,13 +546,19 @@ class Watch:
             self.note(note, self.victim(h))
         return self.ret(then)
 
+    def sys_setproc(self, a):
+        if self.me(a(1)) and a(2) & 0xFFFFFFFF == 29 and self.u(a(3), 4):      # «без меня Windows упадёт»
+            self.note("critical")
+            return self.ret(OK)
+        return self.on_fake(a)
+
     def sys_queryproc(self, a):
         h = a(1)
         if not self.fake(h):
             return None
         cls, buf, n = a(2) & 0xFFFFFFFF, a(3), a(4) & 0xFFFFFFFF
         if cls == 0 and n >= 48:
-            self.app.write_memory(buf, struct.pack("<QQQQQQ", 0 if h in self.kid and not self.kid[h][1] else 0x103, PEB, 0xFF, 8, (h - NEW_PROC) // 4, 4688))
+            self.app.write_memory(buf, struct.pack("<QQQQQQ", 0 if h in self.kid and not self.kid[h][1] else 0x103, PEB, 0xFF, 8, self.kid[h][0] if h in self.kid else self.pids.get(h, 0), 4688))
             self.put(a(5), 48, 4)
             return self.ret(OK)
         if cls == 37 and n >= 64:                          # сведения об образе: чужая программа той же разрядности, что и наша
@@ -604,6 +631,10 @@ class Watch:
     def sys_writemem(self, a):
         h, n = a(1), a(4)
         if not self.fake(h):
+            at = a(2)
+            mod = next((m for m in self.mods if m[1] <= at < m[1] + m[2]), None) if self.me(h) else None
+            if mod and mod[0].lower() in SYSTEM_DLLS and self.in_code(mod, at, n) and self.from_main():
+                self.note("patch_dll", mod[0], self.symbol(mod, at))
             return None
         self.note("remote_write", self.victim(h))
         data = self.mem(a(3), min(n, MAX_DUMP))
@@ -623,8 +654,13 @@ class Watch:
                 data = self.mem(self.main[1] + at - self.image(), min(n, self.image() + self.main[2] - at)).ljust(n, b"\0")
             except Exception:
                 pass
-        elif at in (PEB + 0x10, PEB + 0x1008):
-            data = self.image().to_bytes(8, "little")[:n].ljust(n, b"\0")
+        else:                                              # адрес образа в описании процесса: его читают и отдельно, и вместе со всем описанием
+            buf = bytearray(data)
+            for where in (PEB + 0x10, PEB + 0x1008):
+                for i, x in enumerate(self.image().to_bytes(8, "little")):
+                    if 0 <= where + i - at < n:
+                        buf[where + i - at] = x
+            data = bytes(buf)
         self.app.write_memory(a(3), data)
         self.put(a(5), n)
         return self.ret(OK)
@@ -636,7 +672,7 @@ class Watch:
         if not self.me(a(1)):
             return None
         mod = next((m for m in self.mods if m[1] <= base < m[1] + m[2]), None)
-        if mod and prot & 0xCC and mod[0].lower() in ("ntdll.dll", "amsi.dll", "kernelbase.dll", "kernel32.dll"):
+        if mod and prot & 0xCC and mod[0].lower() in SYSTEM_DLLS:
             if self.in_code(mod, base, size) and self.from_main():
                 self.note("patch_dll", mod[0], self.symbol(mod, base))
         elif mod and mod is not self.main and prot & 0xCC and self.in_code(mod, base, size) and self.from_main():
@@ -654,11 +690,19 @@ class Watch:
         for i in range(0, 60 if w == 8 else 120):
             v = self.u(sp + i * w, w)
             m = next((m for m in self.mods if m[1] <= v < m[1] + m[2]), None)
-            if m and m[0].lower() not in ("ntdll.dll", "kernelbase.dll", "kernel32.dll", "wow64.dll", "wow64cpu.dll"):
+            # на стеке лежат и просто адреса — например, того места, которое правят: нужен именно адрес возврата, перед ним команда вызова
+            if m and m[0].lower() not in ("ntdll.dll", "kernelbase.dll", "kernel32.dll", "wow64.dll", "wow64cpu.dll") and self.returns(m, v):
                 return bool(self.main and m[1] == self.main[1]) or m[0].lower() in self.near
             if not m and any(b <= v < b + n for b, n in self.exec.items()):
                 return True                                # код, который программа распаковала себе в память
         return False
+
+    def returns(self, m, v):
+        try:
+            b = self.mem(v - 7, 7)
+        except Exception:
+            return False
+        return self.in_code(m, v) and len(b) == 7 and (b[2] == 0xE8 or any(b[7 - k] == 0xFF and b[8 - k] >> 3 & 7 == 2 for k in (2, 3, 4, 6, 7)))
 
     def sys_newthread(self, a):
         h = a(4)
@@ -721,10 +765,16 @@ class Watch:
 
     def sys_sleep(self, a):
         t = struct.unpack("<q", self.mem(a(2), 8))[0]
-        if t < -9999:
-            self.ms, self.asked, self.sleeps = self.ms + -t / 10000, 0, self.sleeps + 1
-        if t < -600000000:                                        # дольше минуты
-            self.note("sleep", int(-t // 10000000))
+        if t == -1 << 63:                                         # «спать вечно»: часы это не двигает
+            return
+        d = -t if t < 0 else t - int((self.born + self.ms / 1000 + 11644473600) * 10 ** 7)      # спать «столько-то» или «до такого-то часа»
+        d = min(d, 60 * 86400 * 10 ** 7)
+        if d > 9999:
+            self.ms, self.asked, self.sleeps = min(self.ms + d / 10000, 3e11), 0, self.sleeps + 1
+        if d > 600000000:                                         # дольше минуты
+            self.note("sleep", int(d // 10000000))
+        if t > 0:                                                 # свои часы у эмулятора другие: до «такого-то часа» он ждал бы по-настоящему
+            return self.ret(OK)
 
     def sys_loaddriver(self, a):
         self.note("load_driver", self.ustr(a(1)))
@@ -805,8 +855,9 @@ class Watch:
             return t if wide64 else t & 0xFFFFFFFF
 
         def systime(p, shift=0):
-            t = time.gmtime(self.born + self.clock(self.own_call()) / 1000 + shift)
-            app.write_memory(p[0], struct.pack("<8H", t.tm_year, t.tm_mon, (t.tm_wday + 1) % 7, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec, int(self.ms) % 1000))
+            ts = self.born + self.clock(self.own_call()) / 1000 + shift
+            t = time.gmtime(ts)
+            app.write_memory(p[0], struct.pack("<8H", t.tm_year, t.tm_mon, (t.tm_wday + 1) % 7, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec, int(ts * 1000) % 1000))
             return 1
 
         def mouse(p):                                      # рука на мыши: курсор каждые полсекунды в новом месте
@@ -937,7 +988,8 @@ class Watch:
         hook("ControlService", [P] * 3, control)
         hook("QueryServiceStatus", [P] * 2, lambda p, w: state(p[1], p[0]))
         hook("QueryServiceStatusEx", [P] * 5, query)
-        hook("ChangeServiceConfigW ChangeServiceConfigA", [P] * 11, lambda p, w: (self.note("service_cfg", self.svc.get(p[0], "?"), p[2] & 0xFFFFFFFF), 1)[1])
+        hook("ChangeServiceConfigW ChangeServiceConfigA", [P] * 11, lambda p, w: (self.note("service_cfg", self.svc.get(p[0], "?"), p[2] & 0xFFFFFFFF),
+                                                                                       p[4] and self.note("service_path", self.wz(p[4], wide=w), self.svc.get(p[0], "?")), 1)[2])
         hook("DeleteService", [P], lambda p, w: (self.note("service_ctl", self.svc.get(p[0], "?"), 99), 1)[1])
         hook("CloseServiceHandle", [P], lambda p, w: 1)
 
@@ -975,6 +1027,10 @@ class Watch:
 
         def status(p, w, buf=2, ln=3):
             q = p[1] & 0xFFFFFFFF
+            need = 4 if q & 0x20000000 else 8 if w else 4
+            if q & 0xFFFF == 19 and p[ln] and (not p[buf] or self.u(p[ln], 4) < need):      # сначала спрашивают, сколько места нужно
+                self.put(p[ln], need, 4)
+                return fail(122)
             if q & 0xFFFF == 19 and p[buf]:
                 if q & 0x20000000:
                     self.put(p[buf], 200, 4)
@@ -993,15 +1049,44 @@ class Watch:
             return NET + 8
 
         def request(p, w):
-            s = "https" if (p[7 if len(p) > 7 else 6] or 0) & 0x800000 else "http"
+            s = "https" if (p[6] or 0) & 0x800000 else "http"
             verb = self.wz(p[1], wide=w) or "GET"
             path = self.wz(p[2], wide=w)
             self.note("http", verb, s + "://" + host.get("h", "?") + ("" if path.startswith("/") else "/") + path)
-            return net("http://" + host.get("h", "?") + ("" if path.startswith("/") else "/") + path)
+            return net(s + "://" + host.get("h", "?") + ("" if path.startswith("/") else "/") + path)
         hook("InternetOpenW InternetOpenA", [P] * 5, lambda p, w: NET + 4)
         hook("InternetConnectW InternetConnectA", [P] * 8, connect)
         hook("HttpOpenRequestW HttpOpenRequestA", [P] * 8, request)
         hook("InternetOpenUrlW InternetOpenUrlA", [P] * 6, lambda p, w: net(self.wz(p[1], wide=w)))
+
+        def fetch(p, w):
+            """Скачать сразу в файл: безвредная «скачанная программа» и правда появляется на поддельном диске."""
+            url, to = self.wz(p[1], wide=w), self.wz(p[2], wide=w)
+            self.note("net", url)
+            self.note("download", url, to)
+            low = os.path.normpath(to.replace("/", "\\")).lower()
+            if re.match(r"c:\\[^:*?\"<>|]+$", low) and ".." not in low:
+                at = os.path.join(job_root, "filesys", "c", low[3:])
+                try:
+                    os.makedirs(os.path.dirname(at), exist_ok=True)
+                    with open(at, "wb") as f:
+                        f.write(answer(url))
+                except OSError:
+                    pass
+            return 0
+        job_root = self.job["root"]
+
+        def stream(p, _):                                  # отправка по частям
+            n = p[2] & 0xFFFFFFFF
+            self.note("net_send", n)
+            if self.key >= 0:
+                self.spill("интернет", self.mem(p[1], min(n, 65536)))
+            self.put(p[3], n, 4)
+            return 1
+        hook("WinHttpWriteData InternetWriteFile", [P] * 4, stream)
+        hook("HttpSendRequestExW HttpSendRequestExA", [P] * 5, lambda p, w: 1)
+        hook("HttpEndRequestW HttpEndRequestA", [P] * 4, lambda p, w: 1)
+
         def send(p, _):
             n = p[4] & 0xFFFFFFFF
             if n:
@@ -1015,10 +1100,10 @@ class Watch:
         hook("HttpQueryInfoW HttpQueryInfoA", [P] * 5, status)
         hook("InternetSetOptionW InternetSetOptionA", [P] * 4, lambda p, w: 1)
         hook("InternetCloseHandle", [P], lambda p, w: 1)
-        hook("InternetCheckConnectionW InternetCheckConnectionA", [P] * 3, lambda p, w: (net(self.wz(p[0], wide=w)), 1)[1])
+        hook("InternetCheckConnectionW InternetCheckConnectionA", [P] * 3, lambda p, w: (self.note("net", self.wz(p[0], wide=w)), 1)[1])
         hook("InternetGetConnectedState", [P] * 2, lambda p, w: (self.put(p[0], 0x12, 4), 1)[1])
-        hook("URLDownloadToFileW", [P] * 5, lambda p, w: (net(self.wz(p[1])), self.note("download", self.wz(p[1]), self.wz(p[2])), 0)[2])
-        hook("URLDownloadToFileA", [P] * 5, lambda p, w: (net(self.wz(p[1], wide=False)), self.note("download", self.wz(p[1], wide=False), self.wz(p[2], wide=False)), 0)[2])
+        hook("URLDownloadToFileW", [P] * 5, lambda p, w: fetch(p, True))
+        hook("URLDownloadToFileA", [P] * 5, lambda p, w: fetch(p, False))
         hook("WinHttpOpen", [P] * 5, lambda p, w: NET + 4)
         hook("WinHttpConnect", [P] * 4, lambda p, w: connect(p, True))
         hook("WinHttpOpenRequest", [P] * 7, lambda p, w: request(p, True))
@@ -1050,12 +1135,21 @@ class Watch:
                 self.acts += [(p[1], tid, m, vk) for vk, m in keys] if n == 13 else [(p[1], tid, m, 0) for m in (0x200, 0x201, 0x202, 0x201, 0x202)]
         hook("SetWindowsHookExW SetWindowsHookExA", [P] * 4, spy)
 
+        def raw(p, _):                                     # нажатия клавиш мимо перехватчиков, даже когда окно программы не впереди
+            step = 16 if wide64 else 12
+            for i in range(min(p[1] & 0xFFFFFFFF, 16)):
+                page, use, flags = struct.unpack("<HHI", self.mem(p[0] + i * step, 8))
+                if page == 1 and use == 6 and flags & 0x100:
+                    self.note("hook", 13, 0)
+            return 1
+        hook("RegisterRawInputDevices", [P] * 3, raw)
+
         def made(p, w):                                    # окно и его кнопки: запоминаем, на что можно нажать
             style, cls = p[3] & 0xFFFFFFFF, self.wz(p[1], 40, w) if p[1] > 0xFFFF else ""
             if not style & 0x40000000:
                 self.window = [x - (x >> 31 << 32) for x in (v & 0xFFFFFFFF for v in p[4:8])]
             elif cls.lower() == "button" and style & 0xF in (0, 1) and p[8] and len(self.buttons) < 40 and YES_RE.match(self.wz(p[2], 60, w) if p[2] > 0xFFFF else ""):
-                self.buttons.append((p[8], p[9] & 0xFFFF, self.window))
+                self.buttons.append((p[8], p[9] & 0xFFFF, self.window, app.current_thread_id))
         hook("CreateWindowExW CreateWindowExA", [P] * 12, made)
 
         def human(names, params):
@@ -1099,16 +1193,21 @@ class Watch:
                     app.write_register(R.rsp, top)
                 app.write_register(R.rip, proc)
                 return None
-            if self.clips and p[0]:                        # «в буфере обмена новое»: этого сообщения ждут и менеджеры буфера, и воры
-                wnd, num = self.clips.pop(0)
-                self.ms += 15100
-                clip_number(p)
+            keep = len(p) == 5 and not p[4] & 1            # «только посмотреть»: событие остаётся в очереди
+            def fits(num):
+                lo, hi = p[2] & 0xFFFFFFFF, p[3] & 0xFFFFFFFF
+                return p[0] and (not lo and not hi or lo <= num <= hi)
+            if self.clips and self.clips[0][2] == tid and p[1] in (0, self.clips[0][0]) and fits(self.clips[0][1]):      # «в буфере обмена новое»: этого сообщения ждут и менеджеры буфера, и воры
+                wnd, num, _ = self.clips[0] if keep else self.clips.pop(0)
+                if not keep:
+                    self.ms += 15100
+                    clip_number(p)
                 app.write_memory(p[0], struct.pack("<QIIQQIiiI", wnd, num, 0, 0, 0, int(self.ms) & 0xFFFFFFFF, 0, 0, 0) if wide64 else struct.pack("<IIIIIii", wnd, num, 0, 0, int(self.ms) & 0xFFFFFFFF, 0, 0))
                 call.return_value = 1
                 return sg.ApiContinuation.intercept
-            if self.buttons and p[0]:
-                wnd, num, box_ = self.buttons.pop(0)
-                self.ms += 900
+            if self.buttons and self.buttons[0][3] == tid and p[1] in (0, self.buttons[0][0]) and fits(0x111):
+                wnd, num, box_, _ = self.buttons[0] if keep else self.buttons.pop(0)
+                self.ms += 0 if keep else 900
                 self.note("click", num)
                 if box_ and box_[0] > -30000:
                     self.point = (box_[0] + box_[2] // 2, box_[1] + box_[3] // 2)
@@ -1161,8 +1260,8 @@ class Watch:
         hook("GlobalLock", [P], lambda p, w: p[0] if p[0] and p[0] == clip["at"] else None)
         hook("GlobalUnlock", [P], lambda p, w: 1 if p[0] and p[0] == clip["at"] else None)
         hook("GlobalSize", [P], lambda p, w: clip["len"] if p[0] and p[0] == clip["at"] else None)
-        hook("AddClipboardFormatListener", [P], lambda p, w: (self.clips.extend([(p[0], 0x31D)] * 3), 1)[1])
-        hook("SetClipboardViewer", [P], lambda p, w: (self.clips.extend([(p[0], 0x308)] * 3), 0)[1])
+        hook("AddClipboardFormatListener", [P], lambda p, w: (self.clips.extend([(p[0], 0x31D, app.current_thread_id)] * 3), 1)[1])
+        hook("SetClipboardViewer", [P], lambda p, w: (self.clips.extend([(p[0], 0x308, app.current_thread_id)] * 3), 0)[1])
         hook("CryptEncrypt", [P] * 7, lambda p, w: self.note("encrypt"))
         hook("BCryptEncrypt", [P] * 10, lambda p, w: self.note("encrypt"))
         hook("IsDebuggerPresent", [], lambda p, w: self.note("antidebug", "IsDebuggerPresent"))
@@ -1210,7 +1309,7 @@ class Watch:
             "NtReadVirtualMemory": S.sys_readmem, "NtProtectVirtualMemory": S.sys_protect, "NtCreateThreadEx": S.sys_newthread,
             "NtMapViewOfSection": S.sys_mapview, "NtUnmapViewOfSection": lambda a: S.on_fake(a, note="remote_unmap"),
             "NtFreeVirtualMemory": S.sys_free, "NtFlushInstructionCache": S.on_fake, "NtQueryVirtualMemory": S.sys_queryvm,
-            "NtSetInformationProcess": S.on_fake, "NtOpenProcessToken": lambda a: S.on_fake(a, then=DENIED), "NtOpenProcessTokenEx": lambda a: S.on_fake(a, then=DENIED),
+            "NtSetInformationProcess": S.sys_setproc, "NtOpenProcessToken": lambda a: S.on_fake(a, then=DENIED), "NtOpenProcessTokenEx": lambda a: S.on_fake(a, then=DENIED),
             "NtSuspendProcess": lambda a: S.on_fake(a, note="kill_process"), "NtResumeProcess": S.on_fake,
             "NtSetInformationThread": S.sys_setthread, "NtResumeThread": S.sys_fakethread(None), "NtSetContextThread": S.sys_fakethread("remote_context"), "NtGetContextThread": S.context,
             "NtQueueApcThread": S.sys_fakethread("remote_thread"), "NtQueueApcThreadEx": S.sys_fakethread("remote_thread"),
@@ -1253,6 +1352,8 @@ class Watch:
                     last = n
                     if still >= 4:
                         why["stop"] = "idle"
+                else:                                             # снова работает: прежние паузы не в счёт
+                    last, still = app.executed_instructions, 0
                 if why["stop"]:
                     app.stop()
         threading.Thread(target=guard, daemon=True).start()

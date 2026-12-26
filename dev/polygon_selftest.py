@@ -43,6 +43,46 @@ def level(*events, disk=None, trusted=False, name="app.exe", repeats=None):
     return c.verdict()[0], set(c.acts)
 
 
+def review_tests():
+    """Замечания Gemini от 26.12: каждое — отдельной проверкой."""
+    def cmd(c, f=J.judge_command):
+        k = J.Case()
+        f(k, c)
+        return set(k.acts)
+    sys32 = "\"C:\\Windows\\System32\\"
+    for name, c, code in (
+            ("кавычки вокруг reg.exe", sys32 + "reg.exe\" save HKLM\\SAM C:\\Temp\\s", "CRED_DUMP"), ("кавычки вокруг wevtutil", sys32 + "wevtutil.exe\" cl Security", "LOG_WIPE"),
+            ("net.exe stop", "net.exe stop eventlog", "LOG_WIPE"), ("обратный апостроф", "powershell -c Clear-Event`Log Security", "LOG_WIPE"), ("слово по кусочкам", "('Clear-Ev'+'entLog') Security", "LOG_WIPE"),
+            ("& внутри значения", "reg add \"HKCU\\Software\\Microsoft\\Command Processor\" /v AutoRun /d \"calc & C:\\Temp\\e.exe\" /f", "LOGON"),
+            ("двойные черты в JScript", 'sh.RegWrite("HKCU\\\\Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\\\\U", "C:\\\\Users\\\\a\\\\AppData\\\\e.exe")', "AUTORUN_ODD"),
+            ("HKU: с двоеточием", "Set-ItemProperty -Path \"HKU:\\S-1-5-21-1\\Environment\" -Name UserInitMprLogonScript -Value \"C:\\x.bat\"", "LOGON"),
+            ("параметры schtasks в любом порядке", "schtasks /tn \"U\" /tr \"C:\\Users\\a\\AppData\\x.exe\" /create", "AUTORUN_ODD")):
+        check("правила: " + name, code in cmd(c), cmd(c))
+    check("правила: обычная запись программы — не улика", not cmd("reg add HKCU\\Software\\App /v Path /d \"C:\\Program Files\\App\\a.exe\" /f"))
+    check("тысячи комментариев не прячут команду", "LOG_WIPE" in cmd("# просто слова\n" * 9000 + "Clear-EventLog Security\n", J.judge_text))
+    check("[char] с нулём впереди", J.text_layers(b"[char]065+[char]0x42")[0] == "AB")
+    mine, his = "bc1q" + "q" * 38, "bc1q" + "a" * 38
+    check("подмена кошелька видна, даже если вор потом перечитал буфер", "CLIP_SWAP" in level(("clip_get", mine), ("clip_set", his), ("clip_get", his))[1])
+    check("вернула тот же адрес — не подмена", "CLIP_SWAP" not in level(("clip_get", mine), ("clip_set", mine))[1])
+    check("чужое имя не прячет внедрение", level(("remote_write", "explorer.exe"), ("remote_thread", "explorer.exe"), name="explorer.exe")[0] == "threat")
+    d = tempfile.mkdtemp()
+    try:                                                   # тысячи пустых файлов не прячут порчу документа и новую программу
+        base = os.path.join(d, "filesys", "c")
+        for i in range(3100):
+            p = os.path.join(base, "0", str(i // 500), str(i))
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            open(p, "wb").close()
+        os.makedirs(os.path.join(base, "users"))
+        for n, x in (("a.docx", b"other"), ("s.exe", b"MZ" + b"x" * 100)):
+            with open(os.path.join(base, "users", n), "wb") as f:
+                f.write(x)
+        r = P.changes(d, {"c:\\users\\a.docx": ("user", b"first"), "c:\\users\\b.docx": ("user", b"1")}, os.path.join(base, "none"))
+        check("диск: порча и новая программа видны среди тысяч файлов", r.get("c:\\users\\a.docx", "?")[0] == "changed" and r.get("c:\\users\\b.docx", "?")[0] == "gone"
+              and bool(r.get("c:\\users\\s.exe", (0,) * 4)[3]), {k: v[0] for k, v in r.items() if "users" in k})
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def judge_tests():
     run = "\\REGISTRY\\USER\\S-1\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
     bad = {p: ("changed", b"", "", None) for p in ("c:\\d\\a.docx", "c:\\d\\b.jpg", "c:\\d\\c.pdf")}
@@ -496,6 +536,7 @@ def sims(folder):
 
 
 if __name__ == "__main__":
+    review_tests()
     judge_tests()
     script_tests()
     inside_tests()

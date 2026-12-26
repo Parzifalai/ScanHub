@@ -119,6 +119,15 @@ def install(emit=print):
     if installed():
         emit("Эмулятор уже скачан.")
         return
+    with box.alone() as mine:
+        if not mine:
+            raise RuntimeError("Полигон занят другой проверкой. Попробуй позже.")
+        if not installed():                                # пока ждали, его мог скачать другой процесс
+            _install(emit)
+    emit("Готово: полигон можно запускать.")
+
+
+def _install(emit):
     tmp = tempfile.mkdtemp(prefix="get_", dir=_base())
     try:
         for url, want in WHEELS:
@@ -131,7 +140,6 @@ def install(emit=print):
         os.replace(tmp, pkg_dir())
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    emit("Готово: полигон можно запускать.")
 
 
 # ------------------------------------------------------------------ прогон
@@ -152,6 +160,17 @@ def _neighbours(path, guest_dir):
     except OSError:
         pass
     return out
+
+
+def foreign_dll(path):
+    """Лежит ли рядом с подписанной программой чужая библиотека с именем системной: программа загрузит её вместо настоящей."""
+    sys32 = os.path.join(os.environ.get("SystemRoot", "C:\\Windows"), "System32")
+    if os.path.normcase(os.path.realpath(path)).startswith(os.path.normcase(os.environ.get("SystemRoot", "C:\\Windows")) + os.sep):
+        return False
+    near = [f for f, _, _ in _neighbours(path, "") if f.lower().endswith(".dll") and not judge.SHARED_DLL.match(os.path.basename(f).lower())
+            and os.path.isfile(os.path.join(sys32, os.path.basename(f)))][:40]
+    signed = system.signatures(near) if near else {}
+    return any(signed.get(f, {}).get("status") != "Valid" for f in near)
 
 
 def _near(found, folder):
@@ -249,7 +268,7 @@ def _run(path, name, kind, limit, stopped, neighbours, emit, args, skip, parts=(
         job["skip"] = skip
         for i, (n, ver) in enumerate(parts):
             with open(path, "rb") as f:
-                head = f.read(4096)
+                head = f.read(1 << 20)
             pe = int.from_bytes(head[60:64], "little")
             f = os.path.join(d, f"part{i}.manifest")
             with open(f, "w", encoding="utf-8") as h:
@@ -257,7 +276,7 @@ def _run(path, name, kind, limit, stopped, neighbours, emit, args, skip, parts=(
                         f'name="{n}" version="{ver}" processorArchitecture="{"x86" if head[pe + 4:pe + 6] == bytes((0x4C, 1)) else "amd64"}"/></assembly>')
             g = gdir + n.lower() + ".manifest"
             job["mounts"] = [m for m in job["mounts"] if m[1] != g] + [(f, g, "ro")]
-        if args:
+        if args and kind != "dll":
             job["command_line"] = "\"" + gdir.replace("/", "\\") + low + "\" " + args
         host = HOSTS.get(os.path.splitext(low)[1]) if kind == "script" else None
         if host:
@@ -266,10 +285,10 @@ def _run(path, name, kind, limit, stopped, neighbours, emit, args, skip, parts=(
             job["debug"] = True
         if kind == "dll":
             with open(path, "rb") as f:
-                head = f.read(4096)
+                head = f.read(1 << 20)
             pe = int.from_bytes(head[60:64], "little")
             job["guest"] = "c:/windows/" + ("syswow64" if head[pe + 4:pe + 6] == bytes((0x4C, 1)) else "system32") + "/rundll32.exe"
-            job["command_line"] = "rundll32.exe \"" + gdir.replace("/", "\\") + low + "\",#1"
+            job["command_line"] = "rundll32.exe \"" + gdir.replace("/", "\\") + low + "\"," + (args or "#1")
         with open(os.path.join(d, "job.json"), "w", encoding="utf-8") as f:
             json.dump(job, f, ensure_ascii=False)
         box.low_dir(d, full)
@@ -324,34 +343,47 @@ def changes(root, decoys, sample):
     base = os.path.join(root, "filesys", "c")
     if any(os.path.islink(p) or os.path.isjunction(p) for p in (root, os.path.dirname(base), base)):
         raise OSError("папка прогона подменена")           # иначе вместо поддельного диска прочитали бы настоящий
-    left, res, total = dict(decoys), {}, 0
+    res, me = {}, os.path.normcase(sample)
+    # приманки — первыми и без пределов: иначе вирус спрятал бы порчу документов за тысячами пустых файлов
+    for g, old in decoys.items():
+        p = base
+        for part in g[3:].split("\\"):
+            p = os.path.join(p, part)
+            if os.path.islink(p) or os.path.isjunction(p):
+                res[g] = ("changed", b"", "", None)
+                break
+        else:
+            if not os.path.isfile(p):
+                res[g] = ("gone", b"", "", None)
+                continue
+            try:
+                same = os.path.getsize(p) == len(old[1])
+                if same:
+                    with open(p, "rb") as h:
+                        same = h.read() == old[1]
+            except OSError:
+                continue
+            if not same:
+                res[g] = ("changed", b"", "", None)
+    left = {True: [1000, 512 << 20], False: [3000, 512 << 20]}      # у программ и скриптов свой запас, у остальных файлов свой
     for b, _, fs in os.walk(base):
         for f in fs:
             p = os.path.join(b, f)
-            if p == sample or os.path.islink(p):
-                continue
             g = "c:\\" + os.path.relpath(p, base).lower()
-            old = left.pop(g, None)
-            if len(res) > 3000 or total > 512 << 20:
-                continue                                  # приманки всё равно вычёркиваем, иначе посчитаем их пропавшими
+            if g in decoys or os.path.normcase(p) == me or os.path.islink(p):
+                continue
             try:
-                size = os.path.getsize(p)
-                if old and size != len(old[1]):
-                    res[g] = ("changed", b"", "", None)
-                    continue
                 with open(p, "rb") as h:
-                    data = h.read(64 << 20)
+                    data = h.read(64)
+                    prog = data[:2] == b"MZ" or g.endswith(judge.SCRIPTS)
+                    if left[prog][0] <= 0 or left[prog][1] <= 0:
+                        continue
+                    data += h.read((64 << 20) - 64)
             except OSError:
                 continue
-            total += len(data)
-            if old:
-                if data != old[1]:
-                    res[g] = ("changed", b"", "", None)
-            else:
-                keep = data if data[:2] == b"MZ" or g.endswith(judge.SCRIPTS) else None
-                res[g] = ("new", data[:64], hashlib.sha256(data).hexdigest(), keep)
-    for g in left:
-        res[g] = ("gone", b"", "", None)
+            left[prog][0] -= 1
+            left[prog][1] -= len(data)
+            res[g] = ("new", data[:64], hashlib.sha256(data).hexdigest(), data if prog else None)
     return res
 
 
@@ -386,7 +418,10 @@ def analyze(path, emit=print, stopped=lambda: False, deep=False, progress=lambda
             if stopped():
                 return 4, ["unknown", "Остановлено"], None
     try:
-        return _analyze(path, emit, stopped, deep, progress)
+        with box.alone(stopped) as mine:
+            if not mine:
+                return 4, ["unknown", "Остановлено"], None
+            return _analyze(path, emit, stopped, deep, progress)
     finally:
         _busy.release()
 
@@ -417,7 +452,7 @@ def _analyze(path, emit, stopped, deep, progress):
             if depth:
                 emit(f"\nПроверяю и то, что было внутри: {name}")
             kind, trusted = judge.passport(case, p, name, emit, main=depth == 0)
-            trusted = trusted and p not in case.loose
+            trusted = trusted and p not in case.loose and not (kind == "exe" and depth == 0 and foreign_dll(p))
             if kind in ("zip", "link"):
                 opened += 1
                 if depth > MAX_DEPTH or opened > 12:
@@ -449,8 +484,8 @@ def _analyze(path, emit, stopped, deep, progress):
                 continue
             n += 1
             progress(f"прогон {n}")
-            args = silent_args(p) if kind == "exe" else ""
-            emit("Запускаю на поддельном ПК…" + (" Это установщик, прошу его поставиться без вопросов." if args else ""))
+            args = silent_args(p) if kind == "exe" else case.entry.get(name.lower(), "") if kind == "dll" else ""
+            emit("Запускаю на поддельном ПК…" + (" Это установщик, прошу его поставиться без вопросов." if args and kind == "exe" else ""))
             try:
                 rep, decoys, disk, mem = run(p, name, kind, judge.LONG if deep else judge.SHORT // (2 if depth else 1), stopped, neighbours=depth == 0 or p in boxed, emit=emit, args=args)
             except OSError as e:
@@ -459,7 +494,7 @@ def _analyze(path, emit, stopped, deep, progress):
                 continue
             if stopped():
                 break
-            new = judge.assess(case, rep, decoys, disk, mem, sha, name, trusted, bool(args))
+            new = judge.assess(case, rep, decoys, disk, mem, sha, name, trusted, bool(args) and kind == "exe")
             if depth < MAX_DEPTH:                          # выложенное проверяем в любом случае, даже если сам скрипт вышел с ошибкой
                 for g, (_, _, h, data) in new.items():
                     if data and h not in seen and data[:200] != STUB[:200] and len(todo) < 8:
@@ -568,9 +603,10 @@ def unpack(path, name, dst, stopped=lambda: False):
         shutil.copyfile(path, src)
         with open(os.path.join(d, "job.json"), "w", encoding="utf-8") as f:
             json.dump({"file": src, "name": name, "out": out}, f)
-        box.low_dir(d)
+        full = _full(stopped)
+        box.low_dir(d, full)
         box.run([_python(), "-I", "-X", "utf8", os.path.join(HERE, "polygon_open.py"), os.path.join(d, "job.json")], d, box.clean_env(d), 60, stopped,
-                reads=(os.path.join(HERE, "polygon_open.py"),))
+                (os.path.join(HERE, "polygon_open.py"),), full)
         idx = os.path.join(out, "~index.json")
         if os.path.isjunction(out) or os.path.islink(out):
             return into, [], [], ["closed"]
@@ -626,18 +662,26 @@ def inside(case, path, name, depth, kids, emit, stopped=lambda: False):
             todo.append((count[k] * 4 + rank[k] if k != "dll" else 9999, rank[k], f))
     todo = [(r, _, f) for _, r, f in sorted(todo)]
     progs = [f for r, _, f in todo if r < 4]
+    for kind, cmd in cmds:                                 # ярлык говорит, какую функцию библиотеки вызвать
+        m = re.search(r"([^\\/\"\s,]+\.\w{2,4})\"?\s*,\s*(#?\w{1,80})", cmd) if kind == "link" and "rundll32" in cmd.lower() else None
+        if m:
+            case.entry[m[1].lower()] = m[2]
     # библиотеки проверяем сами по себе, только если программ нет: иначе они нужны программе как соседи
     own = [f for _, _, f in todo if f.lower().endswith(".msi.dll")]      # помощники самого установщика: рядом с программой их не кладут
-    pick = progs or [f for _, _, f in todo if f not in own]
+    exes = [f for r, _, f in todo if r == 2]
+    pick = progs if exes else [f for _, _, f in todo if f not in own]
     for f in own[:40]:
         judge.glance(case, f, os.path.basename(f), False)
-    dlls = [f for r, _, f in todo if r == 4 and f not in own] if progs else []
+    dlls = [f for r, _, f in todo if r == 4 and f not in own] if exes else []
     if dlls:
         signed = system.signatures([f for r, _, f in todo if r == 2][:20])
         beside = any(x.get("status") == "Valid" for x in signed.values())
         for f in dlls[:40]:
             if not judge.glance(case, f, os.path.basename(f), beside):
                 case.loose.update(progs)                   # рядом чужая библиотека: подпись программы за неё не ручается
+        rest = system.signatures(dlls[40:250])             # остальные программа тоже может загрузить
+        if any(rest.get(f, {}).get("status") != "Valid" for f in dlls[40:250]):
+            case.loose.update(progs)
     if pick:
         emit("Внутри: " + ", ".join(os.path.basename(f) for f in pick[:6]) + (f" и ещё {len(pick) - 6}" if len(pick) > 6 else ""))
     return pick, bool(cmds or own), any(n in ("password", "closed", "broken", "many") for n in notes)

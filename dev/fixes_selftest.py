@@ -317,6 +317,12 @@ def t_https():
         quiet._connect, quiet.ask_windows = real, ask
 
 
+def t_update_paths():
+    import quiet
+    ok = quiet._inside
+    check("обновление: пути наружу не принимаются", ok("ui\\app.js") and not any(map(ok, ("..\\x.dll", "C:\\x.dll", "\\x.dll", "/x", "a/../../b", ""))))
+
+
 def t_tidy():
     import time
     import scanhub as S
@@ -434,6 +440,7 @@ def t_update():
         ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(h))
     t_python()
     t_tidy()
+    t_update_paths()
     t_https()
     p = os.path.join(T, "j.json")
     quiet.save_json(p, {"a": 1})

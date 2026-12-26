@@ -27,7 +27,7 @@ RULES = [
     ("AV_KILL", _r(rf"(?:\bsc(?:\.exe)?\s+(?:stop|delete|config)|\bnet1?(?:\.exe)?\s+stop|stop-service|set-service){G}\b(?:windefend|wdnissvc|sense|wscsvc|sysmon(?:64)?|sophos\w*|mcshield|savservice|ekrn|avp|csfalconservice)\b")),
     ("AV_KILL", _r(rf"fltmc(?:\.exe)?\s+unload\s+(?:sysmondrv|wdfilter)|sysmon(?:64)?(?:\.exe)?\s+-u\b")),
     ("LOG_WIPE", _r(r"wevtutil(?:\.exe)?\s+(?:cl|clear-log)\s|\bclear-eventlog\b|remove-eventlog\b|auditpol(?:\.exe)?\s+/(?:clear|remove)")),
-    ("LOG_WIPE", _r(rf"wevtutil(?:\.exe)?\s+(?:sl|set-log)\s{G}/e:false|(?:\bsc(?:\.exe)?\s+(?:stop|config)|\bnet1?\s+stop|stop-service){G}\beventlog\b|fsutil(?:\.exe)?\s+usn\s+deletejournal")),
+    ("LOG_WIPE", _r(rf"wevtutil(?:\.exe)?\s+(?:sl|set-log)\s{G}/e:false|(?:\bsc(?:\.exe)?\s+(?:stop|config)|\bnet1?(?:\.exe)?\s+stop|stop-service){G}\beventlog\b|fsutil(?:\.exe)?\s+usn\s+deletejournal")),
     ("FW_OFF", _r(rf"netsh(?:\.exe)?\s+(?:advfirewall\s+set\s+\w+\s+state\s+off|firewall\s+set\s+opmode\s+(?:mode=)?disable)|set-netfirewallprofile{G}-enabled\s+(?:\$?false|0)")),
     ("NEW_ADMIN", _r(rf"net1?(?:\.exe)?\s+localgroup\s+\"?(?:administrators|администраторы|remote desktop users)\"?\s{G}/add|add-localgroupmember{G}administrators")),
     ("WMI_SUB", _r(rf"(?:commandlineeventconsumer|activescripteventconsumer|__eventfilter|__filtertoconsumerbinding){G}(?:create|new|set-wmiinstance|new-ciminstance|put)|(?:new-ciminstance|set-wmiinstance){G}(?:eventconsumer|__eventfilter|__filtertoconsumer)|wmic\b{G}(?:eventconsumer|__eventfilter){G}create")),
@@ -37,7 +37,7 @@ RULES = [
     ("LOL_LOAD", _r(rf"\b(?:hh|installutil|msbuild|ieexec|xwizard|squirrel|odbcconf)(?:\.exe)?\"?\s{G}https?://|msiexec(?:\.exe)?\W{G}/(?:q\w*|i|package){G}https?://(?!(?:[\w\-]+\.)*(?:microsoft|visualstudio)\.com(?:[:/\s\"']|$))")),
     ("INJECT_TRY", _r(rf"mavinject(?:32|64)?(?:\.exe)?\W{G}/injectrunning")),
     ("LOGON", _r(rf"(?:copy|move|mklink|takeown){G}\\(?:sethc|utilman|osk|magnify|narrator|displayswitch|atbroker)\.exe")),
-    ("DAMAGE", _r(rf"icacls(?:\.exe)?\W{G}/grant\W{{1,3}}everyone:f{G}/t\b{G}/c\b|\bcipher(?:\.exe)?\s+/w:")),
+    ("WRECK", _r(rf"icacls(?:\.exe)?\W{G}/grant\W{{1,3}}everyone:f{G}/t\b{G}/c\b|\bcipher(?:\.exe)?\s+/w:")),
     ("SELF_COPY", _r(rf"(?:copy(?:-item)?|move(?:-item)?|createshortcut|out-file|set-content|>)\W{G}\\start menu\\programs\\startup\\")),
 ]
 
@@ -51,8 +51,8 @@ def signals(cmd):
     return out
 
 
-REG_ADD = _r(r"\breg(?:\.exe)?\"?\s+add\s+(?:\"([^\"\n]{4,400})\"|(\S{4,400}))([^\n&|]{0,800})")
-PS_SET = _r(r"\b(?:new-itemproperty|set-itemproperty|sp)\b([^\n|;]{4,800})")
+REG_ADD = _r(r"\breg(?:\.exe)?\"?\s+add\s+(?:\"([^\"\n]{4,400})\"|(\S{4,400}))((?:\"(?:\\\"|[^\"\n]){0,600}\"|[^\n&|\"]){0,800})")
+PS_SET = _r(r"\b(?:new-itemproperty|set-itemproperty|sp)\b((?:\"[^\"\n]{0,600}\"|'[^'\n]{0,600}'|[^\n|;\"']){4,800})")
 WSH_SET = _r(r"\.regwrite\s*\(?\s*\"([^\"\n]{4,400})\"\s*,\s*\"?([^\"\n,)]{0,400})")
 SHORT = {"hklm": "HKEY_LOCAL_MACHINE", "hkcu": "HKEY_CURRENT_USER", "hkcr": "HKEY_CLASSES_ROOT", "hku": "HKEY_USERS"}
 
@@ -64,6 +64,7 @@ def _opt(text, name):
 
 def _key(k):
     k = re.sub(r"^(?:microsoft\.powershell\.core\\)?registry::", "", k.strip().strip("\"'"), flags=re.I).replace("/", "\\")
+    k = re.sub(r"\\{2,}", r"\\", k)
     m = re.match(r"(hklm|hkcu|hkcr|hku)(?::\\*|\\+)", k, re.I)
     return SHORT[m.group(1).lower()] + "\\" + k[m.end():] if m else k
 
@@ -94,11 +95,11 @@ def registry(cmd):
         path = path or (free.pop(0) if free else "")
         name = name if name is not None else (free.pop(0) if free else "")
         value = value if value is not None else (free.pop(0) if free else "")
-        if re.match(r"hk\w\w|registry::|microsoft\.powershell", path, re.I):
+        if re.match(r"hk(?:lm|cu|cr|u|ey_)|registry::|microsoft\.powershell", path, re.I):
             out.append((_key(path), name, value))
     for m in list(WSH_SET.finditer(cmd))[:20]:
         key, _, name = _key(m.group(1)).rpartition("\\")
-        out.append((key, name, m.group(2)))
+        out.append((key, name, m.group(2).replace("\\\\", "\\")))
     return out
 
 
@@ -113,7 +114,7 @@ REG = [(_r(k), _r(v), d, c) for k, v, d, c in (
     (r"\\currentversion\\windows$", r"^(?:appinit_dlls|load|run)$", r"\S", "LOGON"),
     (r"\\session manager\\appcertdlls$", r".", r"\S", "LOGON"),
     (r"\\session manager$", r"^bootexecute$", r"^(?!autocheck autochk (?:/q )?\*\s*$)\S", "LOGON"),
-    (r"^(?:hkey_current_user|.*\\users?\\.*)\\?environment$", r"^userinitmprlogonscript$", r"\S", "LOGON"),
+    (r"^(?:hkey_current_user|hkey_users\\.*|.*\\users?\\.*)\\?environment$", r"^userinitmprlogonscript$", r"\S", "LOGON"),
     (r"\\microsoft\\command processor$", r"^autorun$", r"\S", "LOGON"),
     (r"\\control\\lsa(?:\\osconfig)?$", r"^(?:security|authentication|notification) packages$", None, "LOGON"),
     (r"\\control\\print\\(?:monitors|environments)\\", r"^driver$", r"^(?!(?:localspl|tcpmon|usbmon|appmon|wsdmon|fxsmon)\w*\.dll$)\S", "LOGON"),
