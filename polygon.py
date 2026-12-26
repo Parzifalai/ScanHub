@@ -199,14 +199,21 @@ def _full(stopped):
     """Полную клетку пробуем один раз и на программе самой Windows. По незнакомому файлу так решать нельзя:
     он мог бы притвориться сбоем, чтобы его перезапустили в клетке попроще."""
     if _cage["full"] is None:
-        try:
-            rep = _run(os.path.join(os.environ.get("SystemRoot", "C:\\Windows"), "System32", "hostname.exe"), "hostname.exe", "exe", 20, stopped, False,
-                       lambda s: None, "", ["NtUserDoInitMessagePumpHook", "NtUserDoUninitMessagePumpHook"], (), True)[0]
-        except OSError:
-            rep = {}
-        if stopped():
-            return True
-        _cage["full"] = bool(rep.get("calls")) and box.last["container"]
+        ok = False
+        with box.alone():
+            for _ in range(2):                             # одна случайная осечка — ещё не повод брать клетку попроще
+                try:
+                    rep = _run(os.path.join(os.environ.get("SystemRoot", "C:\\Windows"), "System32", "hostname.exe"), "hostname.exe", "exe", 20, stopped, False,
+                               lambda s: None, "", ["NtUserDoInitMessagePumpHook", "NtUserDoUninitMessagePumpHook"], (), True)[0]
+                except OSError:
+                    rep = {}
+                if stopped():
+                    return True
+                ok = bool(rep.get("calls")) and box.last["container"]
+                if ok:
+                    break
+                box.again()
+        _cage["full"] = ok
     return _cage["full"]
 
 

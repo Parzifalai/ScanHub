@@ -5,6 +5,7 @@
 AppContainer: документы и пароли хозяина ПК ему не прочитать, в интернет не выйти.
 Прав администратора не требует.
 """
+import contextlib
 import ctypes
 import os
 import subprocess
@@ -112,6 +113,12 @@ def forget():
 _open, _shut = set(), set()
 
 
+def again():
+    """Забыть, что уже открыто: следующая попытка выдаст права заново."""
+    _open.clear()
+    _shut.clear()
+
+
 def let(path, write=False):
     """Пустить клетку в папку или файл: иначе она не видит вообще ничего, кроме системных библиотек."""
     if path in _open:
@@ -167,7 +174,11 @@ def _spawn(tok, args, cmd, block, cwd, pi, reads):
         sid, old = _sid(), ctypes.c_void_p()
         make = ctypes.WinDLL("userenv").CreateAppContainerProfile
         make.argtypes, make.restype = [w.LPCWSTR] * 3 + [ctypes.c_void_p, w.DWORD, ctypes.POINTER(ctypes.c_void_p)], ctypes.c_uint32
-        if make(CAGE, CAGE, "ScanHub", None, 0, ctypes.byref(old)) not in (0, 0x800700B7):      # второе — «уже есть»
+        for i in range(5):                                 # два первых запуска сразу мешают друг другу
+            if make(CAGE, CAGE, "ScanHub", None, 0, ctypes.byref(old)) in (0, 0x800700B7):      # второе — «уже есть»
+                break
+            time.sleep(0.2)
+        else:
             return False
         size = ctypes.c_size_t()
         k32.InitializeProcThreadAttributeList(None, 1, 0, ctypes.byref(size))
@@ -190,6 +201,22 @@ def _spawn(tok, args, cmd, block, cwd, pi, reads):
         if sid:
             adv.FreeSid.argtypes = [ctypes.c_void_p]
             adv.FreeSid(sid)
+
+
+@contextlib.contextmanager
+def alone(wait=90):
+    """Один процесс ScanHub за раз: клетку заводят и права на папки меняют по очереди."""
+    k32.CreateMutexW.restype, k32.CreateMutexW.argtypes = w.HANDLE, [ctypes.c_void_p, w.BOOL, w.LPCWSTR]
+    k32.ReleaseMutex.argtypes = [w.HANDLE]
+    h = k32.CreateMutexW(None, False, "Local\\ScanHub.Polygon.Cage")
+    got = h and k32.WaitForSingleObject(h, wait * 1000) in (0, 0x80)      # 0x80 — прежний хозяин закрылся
+    try:
+        yield
+    finally:
+        if got:
+            k32.ReleaseMutex(h)
+        if h:
+            k32.CloseHandle(h)
 
 
 last = {"container": False}                                # каким способом запустили в последний раз: для проверки
