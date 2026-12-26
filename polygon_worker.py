@@ -2025,12 +2025,10 @@ class Watch:
 
         def send(p, _):
             n = p[4] & 0xFFFFFFFF
-            if not self.exists(host.get("h", "")):
-                return fail(12007)
-            if n:
+            if n:                                          # попытка считается, даже если сервер вора не отвечает
                 self.note("net_send", n)
                 self.leaving(self.mem(p[3], min(n, 1 << 20)))
-            return 1
+            return 1 if self.exists(host.get("h", "")) else fail(12007)
         hook("HttpSendRequestW HttpSendRequestA", [P] * 5, send)
         hook("InternetReadFile", [P] * 4, read)
         hook("InternetQueryDataAvailable", [P] * 4, avail)
