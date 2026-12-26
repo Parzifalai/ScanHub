@@ -1243,7 +1243,7 @@ def tidy(days=30):
         for e in list(os.scandir(LOGS)) + list(os.scandir(DATA)):
             m, old = re.fullmatch(r"([0-9a-f]{10})\.log", e.name), now - e.stat(follow_symlinks=False).st_mtime
             if e.is_file(follow_symlinks=False) and (m and m[1] not in keep and old > days * 86400
-                                                     or re.fullmatch(r"elev_[0-9a-f]{32}\.(?:out\.json|started|progress)", e.name) and old > 86400):
+                                                     or re.fullmatch(r"elev_[0-9a-f]{32}\.(?:out\.json|started|progress)|fps_live\.csv", e.name) and old > 86400):
                 os.remove(e.path)
                 n += 1
         return n
@@ -4019,6 +4019,7 @@ def self_traces():
         {"id": "memclean", "title": "Полная очистка памяти — задача планировщика и скрипт", "found": bool(system and system.memclean_installed()), "admin": True},
         {"id": "hosts", "title": "Блокировка майнинг-сайтов в файле hosts", "found": bool(hosts.get("enabled")), "admin": True},
         {"id": "polygon", "title": "Запись о клетке Полигона в Windows", "found": polygon.box.known(), "admin": False},
+        {"id": "toast", "title": "Имя ScanHub в уведомлениях Windows", "found": bool(system and system.toast_name(None)), "admin": False},
         {"id": "pf", "title": "Папки ScanHub в Program Files и ProgramData",
          "found": bool(pf_dir and os.path.isdir(pf_dir)) or os.path.isdir(os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "ScanHub")), "admin": True},
     ]
@@ -4037,6 +4038,9 @@ def uninstall_self(delete_folder):
     if "links" in found:
         system.ps(LINKS_DEL_PS, env={"SH_ARGS": json.dumps({"root": ROOT})}, timeout=60)
         done.append("links")
+    if "toast" in found:
+        system.toast_name(False)
+        done.append("toast")
     if "polygon" in found:
         polygon.box.forget()
         done.append("polygon")
