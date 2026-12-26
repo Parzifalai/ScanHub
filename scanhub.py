@@ -10,7 +10,7 @@ VERSION = "2.6.0"
 # репозиторий на GitHub (владелец/имя), где выходят новые версии ScanHub; пусто — проверка обновлений ScanHub выключена
 UPDATE_REPO = "Parzifalai/ScanHub"
 # встроенный Python этой версии ScanHub: номер и SHA-256 архива с python.org. Его ставит обновление, а сборка архива сверяет с ним свой
-PY_EMBED = ("3.14.10", "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159")
+PY_EMBED = ("3.14.11", "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964")
 
 def windows_lang():
     """Язык интерфейса Windows: «ru» для русской, «en» для остальных (первый запуск ScanHub — на языке системы)."""

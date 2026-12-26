@@ -1,12 +1,13 @@
 """Портативный ScanHub: распаковал и запустил, Python ставить не нужно.
 
-Внутри архива — папка ScanHub с python\\ (официальная портативная сборка Python с python.org той же версии,
-что и у разработчика) + пакеты из requirements.txt + tkinter (окно выбора файла) из установленного Python.
+Внутри архива — папка ScanHub с python\\ (официальная портативная сборка Python с python.org,
+версия записана в scanhub.py) + пакеты из requirements.txt + tkinter (окно выбора файла) из установленного Python.
 Результат: ..\\ScanHub-release\\ScanHub-<версия>-portable.zip
 """
 import glob
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -18,7 +19,8 @@ SRC = ROOT_DIR
 OUT = os.path.join(os.path.dirname(ROOT_DIR), "ScanHub-release")
 CACHE = os.path.join(OUT, "cache")
 BUILD = os.path.join(OUT, "build")
-PYVER = "%d.%d.%d" % sys.version_info[:3]
+_code = open(os.path.join(SRC, "scanhub.py"), encoding="utf-8").read()
+PYVER, PYSHA = re.search(r'^PY_EMBED = \("(3\.\d+\.\d+)", "([0-9a-f]{64})"\)', _code, re.M).groups()      # версия архива записана в ScanHub, а не взята с этого ПК
 PYTAG = "python%d%d" % sys.version_info[:2]
 BASE = sys.base_prefix
 VERSION = next(l.split('"')[1] for l in open(os.path.join(SRC, "scanhub.py"), encoding="utf-8") if l.startswith("VERSION = "))
@@ -31,6 +33,8 @@ def step(t):
 
 
 def main():
+    if PYVER.split(".")[:2] != [str(x) for x in sys.version_info[:2]]:
+        sys.exit(f"Для сборки нужен Python {PYVER.rsplit('.', 1)[0]}")
     os.makedirs(CACHE, exist_ok=True)
     emb = os.path.join(CACHE, f"python-{PYVER}-embed-amd64.zip")
     if not os.path.exists(emb):
@@ -39,10 +43,9 @@ def main():
         urllib.request.urlretrieve(url, emb + ".part")
         os.replace(emb + ".part", emb)
     with open(emb, "rb") as f:
-        have = (PYVER, hashlib.file_digest(f, "sha256").hexdigest())
-    code = open(os.path.join(SRC, "scanhub.py"), encoding="utf-8").read()
-    if f'PY_EMBED = ("{have[0]}", "{have[1]}")' not in code:      # по этой строке обновление ставит людям новый Python
-        sys.exit(f"В scanhub.py записан другой Python. Нужно: PY_EMBED = {have}")
+        have = hashlib.file_digest(f, "sha256").hexdigest()
+    if have != PYSHA:                                  # по этой строке обновление ставит людям новый Python
+        sys.exit(f"Отпечаток Python {PYVER} не совпал с записанным в scanhub.py: {have}")
     shutil.rmtree(BUILD, ignore_errors=True)
     app = os.path.join(BUILD, "ScanHub")
     py = os.path.join(app, "python")
