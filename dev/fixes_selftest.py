@@ -526,6 +526,7 @@ def t_send_missing():
             return 200, {"scan_results": {"progress_percentage": 100, "total_avs": 2, "scan_details": {"A": {"scan_result_i": 0}, "B": {"scan_result_i": 0}}}}
         return 404, {}
     services.request, services.nap = fake, lambda *a: None
+    services._speed.update(bps=0, at=0)
     try:
         with tempfile.TemporaryDirectory() as d:
             exe, doc = os.path.join(d, "a.exe"), os.path.join(d, "b.docx")
@@ -544,8 +545,49 @@ def t_send_missing():
             check("папка сама не отправляется", go(d, True)[1] == 0)
             r = go(exe, True, False)
             check("отправка не удалась: «нет в базе», а не ошибка", r[0] == "unknown" and r[2][0].get("send_error"), r)
+            services._speed.update(bps=0.001, at=time.time())
+            r = go(exe, True)
+            check("медленный интернет: остальным сервисам не шлём и объясняем", r[:2] == ("unknown", 0) and "медленный" in r[2][0].get("send_error", ""), r)
+            services._speed.update(bps=0, at=0)
     finally:
         services.request, services.nap = real, nap
+
+
+def t_body():
+    """Файл отправляется кусками: ничего не теряется, повтор начинается с начала, «Остановить» работает."""
+    with tempfile.TemporaryDirectory() as d:
+        p, stop = os.path.join(d, "a.bin"), []
+        raw = os.urandom(100_000)
+        with open(p, "wb") as f:
+            f.write(raw)
+        b, _ = services.multipart({"x": "1"}, "file", p, lambda: bool(stop))
+        one = b"".join(iter(lambda: b.read(8192), b""))
+        b.rewind()
+        check("отправка кусками: тело целое, длина верная, повтор тот же", raw in one and len(one) == len(b) and one == b"".join(iter(lambda: b.read(), b"")))
+        b.rewind()
+        stop.append(1)
+        try:
+            b.read(10)
+            check("отправка: «Остановить» прерывает", False)
+        except services.ServiceError:
+            check("отправка: «Остановить» прерывает", True)
+        b.close()
+
+
+def t_atom():
+    """Atomdrift обновился — модели и правила проверяются сразу, а не через сутки."""
+    import atomtraits as a
+    keep = a.STAMP, a.local
+    with tempfile.TemporaryDirectory() as d:
+        a.STAMP, a.local = os.path.join(d, "s"), lambda: {"commit": "x"}
+        try:
+            v = r"C:\x\atomscan\v%s\atomscan.exe"
+            a._touch(a.STAMP, v % "3.4.1")
+            check("Atomdrift: та же версия — ждём сутки, новая — обновляем сразу", not a.due(v % "3.4.1") and a.due(v % "3.4.2"))
+        finally:
+            a.STAMP, a.local = keep
+    man = {"latest": "new", "stable": {"3.3.0": "old"}, "artifacts": {"new": {}, "old": {}}}
+    check("Atomdrift 3: правила берутся свежие, а не от чужого номера", a.pick_rules(man, v % "3.4.2")[0] == "new")
 
 
 if __name__ == "__main__":

@@ -46,6 +46,11 @@ A = {
     "HIDDEN_RUN": (40, "core", "load", "выложила программу во временную папку и запустила её", "T1204"),
     "LINK_RUN": (45, "core", "load", "ярлык тайком запускает команду, а не открывает файл", "T1204"),
     "MACRO_RUN": (50, "core", "load", "макрос в документе сам запускает команды, как только его откроют", "T1204"),
+    "APK_BANKER": (50, "core", "spy", "может нажимать на экране вместо тебя и читать SMS: так работают вирусы, которые крадут деньги", "T1417"),
+    "APK_DROP": (45, "core", "load", "внутри спрятано второе приложение, и оно просит права его установить", "T1407"),
+    "APK_OVERLAY": (45, "core", "load", "может рисовать поверх других приложений, нажимать на экране и ставить программы", "T1417"),
+    "APK_ADMIN": (45, "core", "defense", "просит права администратора телефона и доступ к SMS: такое приложение трудно удалить", "T1629"),
+    "APK_HIDDEN": (40, "core", "masq", "у приложения нет значка, а доступ оно просит опасный", "T1628"),
     "TEMPLATE": (40, "core", "load", "документ при открытии подгружает шаблон из интернета", "T1221"),
     "KEYLOG": (45, "core", "spy", "следит за нажатиями клавиш и что-то отправляет в интернет", "T1056"),
     "DRIVER": (40, "core", "defense", "пыталась загрузить драйвер в ядро Windows", "T1068"),
@@ -110,6 +115,7 @@ class Case:
         self.runs, self.net, self.notes = [], [], []
         self.entry = {}                                    # с какой функции ярлык запускает библиотеку
         self.loose = set()                                 # программы, рядом с которыми лежит неподписанная библиотека
+        self.android = False                               # приложение для телефона: смотрели устройство, но не запускали
         self.auto, self.macro = False, ""                  # макросы: что запускается само и что запускает команды (бывают в разных частях документа)
 
     def add(self, code, why=""):
@@ -163,7 +169,7 @@ def kind_of(path):
         return "zip", "установщик MSI" if low.endswith((".msi", ".msp")) else "документ старого вида"
     if iso or head[:4] in (b"PK\3\4", b"Rar!", b"MSCF") or head[:6] == b"7z\xbc\xaf\x27\x1c" or head[257:262] == b"ustar" \
             or head[:2] == b"\x1f\x8b" and low.endswith((".gz", ".tgz")):
-        return "zip", "образ диска" if iso else "архив или документ"
+        return "zip", "образ диска" if iso else "приложение Android" if low.endswith((".apk", ".xapk", ".apks", ".apkm")) else "архив или документ"
     if path.lower().endswith(SCRIPTS):
         return "script", "скрипт"
     return "other", "не программа"
@@ -685,6 +691,41 @@ def judge_registry(case, key, val, data):
 
 # ------------------------------------------------------------------ вывод
 
+PERMS = {"READ_SMS": "читать SMS", "RECEIVE_SMS": "получать SMS", "SEND_SMS": "отправлять SMS", "READ_CALL_LOG": "журнал звонков",
+         "READ_CONTACTS": "контакты", "RECORD_AUDIO": "микрофон", "CAMERA": "камера", "ACCESS_FINE_LOCATION": "точное местоположение",
+         "ACCESS_BACKGROUND_LOCATION": "местоположение в фоне", "MANAGE_EXTERNAL_STORAGE": "все файлы", "SYSTEM_ALERT_WINDOW": "окна поверх других приложений",
+         "REQUEST_INSTALL_PACKAGES": "установка других приложений", "QUERY_ALL_PACKAGES": "список всех приложений"}
+
+
+def android(case, r, emit):
+    """Что говорит о приложении его паспорт. Запустить его здесь негде: полигон — это Windows."""
+    case.android = True
+    short = {str(p).rsplit(".", 1)[-1] for p in r.get("perms", []) if str(p).startswith("android.permission.")}
+    guard = {str(p).rsplit(".", 1)[-1] for p in r.get("guards", [])}
+    emit("Это приложение для Android. Полигон запускает только программы Windows, поэтому его не запускаю, а разбираю, как оно устроено.")
+    emit(f"Имя: {r.get('pkg') or 'не указано'}")
+    ask = [t for p, t in PERMS.items() if p in short]
+    a11y, admin = "BIND_ACCESSIBILITY_SERVICE" in guard, "BIND_DEVICE_ADMIN" in guard
+    ask += ["управление экраном (специальные возможности)"] * a11y + ["чтение чужих уведомлений"] * ("BIND_NOTIFICATION_LISTENER_SERVICE" in guard) \
+        + ["права администратора телефона"] * admin
+    emit("Может попросить: " + (", ".join(ask) if ask else "ничего опасного"))
+    emit("Подпись разработчика есть, но чья она, сказать нельзя: в Android её делает сам автор." if r.get("signed") else
+         "Подписи разработчика нет: телефон такое приложение не установит.")
+    if r.get("debug"):
+        emit("Это отладочная сборка: для своего приложения нормально, а чужое в таком виде ставить не стоит.")
+    sms = short & {"READ_SMS", "RECEIVE_SMS"}
+    if a11y and sms:
+        case.add("APK_BANKER")
+    if a11y and {"SYSTEM_ALERT_WINDOW", "REQUEST_INSTALL_PACKAGES"} <= short:
+        case.add("APK_OVERLAY")
+    if admin and sms:
+        case.add("APK_ADMIN")
+    if r.get("inner") and "REQUEST_INSTALL_PACKAGES" in short:
+        case.add("APK_DROP", ", ".join(map(str, r["inner"][:3])))
+    if not r.get("icon") and (a11y or sms):
+        case.add("APK_HIDDEN")
+
+
 def conclude(case, cov, emit, sec):
     level, score = case.verdict()
     order = {"decisive": 0, "core": 1, "mod": 2, "neg": 3}
@@ -706,7 +747,7 @@ def conclude(case, cov, emit, sec):
         out = 5, ["unknown", "Не удалось проверить"]
         emit("\nНа поддельном ПК файл не заработал, поэтому о нём ничего не известно. Проверь его другими сканерами.")
     else:
-        out = 0, ["clean", "Плохого не увидел"]
+        out = 0, ["clean", "Плохого не увидел (не запускал)" if case.android and not case.runs else "Плохого не увидел"]
         emit("\nПлохого не увидел, но посмотрел не всё. Это не значит, что файл безопасен." if set(cov) != {"full"} else
              "\nПлохого не увидел. Это не обещание, что файл безопасен: хитрый вирус может понять, что за ним смотрят, и притихнуть.")
     return *out, {"acts": rows, "net": case.net, "runs": case.runs[:20], "coverage": cov, "score": score, "sec": round(sec, 1), "notes": case.notes}

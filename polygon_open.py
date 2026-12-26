@@ -12,10 +12,11 @@ import re
 import struct
 import sys
 import tempfile
+import zipfile
 
 PASS = ("infected", "1234", "12345", "123", "password", "virus", "malware", "123456", "2024", "2025", "2026")
 RUN = (".lnk", ".ps1", ".psm1", ".bat", ".cmd", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".hta", ".exe", ".scr", ".com", ".msi")
-PACK = (".zip", ".7z", ".rar", ".iso", ".img", ".cab", ".tar", ".tgz", ".gz")
+PACK = (".apk", ".xapk", ".apks", ".apkm", ".zip", ".7z", ".rar", ".iso", ".img", ".cab", ".tar", ".tgz", ".gz")
 DOCS = (".docm", ".xlsm", ".pptm", ".dotm", ".xlam", ".doc", ".xls", ".docx", ".rtf")
 SIDE = (".dll", ".config", ".manifest", ".json")
 MAX_ONE, MAX_ALL, MAX_ITEMS, MAX_KEEP = 300 << 20, 700 << 20, 20000, 300
@@ -24,6 +25,7 @@ MAX_ONE, MAX_ALL, MAX_ITEMS, MAX_KEEP = 300 << 20, 700 << 20, 20000, 300
 class Out:
     def __init__(self, folder):
         self.dir, self.files, self.commands, self.notes, self.left, self.names = folder, [], [], [], MAX_ALL, set()
+        self.apk = None
 
     def save(self, name, data):
         """Имя из архива — чужое: оставляем только последнюю часть и безопасные знаки."""
@@ -46,7 +48,7 @@ class Out:
 
     def index(self):
         with open(os.path.join(self.dir, "~index.json"), "w", encoding="utf-8") as f:
-            json.dump({"files": self.files, "commands": self.commands[:50], "notes": self.notes}, f)
+            json.dump({"files": self.files, "commands": self.commands[:50], "notes": self.notes, "apk": self.apk}, f)
 
     def note(self, code):
         if code not in self.notes:
@@ -430,6 +432,94 @@ def frozen(path, out):
             out.save("modules.bin", b"\n".join(mods))
 
 
+# ------------------------------------------------------------------ приложения Android
+
+ATTR = {0x01010003: "name", 0x01010006: "permission", 0x0101000F: "debuggable", 0x01010270: "target"}
+
+
+def axml(b):
+    """Двоичный AndroidManifest.xml → [(тег, {свойство: значение})]"""
+    if b[:2] != b"\3\0":
+        raise ValueError("не AXML")
+    strs, ids, out, at = [], [], [], 8
+    while at + 8 <= len(b):
+        kind, _, size = struct.unpack_from("<HHI", b, at)
+        if size < 8 or at + size > len(b):
+            break
+        if kind == 1 and not strs:                         # таблица строк
+            n, _, flags, start = struct.unpack_from("<4I", b, at + 8)
+            for i in range(min(n, 50000)):
+                p = at + start + struct.unpack_from("<I", b, at + 28 + 4 * i)[0]
+                if flags & 0x100:                          # UTF-8: сначала длина в знаках, потом в байтах
+                    p += 2 if b[p] & 0x80 else 1
+                    ln, p = ((b[p] & 0x7F) << 8 | b[p + 1], p + 2) if b[p] & 0x80 else (b[p], p + 1)
+                    strs.append(b[p:p + ln].decode("utf-8", "replace"))
+                else:
+                    ln = struct.unpack_from("<H", b, p)[0]
+                    ln, p = ((ln & 0x7FFF) << 16 | struct.unpack_from("<H", b, p + 2)[0], p + 4) if ln & 0x8000 else (ln, p + 2)
+                    strs.append(b[p:p + 2 * ln].decode("utf-16-le", "replace"))
+        elif kind == 0x180:                                # номера стандартных свойств: имена могли стереть
+            ids = struct.unpack_from(f"<{(size - 8) // 4}I", b, at + 8)
+        elif kind == 0x102 and len(out) < 20000:           # начало тега
+            tag = struct.unpack_from("<I", b, at + 20)[0]
+            first, step, cnt = struct.unpack_from("<3H", b, at + 24)
+            got = {}
+            for i in range(cnt):
+                _, name, raw, _, _, typ, val = struct.unpack_from("<IIIHBBI", b, at + 16 + first + step * i)
+                key = ATTR.get(ids[name]) if name < len(ids) else None
+                key = key or (strs[name] if name < len(strs) else "")
+                got[key] = strs[val] if typ == 3 and val < len(strs) else strs[raw] if raw < len(strs) else val
+            out.append((strs[tag] if tag < len(strs) else "", got))
+        at += size
+    return out
+
+
+def apk(z, path, out):
+    """Приложение Android: запускать его негде, поэтому читаем, что оно просит и что прячет."""
+    r = {"pkg": "", "perms": [], "guards": [], "actions": [], "icon": False, "debug": False, "target": 0, "inner": [], "signed": False}
+    names = z.namelist()[:MAX_ITEMS]
+    with z.open("AndroidManifest.xml") as f:
+        tags = axml(f.read(16 << 20))
+    for tag, a in tags:
+        name = str(a.get("name", ""))[:200]
+        if tag == "manifest":
+            r["pkg"] = str(a.get("package", ""))[:200]
+        elif tag.startswith("uses-permission"):
+            r["perms"].append(name)
+        elif tag == "uses-sdk":
+            r["target"] = a.get("target") if isinstance(a.get("target"), int) else 0
+        elif tag == "application":
+            r["debug"] = bool(a.get("debuggable"))
+        elif tag in ("service", "receiver") and a.get("permission"):
+            r["guards"].append(str(a["permission"])[:200])
+        elif tag == "action":
+            r["actions"].append(name)
+        elif tag == "category" and name in ("android.intent.category.LAUNCHER", "android.intent.category.LEANBACK_LAUNCHER"):
+            r["icon"] = True
+    if not r["pkg"]:                                       # паспорт нарочно испорчен или разобран не весь: молчать об этом нельзя
+        raise ValueError("паспорт приложения не читается")
+    for k in ("perms", "guards", "actions"):
+        r[k] = sorted(set(r[k]))[:300]
+    for n in names:                                        # второе приложение или код, спрятанные среди картинок
+        main = re.fullmatch(r"classes\d*\.dex", n)
+        if not main and (n.startswith(("assets/", "res/")) or "/" not in n) and len(r["inner"]) < 20:
+            try:
+                with z.open(n) as f:
+                    head = f.read(4)
+                    if head == b"dex\n" or head == b"PK\3\4" and n.lower().endswith(".apk"):
+                        r["inner"].append(n[:200])
+            except Exception:
+                out.note("broken")
+        if main:
+            with z.open(n) as f:
+                out.save(n, f.read(64 << 20))
+    r["signed"] = any(re.fullmatch(r"META-INF/[^/]+\.(RSA|DSA|EC)", n, re.I) for n in names)
+    with open(path, "rb") as f:                            # подпись новых версий лежит перед оглавлением архива
+        f.seek(max(0, z.start_dir - 16))
+        r["signed"] = r["signed"] or f.read(16) == b"APK Sig Block 42"
+    out.apk = r
+
+
 def main(job):
     with open(job, encoding="utf-8") as f:
         j = json.load(f)
@@ -448,7 +538,16 @@ def main(job):
                 else:
                     macros(head + f.read(100 << 20), out)
             else:
-                archive(j["file"], out)
+                z = None
+                if head[:4] == b"PK\3\4":
+                    try:
+                        z = zipfile.ZipFile(j["file"])
+                    except (zipfile.BadZipFile, OSError):
+                        pass
+                if z and "AndroidManifest.xml" in z.NameToInfo and any(n.endswith(".dex") and "/" not in n for n in z.NameToInfo):
+                    apk(z, j["file"], out)
+                else:
+                    archive(j["file"], out)
     except Exception as e:
         out.note("broken")
         out.notes.append("!" + type(e).__name__ + ": " + str(e)[:200])

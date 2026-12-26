@@ -901,13 +901,12 @@ def start_job(tid, mode_id, target, batch=None):
                 mm = re.match(r"^\[(\d+)/(\d+)\]", line)
                 if mm:
                     job["progress"] = f"файл {mm.group(1)} из {mm.group(2)}"
-                elif line.startswith("Загружаю "):
-                    job["progress"] = "в базе нет, отправил файл и жду ответа"
             try:
                 code, v = services.run(m["source"]["service"], mode["action"], config().get(m["source"].get("key") or "", ""),
                                        target, emit, lambda: job.get("stop"),
                                        limit=config()["vt_files" if m["source"]["service"] == "virustotal" else "fs_files"],
-                                       details=job.setdefault("details", []), send_missing=bool(batch) and bool(config().get("send_missing")))
+                                       details=job.setdefault("details", []), send_missing=bool(batch) and bool(config().get("send_missing")),
+                                       progress=lambda t: job.update(progress=t))
             except Exception as e:
                 job["lines"].append(f"[ScanHub] ошибка: {e}")
                 code, v = 3, ["error", "Ошибка"]

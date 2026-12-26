@@ -887,6 +887,9 @@ def signature_check(target, emit, details=None):
             if root.count(os.sep) - target.count(os.sep) >= 2 or len(files) > 200:
                 dirs[:] = []
         files = sorted(files, key=lambda p: (not p.lower().endswith(".exe"), p))[:40]
+    if files == [target] and target.lower().endswith((".apk", ".xapk", ".apks", ".apkm")):
+        emit("Это приложение для Android: подпись Windows к нему не относится.")
+        return 5, ["unknown", "Приложение Android, подпись Windows не нужна"]
     if not files:
         emit("Исполняемых файлов нет.")
         return 0, ["clean", "Нечего проверять"]

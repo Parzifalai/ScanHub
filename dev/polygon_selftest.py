@@ -631,6 +631,23 @@ t("stream", function () { var x = new ActiveXObject("ADODB.Stream"); x.Type = 2;
 """, ".bat": "@echo hello=%USERNAME%\r\n"}
 
 
+def android_tests():
+    """Приложения Android: судим по устройству, без запуска."""
+    a = "android.permission."
+
+    def go(**k):
+        c, L = J.Case(), []
+        J.android(c, {"pkg": "x.y", "perms": [], "guards": [], "actions": [], "icon": True, "inner": [], "signed": True, **k}, L.append)
+        return c, J.conclude(c, ["static"], L.append, 1)[1]
+    check("APK: обычное приложение", go(perms=[a + "CAMERA", a + "READ_CONTACTS", a + "INTERNET"])[1] == ["clean", "Плохого не увидел (не запускал)"])
+    check("APK: читалка SMS без управления экраном не вирус", go(perms=[a + "READ_SMS", a + "RECEIVE_SMS"])[1][0] == "clean")
+    check("APK: специальные возможности сами по себе не вирус", go(guards=[a + "BIND_ACCESSIBILITY_SERVICE"])[1][0] == "clean")
+    check("APK: управление экраном и SMS", "APK_BANKER" in go(guards=[a + "BIND_ACCESSIBILITY_SERVICE"], perms=[a + "RECEIVE_SMS"])[0].acts)
+    check("APK: то же и без значка — опасно", go(guards=[a + "BIND_ACCESSIBILITY_SERVICE"], perms=[a + "RECEIVE_SMS"], icon=False)[1][0] == "threat")
+    check("APK: спрятанное приложение без права установки не считается", not go(inner=["assets/a.dex"])[0].acts)
+    check("APK: спрятанное приложение и право установки", go(inner=["assets/a.apk"], perms=[a + "REQUEST_INSTALL_PACKAGES"])[1][0] == "suspicious")
+
+
 def deep_step():
     """Шаг «Полигон» глубокой проверки: выбор файлов и вердикты (сам движок и подписи подменены)."""
     import deepscan
@@ -772,6 +789,7 @@ if __name__ == "__main__":
     box_tests()
     pc_tests()
     deep_step()
+    android_tests()
     if P.installed() and not P.why_not():
         small_tests()
     if "--sims" in sys.argv:

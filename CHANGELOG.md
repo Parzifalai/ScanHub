@@ -17,6 +17,9 @@ The text of the newest version's section goes into the GitHub release descriptio
 - Test Range no longer silently drops out of a check: if the emulator hasn't been downloaded yet, it downloads it (~8 MB) during the first check.
 - New setting “Send a program for scanning if it isn't in the databases”: the file goes to VirusTotal, Filescan and MetaDefender. Off by default. Documents and archives are never sent automatically.
 - You can now upload a file to MetaDefender, and files over 32 MB (up to 200 MB) to VirusTotal.
+- Large files are sent on slow connections too: you see the percentage, and files go one at a time. If sending would take too long, the file goes only to VirusTotal.
+- Test Range examines Android apps (APK): what they ask for, whether a second app is hidden inside, and whether there is known virus code. The apps aren't run.
+- Atomdrift 3 works again: ScanHub installs the models that match the scanner version itself.
 
 ## 2.6.0
 

@@ -4,7 +4,8 @@ Atomdrift сам обновляет правила раз в сутки: ска�
 там ~6 000 файлов для его собственных тестов, из них ~1 400 настоящих образцов вредоносов (DOS-вирусы, веб-шеллы,
 кейлоггеры). Defender и Malwarebytes находят их и поднимают тревогу «Virus:DOS/…». Поэтому ScanHub обновляет правила
 сам: сверяет SHA-256 архива с манифестом, распаковывает его из памяти и пропускает testdata, а Atomdrift запускает
-только с --no-update. Модели ИИ (без образцов) обновляет сам Atomdrift: update-rules --models-only.
+только с --no-update. Модели ИИ (без образцов) до версии 3 обновлял сам Atomdrift (update-rules --models-only). В третьей
+этой команды нет, а старые модели ей не подходят («cut_space is None…»), поэтому модели тоже ставим сами: см. models().
 """
 import hashlib
 import io
@@ -41,6 +42,9 @@ ROOT = os.path.join(os.environ.get("APPDATA") or os.path.expanduser(r"~\AppData\
 TRAITS = os.path.join(ROOT, "traits")
 MARK = ".cleave-rules.toml"
 STAMP = os.path.join(ROOT, ".scanhub-checked")
+SCAN_BASE = "https://updates.atomdrift.org/scan/"
+MODELS = os.path.join(os.path.dirname(ROOT), "scan", "models", "azoth")
+MODELS_MARK = ".scan-models.toml"
 FLAGGED = os.path.join(ROOT, ".scanhub-flagged.txt")
 STALE = 24 * 3600
 NO_WINDOW = 0x08000000
@@ -85,14 +89,67 @@ def _get(url, timeout):
     return urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout).read()
 
 
-def _touch(path):
+def _touch(path, exe=None):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
-        f.write(time.strftime("%Y-%m-%dT%H:%M:%S"))
+        f.write(time.strftime("%Y-%m-%dT%H:%M:%S") + " " + _tag(exe))
 
 
-def due():
-    return not local() or not os.path.exists(STAMP) or time.time() - os.path.getmtime(STAMP) > STALE
+def _tag(exe):
+    """Версия сканера из пути: …/atomscan/v3.4.2/atomscan.exe → v3.4.2"""
+    m = re.search(r"v\d+\.\d+\.\d+[\w.-]*", exe or "")
+    return m.group(0) if m else ""
+
+
+def due(exe=None):
+    """Пора ли проверить обновления: раз в сутки или сразу, как обновился сам сканер — новой версии нужны свои модели."""
+    if not local() or not os.path.exists(STAMP) or time.time() - os.path.getmtime(STAMP) > STALE:
+        return True
+    try:
+        with open(STAMP, encoding="utf-8") as f:
+            return bool(_tag(exe)) and f.read().partition(" ")[2] != _tag(exe)
+    except OSError:
+        return True
+
+
+def models(emit, exe):
+    """Модели ИИ для третьей версии Atomdrift: ~50 МБ, с проверкой SHA-256. True — поставили новые."""
+    ver = _tag(exe).lstrip("v")
+    man = tomllib.loads(_get(SCAN_BASE + "versions.toml", 30).decode("utf-8"))
+    key = (man.get("stable") or {}).get(ver) or man["latest"]
+    art = man["artifacts"][key]
+    try:
+        with open(os.path.join(MODELS, MODELS_MARK), "rb") as f:
+            if str(tomllib.load(f).get("commit", "")).startswith(key):
+                return False
+    except (OSError, ValueError):
+        pass
+    emit(f"[ScanHub] скачиваю модели Atomdrift от {art['date']} (~50 МБ)…")
+    data = _get(SCAN_BASE + art["file"], 900)
+    if hashlib.sha256(data).hexdigest() != art["sha256"]:
+        raise RuntimeError("контрольная сумма моделей Atomdrift не совпала — не устанавливаю")
+    tmp, old = MODELS + ".new", MODELS + ".old"
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp)
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:zst") as tf:
+        for m in tf:
+            if m.isfile() or m.isdir():
+                tf.extract(m, tmp, filter="data")
+    src = f"stable:{ver}" if ver in (man.get("stable") or {}) else "latest"
+    with open(os.path.join(tmp, MODELS_MARK), "w", encoding="utf-8") as f:
+        f.write(f'commit = "{art["commit"]}"\ndate = "{art["date"]}"\nsource = "{src}"\nversion = "{ver}"\n')
+    shutil.rmtree(old, ignore_errors=True)
+    if os.path.isdir(MODELS):
+        os.replace(MODELS, old)
+    try:
+        os.replace(tmp, MODELS)
+    except OSError:
+        if os.path.isdir(old) and not os.path.isdir(MODELS):
+            os.replace(old, MODELS)                           # прежние модели возвращаем на место
+        raise
+    shutil.rmtree(old, ignore_errors=True)
+    emit("[ScanHub] модели Atomdrift обновлены")
+    return True
 
 
 def update(emit=lambda s: None, exe=None, version="", force=False):
@@ -100,9 +157,15 @@ def update(emit=lambda s: None, exe=None, version="", force=False):
     if purge_testdata():
         emit("[ScanHub] убрал образцы вирусов из правил Atomdrift (testdata) — они нужны только для его тестов")
     cur = local()
-    if not force and not due() and cur.get("source") in ("stable", "latest-v2"):
+    if not force and not due(exe) and cur.get("source") in ("stable", "latest-v2"):
         return cur.get("commit")
-    if exe:
+    third = (_ver(exe) or (0,))[0] >= 3
+    if third:
+        try:
+            models(emit, exe)
+        except Exception as e:                                # правила всё равно обновим, а завтра попробуем снова
+            emit(f"[ScanHub] модели Atomdrift не обновились: {e}")
+    elif exe:
         try:                                                  # модели ИИ и фильтры известных файлов — образцов в них нет
             subprocess.run([exe, "update-rules", "--models-only"], capture_output=True, timeout=300,
                            creationflags=NO_WINDOW, env={**os.environ, "NO_COLOR": "1"})
@@ -112,11 +175,11 @@ def update(emit=lambda s: None, exe=None, version="", force=False):
     key, src = pick_rules(man, exe)
     art = man["artifacts"][key]
     if cur.get("commit") == art["commit"] and cur.get("source") == src:
-        _touch(STAMP)
+        _touch(STAMP, exe)
         return cur["commit"]
     if cur.get("commit") == art["commit"]:                    # те же правила, но выбраны по-новому — только пометить
         _rewrite_mark(cur, src)
-        _touch(STAMP)
+        _touch(STAMP, exe)
         return cur["commit"]
     emit(f"[ScanHub] скачиваю правила Atomdrift {key} от {art['date']} (~170 МБ, без образцов вирусов)…")
     data = _get(BASE + art["file"], 900)
@@ -150,7 +213,7 @@ def update(emit=lambda s: None, exe=None, version="", force=False):
             os.replace(old, TRAITS)                           # прежние правила остаются рабочими
         raise
     shutil.rmtree(old, ignore_errors=True)
-    _touch(STAMP)
+    _touch(STAMP, exe)
     emit(f"[ScanHub] правила Atomdrift обновлены: {key}")
     if exe:
         warm(exe)
@@ -179,6 +242,8 @@ def pick_rules(man, exe):
     stable = man.get("stable") or {}
     found = re.search(r"v\d+\.\d+\.\d+", exe or "")
     mine = _ver(found.group(0)) if found else None
+    if mine and mine[0] >= 3:                                 # с третьей версии номера в списке — это номера движка правил, а не сканера
+        return man["latest"], "latest-v2"
     if mine:
         same = [(_ver(k), k) for k in stable if _ver(k) and _ver(k)[0] == mine[0] and _ver(k) <= mine]
         if same:

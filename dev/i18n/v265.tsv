@@ -47,3 +47,47 @@ VirusTotal не принял файл больше 32 МБ	VirusTotal didn't acc
 скачиваю эмулятор (~8 МБ, один раз)	downloading the emulator (~8 MB, once)
 файл больше 200 МБ, такие ScanHub не отправляет	the file is larger than 200 MB, ScanHub doesn't send files that big
 файла нет в базе, отправить не получилось:	the file isn't in the database and couldn't be sent:
+% · в базе нет, отправляю файл	% · not in the database, sending the file
+(~50 МБ)…	(~50 MB)…
+[ScanHub] модели Atomdrift не обновились:	[ScanHub] Atomdrift models weren't updated:
+[ScanHub] модели Atomdrift обновлены	[ScanHub] Atomdrift models updated
+[ScanHub] скачиваю модели Atomdrift от	[ScanHub] downloading Atomdrift models from
+Имя:	Name:
+Код приложения сверил с образцами вирусов, частей:	Compared the app's code with virus samples, parts:
+Может попросить:	It may ask for:
+Плохого не увидел (не запускал)	Saw nothing bad (not run)
+Подписи разработчика нет: телефон такое приложение не установит.	There's no developer signature: a phone won't install this app.
+Подпись разработчика есть, но чья она, сказать нельзя: в Android её делает сам автор.	There is a developer signature, but it can't tell you who made it: on Android the author creates it.
+Приложение Android, подпись Windows не нужна	Android app, no Windows signature needed
+Это отладочная сборка: для своего приложения нормально, а чужое в таком виде ставить не стоит.	This is a debug build: normal for your own app, but don't install someone else's app in this form.
+Это приложение для Android. Полигон запускает только программы Windows, поэтому его не запускаю, а разбираю, как оно устроено.	This is an Android app. Test Range runs only Windows programs, so instead of running it I examine how it's built.
+Это приложение для Android: подпись Windows к нему не относится.	This is an Android app: the Windows signature doesn't apply to it.
+в базе нет, отправлю файл	not in the database, about to send the file
+внутри спрятано второе приложение, и оно просит права его установить	a second app is hidden inside, and it asks for the right to install it
+жду очереди: сначала файл уходит в другой сервис	waiting in line: the file is going to another service first
+журнал звонков	call log
+интернет медленный (ещё около	slow internet connection (about
+интернет оборвался во время отправки	the connection dropped while sending
+контрольная сумма моделей Atomdrift не совпала — не устанавливаю	the checksum of the Atomdrift models didn't match, not installing them
+мин), поэтому файл ушёл только в VirusTotal. Сюда его можно отправить кнопкой	more min), so the file went only to VirusTotal. You can send it here with the button
+может нажимать на экране вместо тебя и читать SMS: так работают вирусы, которые крадут деньги	can tap the screen for you and read SMS: that's how viruses that steal money work
+может рисовать поверх других приложений, нажимать на экране и ставить программы	can draw over other apps, tap the screen and install programs
+не AXML	-
+не указано	not specified
+ничего опасного	nothing dangerous
+окна поверх других приложений	windows over other apps
+отправлять SMS	send SMS
+получать SMS	receive SMS
+права администратора телефона	phone administrator rights
+приложение Android	Android app
+просит права администратора телефона и доступ к SMS: такое приложение трудно удалить	asks for phone administrator rights and access to SMS: such an app is hard to remove
+связь прервалась во время отправки (	the connection was interrupted while sending (
+список всех приложений	list of all apps
+у приложения нет значка, а доступ оно просит опасный	the app has no icon but asks for dangerous access
+управление экраном (специальные возможности)	screen control (accessibility service)
+установка других приложений	installing other apps
+файл отправлен, жду ответа	file sent, waiting for the answer
+читать SMS	read SMS
+чтение чужих уведомлений	reading other apps' notifications
+связь прервалась во время отправки	the connection was interrupted while sending
+паспорт приложения не читается	-

@@ -678,7 +678,7 @@ INSIDE = {"av": "Один из файлов внутри сразу забрал
           "hidden_args": "Команда в ярлыке спрятана за сотнями пробелов.", "minimized": "Ярлык открывает окно свёрнутым, чтобы его не заметили."}
 
 
-def unpack(path, name, dst, stopped=lambda: False):
+def unpack(path, name, dst, stopped=lambda: False, extra=None):
     """Вскрыть архив, образ, установщик, ярлык или документ в клетке. → (папка, файлы, команды, заметки)"""
     d = tempfile.mkdtemp(prefix="run_", dir=_base())
     into = tempfile.mkdtemp(dir=dst)
@@ -719,6 +719,8 @@ def unpack(path, name, dst, stopped=lambda: False):
             elif not os.path.exists(p):
                 notes.append("av")                         # распаковщик его сохранил, а файла уже нет
         cmds = [(str(c[0]), str(c[1])[:8000]) for c in r.get("commands", [])[:50] if isinstance(c, list) and len(c) == 2]
+        if extra is not None and isinstance(r.get("apk"), dict):
+            extra.update(r["apk"])
         return into, files, cmds, notes
     except (OSError, ValueError, TypeError, AttributeError):
         return into, [], [], ["closed"]
@@ -732,12 +734,22 @@ def _python():
 
 def inside(case, path, name, depth, kids, emit, stopped=lambda: False):
     """Что проверять внутри: сначала ярлыки и скрипты, потом программы, потом вложенные архивы, библиотеки последними."""
-    _, files, cmds, notes = unpack(path, name, kids, stopped)
+    app = {}
+    _, files, cmds, notes = unpack(path, name, kids, stopped, app)
     if "av" in notes:
         case.add("AV_TOOK", name)
     for n in notes:
         if n in INSIDE:
             emit(INSIDE[n])
+    if app:
+        judge.android(case, app, emit)
+        for f in files:                                    # код приложения: ищем знакомых вирусов и наборы для кражи
+            with open(f, "rb") as h:
+                data = h.read()
+            judge.yara_hits(case, data, os.path.basename(f), "YARA_FILE", False)
+            judge.kit_hits(case, data, False)
+        emit(f"Код приложения сверил с образцами вирусов, частей: {len(files)}.")
+        return [], bool(files), any(n in ("closed", "broken", "many") for n in notes)
     judge.contents(case, name, cmds, notes, depth, emit)
     rank = {"link": 0, "script": 1, "exe": 2, "zip": 3, "dll": 4}
     count, todo = {}, []
