@@ -537,7 +537,7 @@ def check(metrics_snapshot=None, diag_cache=None):
                 "health:diag")
         gpu_resets = system.as_list(dg.get("gpu"))
         if len(gpu_resets) >= 3:
-            add("Сбои", "warn", "Видеодрайвер часто перезапускается", f"За {dg.get('days', 30)} дн.: {len(gpu_resets)} сбросов.",
+            add("Сбои", "warn", "Видеодрайвер часто перезапускается", f"Сбросов: {len(gpu_resets)} ({dg.get('days', 30)} дн.).",
                 "Обнови драйвер видеокарты начисто, убери разгон, проверь температуру видеокарты в играх.", "health:diag")
         if dg.get("throttle"):
             add("Сбои", "info", "Процессор сбрасывал частоты", f"Событий: {dg['throttle']}.",

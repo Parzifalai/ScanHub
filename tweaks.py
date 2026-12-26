@@ -600,7 +600,7 @@ def ctx_scan():
     files = sorted({i["exe"] for i in items if i.get("exe") and os.path.exists(i["exe"])})
     info = {}
     if files:
-        tmp = os.path.join(DATA, "ctx_files.json")
+        tmp = os.path.join(DATA, f"ctx_files_{os.getpid()}_{time.time_ns()}.json")
         json.dump(files, open(tmp, "w", encoding="utf-8"))
         res = system.ps("(Get-Content -Raw -Encoding UTF8 $env:SH_LIST | ConvertFrom-Json) | ForEach-Object { $v = (Get-Item -LiteralPath $_).VersionInfo; "
                         "[pscustomobject]@{p=$_; c=$v.CompanyName; d=$v.FileDescription; n=$v.ProductName} } | ConvertTo-Json -Compress",
@@ -1079,7 +1079,7 @@ def startup_list():
     lnk = [i["cmd"] for i in items if i["cmd"].lower().endswith(".lnk")]
     targets = {}
     if lnk:
-        tmp = os.path.join(DATA, "startup_lnk.json")
+        tmp = os.path.join(DATA, f"startup_lnk_{os.getpid()}_{time.time_ns()}.json")
         json.dump(lnk, open(tmp, "w", encoding="utf-8"))
         res = system.ps("$sh = New-Object -ComObject WScript.Shell; @((Get-Content -Raw -Encoding UTF8 $env:SH_LIST | ConvertFrom-Json) | "
                         "ForEach-Object { [pscustomobject]@{p=$_; t=$sh.CreateShortcut($_).TargetPath} }) | ConvertTo-Json -Compress",
