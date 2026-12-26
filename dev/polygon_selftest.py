@@ -631,6 +631,45 @@ t("stream", function () { var x = new ActiveXObject("ADODB.Stream"); x.Type = 2;
 """, ".bat": "@echo hello=%USERNAME%\r\n"}
 
 
+def deep_step():
+    """Шаг «Полигон» глубокой проверки: выбор файлов и вердикты (сам движок и подписи подменены)."""
+    import deepscan
+    keep = P.analyze, P.installed, P.why_not, P.system.signatures
+    with tempfile.TemporaryDirectory() as d:
+        names = [os.path.join(d, n) for n in ("a.exe", "b.exe", "signed.exe", "note.txt", "old.exe")]
+        for n in names:
+            with open(n, "wb") as f:
+                f.write(b"MZ")
+        a, b, signed, note, old = names
+        try:
+            P.system.signatures = lambda ps: {x: {"status": "Valid" if x == signed else "NotSigned"} for x in ps}
+            check("глубокая: сначала подозрительные, без подписанных и документов", P.choose({b, signed, note}, [a, signed]) == ([b, a], 0))
+            check("глубокая: старые файлы без подозрений не берём", P.choose((), [old], days=-1) == ([], 0))
+            check("глубокая: лишнее считается", P.choose({a, b, old}, (), most=2)[1] == 1)
+
+            def go(answers, suspects=(a, b)):
+                it, job = iter(answers), {"id": "t", "lines": []}
+                P.analyze = lambda *x, **k: next(it)
+                scan = deepscan.DeepScan(job, {})
+                scan.targets, scan.suspects = [], set(suspects)
+                step = scan.step("polygon", "Полигон")
+                scan.s_polygon(step)
+                return step
+            P.installed, P.why_not = lambda: True, lambda: ""
+            bad = 1, ["threat", "Опасно"], {"acts": [{"kind": "decisive", "text": "испортила документы"}]}
+            ok, blind = (0, ["clean", "ок"], {"acts": []}), (5, ["unknown", "?"], None)
+            r = go([bad, blind])
+            check("глубокая: опасный файл — угроза с кнопкой карантина", r["verdict"] == "threat" and r["files"][0]["path"] == a and "испортила" in r["findings"][0], r)
+            check("глубокая: ничего не заработало — не «чисто»", go([blind, blind])["verdict"] == "unknown")
+            check("глубокая: чисто", go([ok, ok])["verdict"] == "clean")
+            P.installed = lambda: False
+            check("глубокая: нет эмулятора — подсказка скачать", go([])["fix"] == {"run": ["polygon", "update"]})
+            P.why_not = lambda: "ARM"
+            check("глубокая: не для этого ПК — пропуск", go([])["verdict"] == "skipped")
+        finally:
+            P.analyze, P.installed, P.why_not, P.system.signatures = keep
+
+
 def live():
     """Обычные безвредные скрипты и правда выполняются внутри. Молчаливая поломка здесь выглядела бы как «плохого не увидел»."""
     os.environ["POLYGON_DEBUG"] = "1"                      # иначе вывод скрипта не сохраняется
@@ -718,6 +757,7 @@ if __name__ == "__main__":
     report_tests()
     box_tests()
     pc_tests()
+    deep_step()
     if P.installed() and not P.why_not():
         small_tests()
     if "--sims" in sys.argv:
