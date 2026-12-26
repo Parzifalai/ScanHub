@@ -146,7 +146,7 @@ def _install(emit):
 
 def _neighbours(path, guest_dir):
     """Библиотеки рядом с программой: без них многие не запускаются. Только чтение и только они, а не вся папка."""
-    out, me = [], os.path.basename(path).lower()
+    out, sides, me = [], [], os.path.basename(path).lower()
     stem = os.path.splitext(me)[0]
     try:
         for e in sorted(os.scandir(os.path.dirname(path)), key=lambda e: e.name)[:3000]:
@@ -156,7 +156,14 @@ def _neighbours(path, guest_dir):
                 if len(out) >= 250:
                     break
             elif e.is_dir(follow_symlinks=False) and os.path.isfile(os.path.join(e.path, low + ".manifest")):      # так устроены Chrome и Edge
-                out += [(os.path.join(e.path, x), guest_dir + x.lower(), "ro") for x in os.listdir(e.path) if x.lower().endswith((".dll", ".manifest"))][:60]
+                sides.append(e.path)
+        if sides:                                          # после обновления лежат две версии: берём ту, что вписана в саму программу
+            with open(path, "rb") as f:
+                data = f.read(64 << 20)
+            side = next((d for d in reversed(sides) if os.path.basename(d).encode() in data or os.path.basename(d).encode("utf-16le") in data), sides[-1])
+            have = {g for _, g, _ in out}
+            names = sorted((x for x in os.listdir(side) if x.lower().endswith((".dll", ".manifest"))), key=lambda x: not x.lower().endswith(".manifest"))
+            out += [(os.path.join(side, x), guest_dir + x.lower(), "ro") for x in names if guest_dir + x.lower() not in have][:60]
     except OSError:
         pass
     return out
@@ -171,6 +178,9 @@ def foreign_dll(path):
             and os.path.isfile(os.path.join(sys32, os.path.basename(f)))][:40]
     signed = system.signatures(near) if near else {}
     return any(signed.get(f, {}).get("status") != "Valid" for f in near)
+
+
+_LATIN = dict(zip("абвгдеёжзийклмнопрстуфхцчшщъыьэюя", "a b v g d e e zh z i y k l m n o p r s t u f h c ch sh sch _ y _ e yu ya".split()))
 
 
 def _near(found, folder):
@@ -257,15 +267,24 @@ def _run(path, name, kind, limit, stopped, neighbours, emit, args, skip, parts=(
         os.makedirs(root)
         shutil.copytree(tpl, os.path.join(root, "registry"), ignore=shutil.ignore_patterns("ready"))
         decoys = pc.files(root)
-        low = re.sub(r"[^\w.\-()\[\] ]", "_", name).lower() or "file.exe"
+        low = re.sub(r"[^\w.\-()\[\] ]", "_", name) or "file.exe"
+        # Windows здесь английская: имя переводим в латиницу, иначе старые программы не нашли бы сами себя
+        low = "".join(_LATIN.get(c.lower(), c if c.isascii() else "_") for c in low)
+        shown, low = low, low.lower()                      # программа видит своё имя таким, каким его видит человек
         if kind == "exe" and not low.endswith((".exe", ".scr", ".com")):
-            low += ".exe"
+            low, shown = low + ".exe", shown + ".exe"
+        seen = f"C:\\Users\\{pc.USER}\\Downloads\\{shown}"
         gdir = f"c:/users/{pc.USER.lower()}/downloads/"
         sample = os.path.join(root, "filesys", "c", "users", pc.USER.lower(), "downloads", low)
         shutil.copyfile(path, sample)
-        job = {"pkg": pkg_dir(), "sample": sample, "name": low, "guest": gdir + low, "root": root, "out": out, "env": pc.ENV, "cwd": gdir,
+        job = {"face": pc.face(), "pkg": pkg_dir(), "sample": sample, "name": low, "guest": seen.replace("\\", "/"), "root": root, "out": out, "env": pc.ENV, "cwd": seen.rsplit("\\", 1)[0].replace("\\", "/") + "/",
                "drives": box.drives(d, os.environ.get("SystemRoot", "C:\\Windows")), "limit": limit, "decoys": list(decoys), "mounts": pc.mounts() + (_near(_neighbours(path, gdir), os.path.join(d, "near")) if neighbours else [])}
         job["skip"] = skip
+        c = pc.catalog()
+        if c:                                              # каталог компонентов Windows: в клетку он не виден, поэтому кладём копию
+            f = os.path.join(d, "com.clb")
+            shutil.copyfile(c, f)
+            job["mounts"].append((f, "c:/windows/registration/r000000000016.clb", "ro"))
         for i, (n, ver) in enumerate(parts):
             with open(path, "rb") as f:
                 head = f.read(1 << 20)
@@ -277,10 +296,10 @@ def _run(path, name, kind, limit, stopped, neighbours, emit, args, skip, parts=(
             g = gdir + n.lower() + ".manifest"
             job["mounts"] = [m for m in job["mounts"] if m[1] != g] + [(f, g, "ro")]
         if args and kind != "dll":
-            job["command_line"] = "\"" + gdir.replace("/", "\\") + low + "\" " + args
+            job["command_line"] = "\"" + seen + "\" " + args
         host = HOSTS.get(os.path.splitext(low)[1]) if kind == "script" else None
         if host:
-            job["guest"], job["command_line"] = _SYS + host[0], host[1].format(gdir.replace("/", "\\") + low)
+            job["guest"], job["command_line"] = _SYS + host[0], host[1].format(seen)
         if os.environ.get("POLYGON_DEBUG"):
             job["debug"] = True
         if kind == "dll":
@@ -288,7 +307,7 @@ def _run(path, name, kind, limit, stopped, neighbours, emit, args, skip, parts=(
                 head = f.read(1 << 20)
             pe = int.from_bytes(head[60:64], "little")
             job["guest"] = "c:/windows/" + ("syswow64" if head[pe + 4:pe + 6] == bytes((0x4C, 1)) else "system32") + "/rundll32.exe"
-            job["command_line"] = "rundll32.exe \"" + gdir.replace("/", "\\") + low + "\"," + (args or "#1")
+            job["command_line"] = "rundll32.exe \"" + seen + "\"," + (args or "#1")
         with open(os.path.join(d, "job.json"), "w", encoding="utf-8") as f:
             json.dump(job, f, ensure_ascii=False)
         box.low_dir(d, full)

@@ -33,9 +33,9 @@ def _who():
 
 USER, PCNAME, _H = _who()
 HOME = rf"C:\Users\{USER}"
-SID = "S-1-5-21-1004336348-1177238915-682003330-1001"
+SID = "S-1-5-21-" + "-".join(str(int.from_bytes(_H[i:i + 4], "little") | 1 << 29) for i in (12, 16, 20)) + "-1001"
 READ64 = winreg.KEY_READ | winreg.KEY_WOW64_64KEY
-VERSION = 9                                       # поменялось содержимое реестра — собрать заново
+VERSION = 14                                      # поменялось содержимое реестра — собрать заново
 SYSTEM_DIRS = ("System32", "SysWOW64", "Fonts", "Globalization", "WinSxS", "SystemResources", "Cursors", "Microsoft.NET", "assembly", "INF", "Registration")
 SYSTEM_FILES = ("explorer.exe", "notepad.exe", "WindowsShell.Manifest", "win.ini", "system.ini")
 ENV = {
@@ -103,8 +103,9 @@ def _software(h):
             _copy(lm, s + nt + "\\" + k, h, d + nt + "\\" + k, n)
         for name, val in (("RegisteredOwner", USER), ("RegisteredOrganization", ""), ("ProductId", "00330-80000-00000-AA512")):
             _put(h, d + nt, name, val)
-        _put(h, d + nt, "DigitalProductId", b"\0" * 164, winreg.REG_BINARY)
-        _put(h, d + nt, "DigitalProductId4", b"\0" * 1272, winreg.REG_BINARY)
+        _put(h, d + nt, "DigitalProductId", b"\xa4\0\0\0\3\0\0\0" + b"00330-80000-00000-AA512\0" + _own(1).randbytes(133), winreg.REG_BINARY)
+        _put(h, d + nt, "DigitalProductId4", b"\xf8\4\0\0\4\0\0\0" + _own(2).randbytes(1264), winreg.REG_BINARY)
+        _put(h, d + nt, "InstallDate", int(time.time()) - 86400 * (200 + _H[9]), winreg.REG_DWORD)
         _put(h, d + nt + r"\Winlogon", "Shell", "explorer.exe")
         _put(h, d + nt + r"\Winlogon", "Userinit", r"C:\Windows\system32\userinit.exe,")
         _copy(lm, s + cv, h, d + cv, 0)
@@ -116,7 +117,7 @@ def _software(h):
                      (r"Microsoft\.NETFramework", 3), (r"Microsoft\NET Framework Setup", 5), (r"Microsoft\Fusion", 3), (r"Microsoft\CTF", 2),
                      (r"Microsoft\Windows Script Host", 2), (r"Microsoft\PowerShell", 4), (r"Microsoft\COM3", 1), (r"Microsoft\StrongName", 3), (r"Policies\Microsoft\Cryptography", 5)):
             _copy(lm, s + k, h, d + k, n)
-        for name, who, ver in APPS:
+        for name, who, ver in _own(17).sample(APPS, 13):
             for k, v in (("DisplayName", name), ("Publisher", who), ("DisplayVersion", ver), ("UninstallString", rf"C:\Program Files\{name.split(' ')[0]}\uninstall.exe")):
                 _put(h, d + cv + "\\Uninstall\\" + name, k, v)
         _put(h, d + r"Microsoft\Cryptography", "MachineGuid", str(uuid.UUID(bytes=_H[8:24], version=4)))
@@ -125,11 +126,21 @@ def _software(h):
                       ("Public", r"%SystemDrive%\Users\Public"), ("ProgramData", r"%SystemDrive%\ProgramData")):
         _put(h, pl, name, val, winreg.REG_EXPAND_SZ)
     _put(h, pl + "\\" + SID, "ProfileImagePath", HOME, winreg.REG_EXPAND_SZ)
+    _put(h, pl + "\\" + SID, "FullProfile", 1, winreg.REG_DWORD)      # по этой отметке эмулятор узнаёт хозяина; без неё программа работала бы от имени системы
+    _put(h, nt + r"\NetworkCards\2", "ServiceName", HW["net_guid"])
+    _put(h, nt + r"\NetworkCards\2", "Description", HW["net"])
+    cv = r"Microsoft\Windows\CurrentVersion"
+    _put(h, cv + r"\Run", "SecurityHealth", r"%windir%\system32\SecurityHealthSystray.exe", winreg.REG_EXPAND_SZ)
+    _put(h, cv + r"\Run", "RtkAudUService", r'"C:\Windows\System32\RtkAudUService64.exe" -background')
+    for name, exe in (("Google Chrome", r"Google\Chrome\Application\chrome.exe"), ("Firefox-308046B0AF4A39CB", r"Mozilla Firefox\firefox.exe"), ("Microsoft Edge", r"Microsoft\Edge\Application\msedge.exe")):
+        _put(h, r"Clients\StartMenuInternet" + "\\" + name, "", name.split("-")[0])
+        _put(h, r"Clients\StartMenuInternet" + "\\" + name + r"\shell\open\command", "", f'"C:\\Program Files\\{exe}"')
     _put(h, "Classes")
     for x in (".exe", ".txt", ".lnk", "exefile", "txtfile", r"CLSID\{00021401-0000-0000-C000-000000000046}", r"CLSID\{0F87369F-A4E5-4CFC-BD3E-73E6154572DD}",
               r"CLSID\{4590F811-1D3A-11D0-891F-00AA004B2E24}", r"CLSID\{DC12A687-737F-11CF-884D-00AA004B2E24}"):
         _copy(lm, "SOFTWARE\\Classes\\" + x, h, "Classes\\" + x, 5)
     _com(h)
+    _put(h, r"Microsoft\COM3", "REGDBVersion", (22).to_bytes(8, "little"), winreg.REG_BINARY)      # то же число наблюдатель кладёт в общую страницу компонентов
 
 
 def _com(h):
@@ -138,7 +149,7 @@ def _com(h):
     ids = set()
     for name in ("JScript", "VBScript", "JScript.Encode", "VBScript.Encode", "WScript.Shell", "WScript.Network", "Scripting.FileSystemObject", "Scripting.Dictionary",
                  "Shell.Application", "MSXML2.XMLHTTP", "MSXML2.XMLHTTP.6.0", "MSXML2.ServerXMLHTTP", "MSXML2.ServerXMLHTTP.6.0", "Microsoft.XMLHTTP", "WinHttp.WinHttpRequest.5.1",
-                 "MSXML2.DOMDocument", "MSXML2.DOMDocument.6.0", "Microsoft.XMLDOM", "ADODB.Stream", "WbemScripting.SWbemLocator", "Schedule.Service", "htmlfile"):
+                 "MSXML2.DOMDocument", "MSXML2.DOMDocument.6.0", "Microsoft.XMLDOM", "ADODB.Stream", "WbemScripting.SWbemLocator", "Schedule.Service", "htmlfile", "winmgmts"):
         _copy(winreg.HKEY_LOCAL_MACHINE, root + name, h, "Classes\\" + name, 3)
         try:
             with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, root + name + "\\CLSID", 0, READ64) as k:
@@ -155,10 +166,19 @@ def _com(h):
             _copy(winreg.HKEY_LOCAL_MACHINE, root + d + "CLSID\\" + x, h, "Classes\\" + d + "CLSID\\" + x, 4)
     for x in (".js", ".jse", ".vbs", ".vbe", ".wsf", ".bat", ".cmd", ".ps1", "JSFile", "JSEFile", "VBSFile", "VBEFile", "WSFFile", "batfile", "cmdfile"):
         _copy(winreg.HKEY_LOCAL_MACHINE, root + x, h, "Classes\\" + x, 4)
+    # загрузчик браузера в эмуляторе не отвечает, а его серверный близнец с теми же командами работает
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, root + r"MSXML2.ServerXMLHTTP.6.0\CLSID", 0, READ64) as k:
+            twin = winreg.QueryValueEx(k, "")[0]
+        for x in ("MSXML2.XMLHTTP", "MSXML2.XMLHTTP.3.0", "MSXML2.XMLHTTP.6.0", "Microsoft.XMLHTTP"):
+            _put(h, "Classes\\" + x + r"\CLSID", "", twin)
+    except OSError:
+        pass
     # новая библиотека JavaScript в эмуляторе закрывается сама, старая работает: эта настройка Windows возвращает старую
     _put(h, r"Policies\Microsoft\Internet Explorer\Main", "JScriptReplacement", 0, winreg.REG_DWORD)
     # библиотеки типов: без них WScript.Shell и FileSystemObject не отвечают на имена функций
-    for x in ("{F935DC20-1CF0-11D0-ADB9-00C04FD58A0B}", "{420B2830-E718-11CF-893D-00A0C9054228}", "{50A7E9B0-70EF-11D1-B75A-00A0C90564FE}", "{00020430-0000-0000-C000-000000000046}"):
+    for x in ("{F935DC20-1CF0-11D0-ADB9-00C04FD58A0B}", "{420B2830-E718-11CF-893D-00A0C9054228}", "{50A7E9B0-70EF-11D1-B75A-00A0C90564FE}", "{00020430-0000-0000-C000-000000000046}",
+              "{E34CB9F1-C7F7-424C-BE29-027DCC09363A}", "{565783C6-CB41-11D1-8B02-00600806D9B6}"):
         _copy(winreg.HKEY_LOCAL_MACHINE, root + "TypeLib\\" + x, h, "Classes\\TypeLib\\" + x, 5)
 
 
@@ -168,7 +188,8 @@ def _system(h):
     for k, n in ((r"Control\Nls", 4), (sm, 0), (sm + r"\KnownDLLs", 0), (sm + r"\Memory Management", 0), (r"Control\ProductOptions", 0),
                  (r"Control\TimeZoneInformation", 0), (r"Control\Lsa", 0), (r"Control\Lsa\FipsAlgorithmPolicy", 0), (r"Control\SecurityProviders", 2),
                  (r"Control\Terminal Server", 0), (r"Control\Windows", 0), (r"Control\Keyboard Layouts", 1), (r"Control\Cryptography", 9),
-                 (r"Control\FileSystem", 0), (r"Services\WinSock2", 5), (r"Services\Winsock", 4), (r"Services\crypt32", 1), (r"Control\NetworkProvider", 1), (r"Services\LanmanWorkstation\NetworkProvider", 0),
+                 (r"Control\FileSystem", 0), (r"Services\WinSock2", 5), (r"Services\Winsock", 4), (r"Services\crypt32", 1), (r"Services\Tcpip\Parameters\Winsock", 1), (r"Services\Tcpip6\Parameters\Winsock", 1), (r"Services\Psched\Parameters\Winsock", 1),
+                 (r"Services\afunix\Parameters\Winsock", 1), (r"Control\NetworkProvider", 1), (r"Services\LanmanWorkstation\NetworkProvider", 0),
                  (r"Services\RDPNP\NetworkProvider", 0), (r"Services\P9NP\NetworkProvider", 0), (r"Services\WebClient\NetworkProvider", 0)):
         _copy(winreg.HKEY_LOCAL_MACHINE, c + k, h, d + k, n)
     for name in ("PendingFileRenameOperations", "PendingFileRenameOperations2"):
@@ -186,11 +207,67 @@ def _system(h):
     tcp = d + r"Services\Tcpip\Parameters"
     for name, val in (("Hostname", PCNAME), ("NV Hostname", PCNAME), ("Domain", ""), ("DataBasePath", r"%SystemRoot%\System32\drivers\etc")):
         _put(h, tcp, name, val, winreg.REG_EXPAND_SZ if "%" in val else winreg.REG_SZ)
+    # часть вымогателей и воров молча выходит на ПК с русским языком: вся поддельная Windows — английская, из США
+    nls = d + r"Control\Nls"
+    for k, name, val in (("Language", "Default", "0409"), ("Language", "InstallLanguage", "0409"), ("Locale", "", "00000409"), ("CodePage", "ACP", "1252"), ("CodePage", "OEMCP", "437"), ("CodePage", "MACCP", "10000")):
+        _put(h, nls + "\\" + k, name, val)
+    tz = d + r"Control\TimeZoneInformation"
+    for name, val in (("TimeZoneKeyName", "Eastern Standard Time"), ("StandardName", "@tzres.dll,-112"), ("DaylightName", "@tzres.dll,-111")):
+        _put(h, tz, name, val)
+    for name, val in (("Bias", 300), ("StandardBias", 0), ("DaylightBias", 0xFFFFFFC4), ("ActiveTimeBias", face_zone()[0]), ("DynamicDaylightTimeDisabled", 0)):
+        _put(h, tz, name, val, winreg.REG_DWORD)
+    for name, val in (("StandardStart", (0, 11, 1, 2)), ("DaylightStart", (0, 3, 2, 2))):
+        _put(h, tz, name, b"".join(x.to_bytes(2, "little") for x in val) + bytes(8), winreg.REG_BINARY)
     # «железо» обычного ПК: виртуальной машины здесь не видно
     bios = r"Control\SystemInformation"
-    for name, val in (("SystemManufacturer", "ASUSTeK COMPUTER INC."), ("SystemProductName", "TUF GAMING B550-PLUS"), ("BIOSVersion", "3405")):
+    for name, val in (("SystemManufacturer", HW["maker"]), ("SystemProductName", HW["board"]), ("BIOSVersion", HW["bios"]), ("BIOSReleaseDate", HW["bios_date"])):
         _put(h, d + bios, name, val)
-    _put(h, d + r"Services\Disk\Enum", "0", r"SCSI\Disk&Ven_NVMe&Prod_Samsung_SSD_980\5&1a2b3c4d&0&000000")
+    tail = HW["tail"]
+    disk = r"SCSI\Disk&Ven_Samsung&Prod_SSD_860_EVO_1TB\4&" + tail + "&0&000000"
+    _put(h, d + r"Services\Disk\Enum", "0", disk)
+    _put(h, d + r"Services\Disk\Enum", "Count", 1, winreg.REG_DWORD)
+    _put(h, d + r"Services\Disk\Enum", "NextInstance", 1, winreg.REG_DWORD)
+    e = d + "Enum\\"
+    rows = [(disk, HW["disk"], "{4d36e967-e325-11ce-bfc1-08002be10318}", "disk"), (r"SCSI\CdRom&Ven_HL-DT-ST&Prod_DVDRAM_GH24NSC0\4&" + tail + "&0&010000", "HL-DT-ST DVDRAM GH24NSC0", "{4d36e965-e325-11ce-bfc1-08002be10318}", "cdrom"),
+            (r"DISPLAY\DELA0C4\5&" + tail + "&0&UID4353", "Generic PnP Monitor", "{4d36e96e-e325-11ce-bfc1-08002be10318}", "monitor"),
+            (r"HDAUDIO\FUNC_01&VEN_10EC&DEV_0887&SUBSYS_104385C7\4&" + tail + "&0&0001", "Realtek High Definition Audio", "{4d36e96c-e325-11ce-bfc1-08002be10318}", "IntcAzAudAddService"),
+            (HW["gpu_id"] + r"\4&" + tail + "&0&0008", HW["gpu"], "{4d36e968-e325-11ce-bfc1-08002be10318}", "nvlddmkm"),
+            (r"PCI\VEN_10EC&DEV_8168&SUBSYS_85051043&REV_0C\4&" + tail + "&0&00E2", HW["net"], "{4d36e972-e325-11ce-bfc1-08002be10318}", "rt640x64")]
+    for dev, name, srv in (("8C31", "Intel(R) USB 3.0 eXtensible Host Controller", "USBXHCI"), ("8C26", "Intel(R) 8 Series/C220 Series USB EHCI #1", "usbehci"), ("8C02", "Standard SATA AHCI Controller", "storahci"),
+                           ("8C22", "Intel(R) 8 Series/C220 Series SMBus Controller", ""), ("8C3A", "Intel(R) Management Engine Interface", "MEIx64"), ("8C20", "High Definition Audio Controller", "HDAudBus"),
+                           ("8C4A", "Intel(R) H87 LPC Controller", "msisadrv"), ("0C00", "Intel(R) 4th Gen Core processor DRAM Controller", ""), ("0C01", "Intel(R) Xeon(R) processor E3-1200 v3 PCI Express x16 Controller", "pci"),
+                           ("8C10", "Intel(R) 8 Series PCI Express Root Port #1", "pci"), ("8C14", "Intel(R) 8 Series PCI Express Root Port #3", "pci")):
+        rows.append((rf"PCI\VEN_8086&DEV_{dev}&SUBSYS_85341043&REV_05\3&{tail}&0&{int(dev, 16) & 0xFF:02X}", name, "{4d36e97d-e325-11ce-bfc1-08002be10318}", srv))
+    for dev, name, srv in ((r"VID_046D&PID_C077", "USB Input Device", "HidUsb"), (r"VID_1A2C&PID_2D43", "USB Composite Device", "usbccgp"), (r"VID_0951&PID_1666", "USB Mass Storage Device", "USBSTOR"), (r"VID_046D&PID_0825", "Logitech Webcam C270", "usbvideo"),
+                           ("ROOT_HUB30", "USB Root Hub (USB 3.0)", "USBHUB3")):
+        rows.append((f"USB\\{dev}\\5&{tail}&0&{len(rows)}", name, "{36fc9e60-c465-11cf-8056-444553540000}", srv))
+    rows.append((r"USBSTOR\Disk&Ven_Kingston&Prod_DataTraveler_3.0&Rev_PMAP" + "\\" + HW["usb_serial"] + "&0", "Kingston DataTraveler 3.0 USB Device", "{4d36e967-e325-11ce-bfc1-08002be10318}", "disk"))
+    for x in ("PNP0C0C\\2&DABA3FF&0", "PNP0C14\\0", "GenuineIntel_-_Intel64_Family_6_Model_60_-_Intel(R)_Core(TM)_i7-4790_CPU_@_3.60GHz\\_1", "PNP0103\\2&DABA3FF&0"):
+        rows.append(("ACPI\\" + x, "ACPI Fixed Feature Button" if "0C0C" in x else "Microsoft Windows Management Interface for ACPI" if "0C14" in x else HW["cpu"] if "Intel" in x else "High precision event timer", "{4d36e97d-e325-11ce-bfc1-08002be10318}", ""))
+    for path, name, cls, srv in rows:
+        for k, v in (("DeviceDesc", name), ("FriendlyName", name), ("ClassGUID", cls), ("Service", srv), ("Mfg", name.split(" ")[0])):
+            _put(h, e + path, k, v)
+        _put(h, e + path, "HardwareID", [path.rsplit("\\", 1)[0]], winreg.REG_MULTI_SZ)
+        _put(h, e + path, "Capabilities", 0x10, winreg.REG_DWORD)
+    cls = d + "Control\\Class\\"
+    for k, v in (("DriverDesc", HW["gpu"]), ("ProviderName", "NVIDIA"), ("DriverVersion", "32.0.15.6636"), ("DriverDate", "12-2-2024"), ("MatchingDeviceId", HW["gpu_id"].lower()), ("HardwareInformation.AdapterString", HW["gpu"]), ("HardwareInformation.BiosString", "Version86.6.63.0.61")):
+        _put(h, cls + r"{4d36e968-e325-11ce-bfc1-08002be10318}\0000", k, v)
+        _put(h, d + r"Control\Video\{%s}\0000" % HW["video_guid"], k, v)
+    _put(h, cls + r"{4d36e968-e325-11ce-bfc1-08002be10318}\0000", "HardwareInformation.qwMemorySize", 6 << 30, winreg.REG_QWORD)
+    for k, v in (("DriverDesc", HW["net"]), ("ProviderName", "Realtek"), ("NetCfgInstanceId", HW["net_guid"]), ("DriverVersion", "10.68.815.2023")):
+        _put(h, cls + r"{4d36e972-e325-11ce-bfc1-08002be10318}\0001", k, v)
+    _put(h, d + r"Control\Network\{4D36E972-E325-11CE-BFC1-08002BE10318}\%s\Connection" % HW["net_guid"], "Name", "Ethernet")
+    ip = tcp + "\\Interfaces\\" + HW["net_guid"].lower()
+    for k, v in (("DhcpIPAddress", HW["ip"]), ("DhcpSubnetMask", "255.255.255.0"), ("DhcpServer", HW["gate"]), ("DhcpNameServer", HW["gate"])):
+        _put(h, ip, k, v)
+    _put(h, ip, "EnableDHCP", 1, winreg.REG_DWORD)
+    for x in ("{53f56307-b6bf-11d0-94f2-00a0c91efb8b}", "{53f5630d-b6bf-11d0-94f2-00a0c91efb8b}", "{4d1e55b2-f16f-11cf-88cb-001111000030}", "{a5dcbf10-6530-11d2-901f-00c04fb951ed}", "{ad498944-762f-11d0-8dca-00c04fc3358c}", "{65e8773d-8f56-11d0-a3b9-00a0c9223196}"):
+        _put(h, d + "Control\\DeviceClasses\\" + x)
+    _put(h, "MountedDevices", "\\DosDevices\\C:", b"DMIO:ID:" + _own(3).randbytes(16), winreg.REG_BINARY)
+    _put(h, "MountedDevices", "\\DosDevices\\E:", ("_??_" + rows[-5][0].replace("\\", "#")).encode("utf-16le"), winreg.REG_BINARY)
+    # список служб: только стандартные службы Windows, без программ хозяина
+    for s in SERVICES:
+        _copy(winreg.HKEY_LOCAL_MACHINE, c + "Services\\" + s, h, d + "Services\\" + s, 0)
     for s in ("WinDefend", "wuauserv", "VSS", "BITS", "EventLog"):
         _put(h, d + "Services\\" + s, "Start", 2, winreg.REG_DWORD)
 
@@ -203,20 +280,107 @@ APPS = (("Google Chrome", "Google LLC", "131.0.6778.205"), ("Mozilla Firefox (x6
         ("Epic Games Launcher", "Epic Games, Inc.", "1.3.128.0"), ("Python 3.12.8 (64-bit)", "Python Software Foundation", "3.12.8150.0"), ("Paint.NET", "dotPDN LLC", "5.1.2"))
 
 
+SERVICES = """AppIDSvc Appinfo AudioEndpointBuilder Audiosrv AxInstSV BFE BITS BrokerInfrastructure BthAvctpSvc bthserv CDPSvc CertPropSvc ClipSVC COMSysApp CoreMessagingRegistrar CryptSvc DcomLaunch
+defragsvc DeviceInstall Dhcp DiagTrack DispBrokerDesktopSvc Dnscache DoSvc dot3svc DPS EapHost EFS EventLog EventSystem fdPHost FDResPub FontCache gpsvc hidserv IKEEXT InstallService iphlpsvc KeyIso
+KtmRm LanmanServer LanmanWorkstation lfsvc LicenseManager lltdsvc lmhosts LSM MapsBroker mpssvc MSDTC msiserver NcbService Netlogon Netman netprofm NlaSvc nsi PcaSvc PlugPlay PolicyAgent Power PrintNotify
+ProfSvc RasAuto RasMan RemoteRegistry RpcEptMapper RpcLocator RpcSs SamSs SCardSvr Schedule seclogon SecurityHealthService SENS SharedAccess ShellHWDetection Spooler sppsvc SSDPSRV StateRepository StiSvc StorSvc
+SysMain SystemEventsBroker TapiSrv TermService Themes TimeBrokerSvc TokenBroker TrkWks TrustedInstaller UmRdpService upnphost UserManager UsoSvc VaultSvc vds VSS W32Time wbengine Wcmsvc WdiServiceHost WebClient
+Wecsvc WerSvc WinDefend WinHttpAutoProxySvc Winmgmt WinRM WlanSvc wmiApSrv WpnService wscsvc WSearch wuauserv ACPI AFD atapi Beep cdrom CLFS disk FltMgr fvevol HDAudBus HidUsb HTTP i8042prt intelppm kbdclass
+kbdhid KSecDD mouclass mouhid mountmgr mrxsmb msisadrv MsRPC NDIS NetBT Npfs Ntfs Null partmgr pci rdbss srv2 storahci swenum Tcpip tdx usbehci usbhub USBSTOR USBXHCI vdrvroot volmgr volsnap volume WdFilter Wdf01000 WUDFRd""".split()
+
+
+def _own(n):
+    """Случай, который у этого ПК всегда один и тот же, а у других ScanHub другой."""
+    return random.Random(_H + bytes((n,)))
+
+
+def _hw():
+    """Один цельный ПК: процессор, плата, видеокарта, диск и сеть подходят друг другу и тому, что отвечает процессор эмулятора."""
+    r = _own(4)
+    maker, board, bios, date = r.choice((("ASUSTeK COMPUTER INC.", "B85M-G", "3602", "03/26/2018"), ("Gigabyte Technology Co., Ltd.", "H97-HD3", "F7", "05/30/2015"), ("ASUSTeK COMPUTER INC.", "H81M-K", "3602", "04/13/2018"),
+                                         ("Gigabyte Technology Co., Ltd.", "B85M-D3H", "F15", "08/20/2015"), ("ASUSTeK COMPUTER INC.", "Z97-K", "2902", "03/31/2016"), ("ASRock", "H97 Pro4", "P2.10", "11/18/2015")))
+    gpu, dev = r.choice((("NVIDIA GeForce GTX 1060 6GB", "1C03"), ("NVIDIA GeForce GTX 1650", "1F82"), ("NVIDIA GeForce GTX 1660 SUPER", "21C4"), ("NVIDIA GeForce RTX 2060", "1F08")))
+    net = f"192.168.{r.choice((0, 1, 31, 88))}."
+    guid = lambda: str(uuid.UUID(bytes=r.randbytes(16), version=4))      # noqa: E731
+    return {"maker": maker, "board": board, "bios": bios, "bios_date": date, "cpu": "Intel(R) Core(TM) i7-4790 CPU @ 3.60GHz", "gpu": gpu, "gpu_id": f"PCI\\VEN_10DE&DEV_{dev}&SUBSYS_{r.randrange(0x1000, 0x9999):04X}1043&REV_A1",
+            "net": "Realtek PCIe GbE Family Controller", "net_guid": "{" + guid().upper() + "}", "mac": (r.choice(("2C56DC", "1C872C", "305A3A", "74D435", "FCAA14")) + r.randbytes(3).hex()).upper(), "ram": 16384, "ip": net + str(r.randrange(20, 199)), "gate": net + "1",
+            "disk": "Samsung SSD 860 EVO 1TB", "serial": "S3Z8NB0K" + "".join(r.choices("0123456789ABCDEFGHJKLMNPRSTVWXYZ", k=7)), "volume": r.randrange(1 << 29, 1 << 32), "free": r.randrange(180, 520), "tail": f"{r.randrange(1 << 24, 1 << 32):x}",
+            "board_serial": "".join(r.choices("0123456789", k=15)), "uuid": r.randbytes(16).hex(), "video_guid": guid().upper(), "usb_serial": r.randbytes(12).hex().upper()}
+
+
+HW = _hw()
+
+
+def face_zone(now=None):
+    """Восточное время США: (минут от Гринвича, 1 зимнее или 2 летнее)."""
+    t = time.gmtime(now or time.time())
+    first = lambda m: (6 - time.gmtime(time.mktime((t.tm_year, m, 1, 12, 0, 0, 0, 0, 0))).tm_wday) % 7 + 1      # noqa: E731
+    day = (t.tm_mon, t.tm_mday)
+    return (240, 2) if (3, first(3) + 7) <= day < (11, first(11)) else (300, 1)
+
+
+def face():
+    """Как поддельный ПК выглядит в этот раз: процессы, окна, внешний адрес, набираемый текст. Каждый прогон новый: по постоянным значениям в открытом коде его узнали бы."""
+    r = random.Random()
+    svc = "services.exe"
+    rows = [("", None, 0), ("System", "", 0), ("Registry", "System", 0), ("smss.exe", "System", 0), ("csrss.exe", "smss.exe", 0), ("wininit.exe", "smss.exe", 0), ("csrss.exe", "smss.exe", 1), ("winlogon.exe", "smss.exe", 1),
+            (svc, "wininit.exe", 0), ("lsass.exe", "wininit.exe", 0), ("svchost.exe", svc, 0), ("fontdrvhost.exe", "winlogon.exe", 1), ("fontdrvhost.exe", "wininit.exe", 0), ("dwm.exe", "winlogon.exe", 1)]
+    rows += [("svchost.exe", svc, 0)] * r.randrange(38, 60)
+    rows += [("Memory Compression", "System", 0), ("spoolsv.exe", svc, 0), ("NVDisplay.Container.exe", svc, 0), ("MsMpEng.exe", svc, 0), ("RtkAudUService64.exe", svc, 0), ("SearchIndexer.exe", svc, 0), ("NisSrv.exe", svc, 0),
+             ("sihost.exe", "svchost.exe", 1), ("svchost.exe", svc, 1), ("svchost.exe", svc, 1), ("taskhostw.exe", "svchost.exe", 1), ("explorer.exe", "userinit.exe", 1), ("ctfmon.exe", "svchost.exe", 1), ("StartMenuExperienceHost.exe", "svchost.exe", 1),
+             ("SearchHost.exe", "svchost.exe", 1), ("RuntimeBroker.exe", "svchost.exe", 1), ("RuntimeBroker.exe", "svchost.exe", 1), ("RuntimeBroker.exe", "svchost.exe", 1), ("dllhost.exe", "svchost.exe", 1), ("TextInputHost.exe", "svchost.exe", 1),
+             ("ShellExperienceHost.exe", "svchost.exe", 1), ("SecurityHealthSystray.exe", "explorer.exe", 1), ("SecurityHealthService.exe", svc, 0), ("OneDrive.exe", "explorer.exe", 1), ("audiodg.exe", "svchost.exe", 0)]
+    user = [("steam.exe", "explorer.exe", 1), ("steamwebhelper.exe", "steam.exe", 1), ("Discord.exe", "explorer.exe", 1), ("Discord.exe", "Discord.exe", 1), ("Telegram.exe", "explorer.exe", 1), ("Spotify.exe", "explorer.exe", 1)]
+    rows += [x for x in user if x[0].startswith(("steam", "Telegram")) or r.random() < 0.7]
+    rows += [("chrome.exe", "explorer.exe", 1)] + [("chrome.exe", "chrome.exe", 1)] * r.randrange(5, 14) + [("WINWORD.EXE", "explorer.exe", 1)] * (r.random() < 0.6)
+    pid, first, out = 0, {"": 0, None: 0, "userinit.exe": r.randrange(1100, 1500) * 4 + 2 * 0}, []
+    for i, (name, parent, s) in enumerate(rows):
+        pid = 0 if i == 0 else 4 if i == 1 else r.randrange(25, 45) * 4 if i == 2 else pid + r.randrange(1, 40) * 4 + (300 if i == 3 else 0)
+        while pid == first["userinit.exe"] or pid == 4096:
+            pid += 4
+        first.setdefault(name, pid)
+        # 24H2 и «служебные» программы своего сеанса обычной программе открыть не дают
+        locked = s == 0 or name in ("csrss.exe", "winlogon.exe", "dwm.exe", "fontdrvhost.exe")
+        out.append([name, pid, first.get(parent, 4), s, {"System": 190, "": 8, "explorer.exe": 92, "chrome.exe": 31}.get(name, r.randrange(3, 26)), r.randrange(4, 260), int(locked)])
+    shell = first["explorer.exe"]
+    names = {n: p for n, p, *_ in reversed(out)}
+    h = lambda: r.randrange(0x80, 0x7FFF) * 2 | r.randrange(1, 40) << 16      # noqa: E731
+    wins = [[h(), "Shell_TrayWnd", "", shell], [0x10000 | r.randrange(0x40, 0x100) * 2, "Progman", "Program Manager", shell], [h(), "Chrome_WidgetWin_1", r.choice(("YouTube - Google Chrome", "Gmail - Google Chrome", "New Tab - Google Chrome", "Amazon.com - Google Chrome")), names["chrome.exe"]],
+            [h(), "Qt51517QWindowIcon", "Telegram", names["Telegram.exe"]], [h(), "SDL_app", "Steam", names["steam.exe"]], [h(), "CabinetWClass", "Downloads - File Explorer", shell], [h(), "IME", "Default IME", shell], [h(), "MSCTFIME UI", "MSCTFIME UI", shell],
+            [h(), "tooltips_class32", "", shell], [h(), "WorkerW", "", shell], [h(), "NVIDIA GeForce Overlay", "NVIDIA GeForce Overlay", names["NVDisplay.Container.exe"]], [h(), "OneDriveReactNativeWin32WindowClass", "OneDrive", names["OneDrive.exe"]]]
+    if "Discord.exe" in names:
+        wins.append([h(), "Chrome_WidgetWin_1", "Friends - Discord", names["Discord.exe"]])
+    if "WINWORD.EXE" in names:
+        wins.append([h(), "OpusApp", "Document1 - Word", names["WINWORD.EXE"]])
+    word = "".join(r.choice("BCDFGHKLMNPRSTVZ") + r.choice("AEIOU") for _ in range(4)) + str(r.randrange(10, 99)) + "".join(r.choice("BCDFGHKLMNPRSTVZ") + r.choice("AEIOU") for _ in range(2))
+    bias, season = face_zone()
+    return {"hw": HW, "procs": out, "wins": wins, "shell_pid": shell, "typed": word, "ip": f"{r.choice((66, 68, 71, 72, 73, 75, 98))}.{r.randrange(16, 240)}.{r.randrange(1, 254)}.{r.randrange(2, 250)}", "bias": bias, "season": season,
+            "user": USER, "home": HOME, "pc": PCNAME}
+
+
 def _hardware(h):
     """«Железо» обычного домашнего ПК."""
     d = r"DESCRIPTION\System"
-    for name, val in (("SystemManufacturer", "ASUSTeK COMPUTER INC."), ("SystemProductName", "TUF GAMING B550-PLUS"), ("SystemFamily", "To be filled by O.E.M."), ("BIOSVendor", "American Megatrends Inc."),
-                      ("BIOSVersion", "3405"), ("BIOSReleaseDate", "12/13/2023"), ("BaseBoardManufacturer", "ASUSTeK COMPUTER INC."), ("BaseBoardProduct", "TUF GAMING B550-PLUS")):
+    for name, val in (("SystemManufacturer", HW["maker"]), ("SystemProductName", HW["board"]), ("SystemFamily", "To be filled by O.E.M."), ("BIOSVendor", "American Megatrends Inc."),
+                      ("BIOSVersion", HW["bios"]), ("BIOSReleaseDate", HW["bios_date"]), ("BaseBoardManufacturer", HW["maker"]), ("BaseBoardProduct", HW["board"])):
         _put(h, d + r"\BIOS", name, val)
     _put(h, d, "Identifier", "AT/AT COMPATIBLE")
     for name in ("SystemBiosVersion", "VideoBiosVersion"):
-        _put(h, d, name, ["ALASKA - 1072009", "3405", "American Megatrends - 50011"], winreg.REG_MULTI_SZ)
+        _put(h, d, name, ["ALASKA - 1072009", HW["bios"], "American Megatrends - 4028D"], winreg.REG_MULTI_SZ)
     for i in range(8):
         k = d + rf"\CentralProcessor\{i}"
-        for name, val in (("ProcessorNameString", "Intel(R) Core(TM) i7-4790 CPU @ 3.60GHz"), ("VendorIdentifier", "GenuineIntel"), ("Identifier", "Intel64 Family 6 Model 60 Stepping 3")):
+        for name, val in (("ProcessorNameString", HW["cpu"]), ("VendorIdentifier", "GenuineIntel"), ("Identifier", "Intel64 Family 6 Model 60 Stepping 3")):
             _put(h, k, name, val)
         _put(h, k, "~MHz", 3592, winreg.REG_DWORD)
+    scsi = r"DEVICEMAP\Scsi\Scsi Port 0"
+    _put(h, scsi, "Driver", "storahci")
+    for k, v in (("Identifier", HW["disk"]), ("SerialNumber", HW["serial"]), ("Type", "DiskPeripheral")):
+        _put(h, scsi + r"\Scsi Bus 0\Target Id 0\Logical Unit Id 0", k, v)
+    for k, v in (("Identifier", "HL-DT-ST DVDRAM GH24NSC0"), ("Type", "CdRomPeripheral")):
+        _put(h, scsi + r"\Scsi Bus 1\Target Id 0\Logical Unit Id 0", k, v)
+    for t in ("DSDT", "FADT", "FACS", "RSDT", "SSDT"):
+        _put(h, rf"ACPI\{t}\ALASKA\A_M_I___\01072009")
+    _put(h, r"DEVICEMAP\VIDEO", r"\Device\Video0", r"\Registry\Machine\System\CurrentControlSet\Control\Video\{%s}\0000" % HW["video_guid"])
 
 
 def _user(h):
@@ -238,8 +402,32 @@ def _user(h):
     _put(h, r"Keyboard Layout\Preload", "1", "00000409")
     _put(h, cv + "Internet Settings", "ProxyEnable", 0, winreg.REG_DWORD)
     # следы обычной жизни: на «пустом» ПК осторожный вредонос не работает
-    for i, name in enumerate(("Договор.docx", "photo_2024.jpg", "setup.exe", "music.mp3", "Курсовая.docx", "invoice.pdf")):
+    r = _own(5)
+    names = [f"{a}_{r.randrange(2, 99)}.{e}" for a in ("Report", "Invoice", "Family", "Lecture", "Budget", "Contract", "Photo", "Notes") for e in r.sample(("docx", "pdf", "jpg", "xlsx", "txt", "png"), 3)]
+    for i, name in enumerate(names):
         _put(h, cv + r"Explorer\RecentDocs", str(i), (name + "\0").encode("utf-16le"), winreg.REG_BINARY)
+        _put(h, cv + r"Explorer\RecentDocs\." + name.rsplit(".", 1)[1], str(i), (name + "\0").encode("utf-16le"), winreg.REG_BINARY)
+    for i, site in enumerate(r.sample(("youtube.com", "google.com", "amazon.com", "reddit.com", "wikipedia.org", "netflix.com", "github.com", "ebay.com", "weather.com", "twitch.tv"), 7)):
+        _put(h, r"Software\Microsoft\Internet Explorer\TypedURLs", f"url{i + 1}", f"https://www.{site}/")
+    for i, (c, name) in enumerate((("notepad\\1", "a"), ("cmd\\1", "b"), ("regedit\\1", "c"), ("ncpa.cpl\\1", "d"))):
+        _put(h, cv + r"Explorer\RunMRU", name, c)
+    _put(h, cv + r"Explorer\RunMRU", "MRUList", "badc")
+    rot = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", "NOPQRSTUVWXYZABCDEFGHIJKLMnopqrstuvwxyzabcdefghijklm")
+    for g in ("{CEBFF5CD-ACE2-4F4F-9178-9926F41749EA}", "{F4E57C4B-2036-45F0-A9AB-443BCFE33D9F}"):
+        for x in ("Chrome", "Microsoft.Office.WINWORD.EXE.15", r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\notepad.exe", r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\cmd.exe", "Microsoft.Windows.Explorer", "Valve.Steam.Client", "MSEdge", "Telegram.TelegramDesktop",
+                  r"{6D809377-6AF0-444B-8957-A3773F02200E}\7-Zip\7zFM.exe", "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"):
+            _put(h, cv + rf"Explorer\UserAssist\{g}\Count", x.translate(rot), b"\0\0\0\0" + r.randrange(3, 300).to_bytes(4, "little") + r.randbytes(64), winreg.REG_BINARY)
+    for x in ("{" + str(uuid.UUID(bytes=r.randbytes(16), version=4)) + "}", "E", "D"):
+        _put(h, cv + "Explorer\\MountPoints2\\" + x)
+    _put(h, cv + "Run", "OneDrive", f'"{HOME}\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe" /background')
+    _put(h, cv + "Run", "Steam", r'"C:\Program Files (x86)\Steam\steam.exe" -silent')
+    _put(h, r"Control Panel\Desktop", "Wallpaper", HOME + r"\Pictures\wallpaper.jpg")
+    for k in (r"Software\Google\Chrome\BLBeacon", r"Software\Valve\Steam", r"Software\7-Zip", r"Software\Telegram Desktop", r"Software\Mozilla\Firefox", r"Software\VideoLAN\VLC", r"Software\NVIDIA Corporation\Global", r"Software\Realtek\Audio",
+              r"Software\Microsoft\Office\16.0\Word\File MRU", r"Software\Microsoft\Office\16.0\Excel\File MRU", r"Software\Microsoft\Edge\BLBeacon", r"Software\Microsoft\OneDrive", r"Software\Microsoft\Notepad", r"Software\Classes\Local Settings\MuiCache",
+              r"Software\Classes\ms-settings", r"Software\Classes\tg", r"Software\Classes\discord"):
+        _put(h, k)
+    for i, name in enumerate(x for x in names if x.endswith("docx")):
+        _put(h, r"Software\Microsoft\Office\16.0\Word\File MRU", f"Item {i + 1}", f"[F00000000][T01DB{r.randrange(1 << 32):08X}{r.randrange(1 << 16):04X}][O00000000]*{HOME}\\Documents\\{name}")
 
 
 def template(base, emit=lambda s: None):
@@ -381,11 +569,27 @@ def files(root):
     return {"c:\\" + p.replace("/", "\\"): v for p, v in plan.items()}
 
 
+def catalog():
+    """Файл каталога компонентов этой Windows (только чтение)."""
+    d = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "Registration")
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\COM3", 0, READ64) as k:
+            v = int.from_bytes(winreg.QueryValueEx(k, "REGDBVersion")[0], "little")
+        found = [os.path.join(d, f"R{v:012x}.clb")] + sorted((e.path for e in os.scandir(d) if e.name.lower().endswith(".clb")), reverse=True)
+        return next((f for f in found if os.path.isfile(f) and os.path.getsize(f) < 20 << 20 and os.access(f, os.R_OK)), None)
+    except OSError:
+        return None
+
+
 def mounts():
     w = os.environ.get("SystemRoot", r"C:\Windows")
     out = [(os.path.join(w, n), "c:/windows/" + n.lower(), "ro") for n in SYSTEM_DIRS + SYSTEM_FILES if os.path.exists(os.path.join(w, n))]
     for v, g in (("ProgramW6432", "c:/program files/dotnet"), ("ProgramFiles(x86)", "c:/program files (x86)/dotnet")):       # нужен программам на новом .NET
         d = os.path.join(os.environ.get(v) or "?", "dotnet")
+        if os.path.isdir(d):
+            out.append((d, g, "ro"))
+    for v, g in (("CommonProgramW6432", "c:/program files/common files/system/ado"), ("CommonProgramFiles(x86)", "c:/program files (x86)/common files/system/ado")):      # ADODB.Stream: им скрипты пишут скачанное на диск
+        d = os.path.join(os.environ.get(v) or "?", "System", "ado")
         if os.path.isdir(d):
             out.append((d, g, "ro"))
     return out

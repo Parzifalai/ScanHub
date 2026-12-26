@@ -61,6 +61,25 @@ A = {
     "LOL_LOAD": (40, "core", "load", "скачивала файл через системную программу, которая для этого не нужна", "T1105"),
     "COM_HIJACK": (45, "core", "persist", "подменила компонент Windows своей библиотекой", "T1546"),
     "STEAL_KIT": (50, "core", "steal", "хранит внутри адреса чужих паролей и кошельков и место, куда их отправить", "T1555"),
+    "LEAK": (100, "decisive", "steal", "отправила в интернет содержимое файла с паролями", "T1041"),
+    "LEAK_DOC": (60, "core", "steal", "отправила в интернет содержимое чужого документа", "T1041"),
+    "STEAL_SEND": (50, "core", "net", "после паролей сразу что-то отправила в интернет", "T1041"),
+    "DOC_SEND": (50, "core", "steal", "прочитала чужие документы и что-то отправила в интернет", "T1041"),
+    "SCREEN": (45, "core", "spy", "сфотографировала экран и что-то отправила в интернет", "T1113"),
+    "HOSTS": (45, "core", "defense", "правит список адресов Windows: так перекрывают сайты антивирусов или подменяют банк", "T1565"),
+    "ROOT_CERT": (45, "core", "defense", "ставит свой корневой сертификат: с ним можно подделать любой сайт", "T1553"),
+    "PROXY": (45, "core", "net", "заворачивает интернет через чужой сервер", "T1090"),
+    "BROWSER_SPY": (45, "core", "steal", "запускает браузер так, чтобы управлять им или забрать из него входы на сайты", "T1185"),
+    "HIDE_USER": (45, "core", "persist", "прячет учётную запись с экрана входа", "T1564"),
+    "SAFE_MODE": (30, "core", "defense", "меняет безопасный режим Windows: в нём антивирус не работает", "T1562"),
+    "TUNNEL": (40, "core", "net", "открывает к компьютеру доступ снаружи", "T1572"),
+    "REMOTE": (60, "core", "net", "даёт чужому человеку выполнять команды на компьютере", "T1059"),
+    "UPLOAD": (45, "core", "net", "отправляет файлы на чужой сервер", "T1567"),
+    "TRACES": (30, "core", "evade", "стирает следы своих команд", "T1070"),
+    "WIFI": (40, "core", "steal", "вытаскивает пароли от Wi-Fi", "T1555"),
+    "LOL_RUN": (45, "core", "load", "запускает чужой код через системную программу Windows", "T1218"),
+    "SHELLCODE": (60, "core", "inject", "собирает в памяти машинный код и запускает его", "T1620"),
+    "TASK_COM": (10, "mod", "persist", "обращалась к планировщику заданий", "T1053"),
     "HOOK": (15, "mod", "spy", "следит за нажатиями клавиш", "T1056"),
     "AUTORUN": (10, "mod", "persist", "добавила программу в автозагрузку", "T1547"),
     "SERVICE": (10, "mod", "persist", "создала службу Windows", "T1543"),
@@ -444,6 +463,8 @@ def passport(case, path, name, emit, main=True):
                 for code, ev in hunter.script_signals(t):
                     if code != "SCR_DEFENDER":
                         case.add(code, ev)
+                for code, ev in rules.whole(t):
+                    case.add(code, ev)
                 judge_text(case, t, not i and name.lower().endswith((".vbs", ".vba", ".vbe", ".bas")))      # апостроф — примечание только здесь
                 if i and not told and len(case.acts) > known:
                     told = True
@@ -519,6 +540,29 @@ def assess(case, rep, decoys, disk, mem, sha, name, trusted, setup=False):
         read = {p.lower() for p in texts("read")}
         backup = trusted and len(mine) >= 5 and sum(p in read for p in mine) >= 0.8 * len(mine)
         case.add("STEAL" if len(got) >= 2 and not backup else "STEAL_ONE", ", ".join(sorted(x for v in got.values() for x in v)[:6]))
+    # что было отправлено после чтения чужого. По порядку: сначала прочитала, потом отправила
+    when = [n for n, e in enumerate(rep["events"]) if e[1] in ("net_send", "http")]
+    last = max(when, default=-1)
+    if not trusted and last >= 0:
+        if got and any(n < last for n, e in enumerate(rep["events"]) if e[1] == "read" and decoys.get(str(e[2]).lower(), ("",))[0].startswith("secret:")):
+            case.add("STEAL_SEND", ", ".join(sorted(got)))
+        docs = {str(e[2]).lower() for n, e in enumerate(rep["events"]) if e[1] == "read" and n < last and decoys.get(str(e[2]).lower(), ("",))[0] == "user"}
+        if len(docs) >= 3:
+            case.add("DOC_SEND", ", ".join(sorted(map(os.path.basename, docs))[:3]))
+        if by["screenshot"]:
+            case.add("SCREEN")
+    for p in texts("leak"):
+        case.add("LEAK" if decoys.get(p.lower(), ("",))[0].startswith("secret:") else "LEAK_DOC", p)
+    for p in texts("write_open") + texts("delete"):
+        if p.lower().endswith("\\drivers\\etc\\hosts"):
+            case.add("HOSTS", p)
+    for x in texts("moniker"):
+        if x.lower().startswith("elevation:"):
+            case.add("UAC_SKIP", x)
+        elif re.match(r"(?:script|https?|winmgmts:.*win32_process)", x, re.I):
+            case.add("LOL_RUN", x)
+    if "планировщик заданий" in texts("com"):
+        case.add("TASK_COM")
     # чужие программы. Своя же копия не в счёт: так браузеры изолируют вкладки
     own = {name.lower(), re.sub(r"[^\w.\-()\[\] ]", "_", name).lower()}
     win = os.environ.get("SystemRoot", "C:\\Windows")
