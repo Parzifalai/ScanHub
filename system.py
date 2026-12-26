@@ -613,6 +613,29 @@ def watch_set(enable):
     return watch_status()
 
 
+TOAST_ID = "ScanHub.App"
+_TOAST_KEY = "Software\\Classes\\AppUserModelId\\" + TOAST_ID
+
+
+def toast_name(on=True):
+    """Имя и значок ScanHub для уведомлений (запись только этого пользователя). False — убрать. None — узнать, есть ли."""
+    import winreg
+    try:
+        if on is None:
+            winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CURRENT_USER, _TOAST_KEY))
+        elif on:
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, _TOAST_KEY) as k:
+                winreg.SetValueEx(k, "DisplayName", 0, winreg.REG_SZ, "ScanHub")
+                icon = os.path.join(ROOT, "ui", "icon-256.png")
+                if os.path.isfile(icon):
+                    winreg.SetValueEx(k, "IconUri", 0, winreg.REG_SZ, icon)
+        else:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, _TOAST_KEY)
+        return True
+    except OSError:
+        return False
+
+
 def toast(title, text):
     """Уведомление Windows без сторонних модулей."""
     from html import escape
@@ -633,9 +656,9 @@ def toast(title, text):
     ps(r"""[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
 [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
 $x = New-Object Windows.Data.Xml.Dom.XmlDocument; $x.LoadXml($env:SH_XML)
-$id = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+$id = $env:SH_ID
 [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Show([Windows.UI.Notifications.ToastNotification]::new($x))""",
-       env={"SH_XML": xml})
+       env={"SH_XML": xml, "SH_ID": TOAST_ID if toast_name() else r"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe"})
 
 
 def watch_once():

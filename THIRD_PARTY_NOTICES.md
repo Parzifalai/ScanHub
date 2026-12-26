@@ -15,6 +15,8 @@ Apart from the WebView2 libraries (first section), ScanHub **does not contain or
 
 | Program | Source | License |
 |---|---|---|
+| Sogen (sogen 0.0.1.dev8171) | github.com/momo5502/sogen | GPL-2.0 |
+| nanobind-backend 1.0.0 | pypi.org/project/nanobind-backend | BSD-3-Clause |
 | ClamAV | github.com/Cisco-Talos/clamav | GPL-2.0 |
 | Atomdrift Scan | github.com/atomdrift-project/scan | Apache-2.0 |
 | HollowsHunter | github.com/hasherezade/hollows_hunter | BSD-2-Clause |

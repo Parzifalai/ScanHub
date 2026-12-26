@@ -273,7 +273,7 @@ function computeTodo(){
     const s = t.state || {};
     if (t.busy) continue;
     if (prep && ["clamav", "yara"].includes(t.id) && t.data_missing) continue;      // это и так сделает «Подготовить»
-    if (t.ready && t.data_missing && t.needs_data) add("warn", `${t.name}: ${t.needs_data.label.toLowerCase()}`, "Пока этого нет, сканер не участвует в проверках.",
+    if (t.ready && t.data_missing && t.needs_data) add("warn", `${t.name}: ${t.needs_data.label.charAt(0).toLowerCase() + t.needs_data.label.slice(1)}`, "Пока этого нет, сканер не участвует в проверках.",
       ["Скачать", `data-run="${t.id}" data-mode="${esc(t.needs_data.mode)}"`]);
     else if (s.error) add("warn", `${t.name}: не получилось`, s.error, ["Подробнее", `data-go-page="tools"`]);
     else if (t.stale && t.ready && t.id === "yara") add("info", "Правила YARA устарели", `Им ${t.age_days} дн. Свежие правила ловят новые вирусы.`, ["Обновить", `data-run="yara" data-mode="update"`]);
@@ -459,6 +459,14 @@ function adviceOf(rows, b){
     }
   }
   if (yara?.verdict?.[0] === "threat") (yara.found || []).forEach(f => (signer(f.path) ? weak : medium).push(`${name(f.path)}: правила YARA — ${f.name || "совпадение с признаками вредоноса"}`));
+  // Полигон: «опасно» по решающему поступку — сильная улика, остальное — повод насторожиться
+  for (const d of by("polygon")?.details || []) {
+    if (!["threat", "suspicious"].includes(d.level)) continue;
+    const top = (d.acts || []).filter(a => a.kind === "decisive" || a.kind === "core"), sg = signer(d.file);
+    const txt = `${d.name}: на поддельном компьютере программа ${top.slice(0, 2).map(a => a.text).join("; ")}`;
+    if (d.level === "threat" && !sg && top.some(a => a.kind === "decisive")) strong.push(txt);
+    else (sg ? weak : medium).push(sg ? `${txt} — но файл подписан «${sg}»` : txt);
+  }
   // CIRCL: доверие выше 50 — файл есть в нескольких обычных источниках, ниже 50 — сервис в файле не уверен. Одна отметка — не приговор
   for (const d of circl?.details || []) if (d.malicious) {
     if ((d.trust ?? 50) >= 50) weak.push(`${d.name}: в базе известных файлов CIRCL есть отметка «вредоносный», но сам файл известен и встречается в обычных программах`);
@@ -589,6 +597,11 @@ function renderSimpleResult(){
   else if (w === "suspicious") { cls = "i-warn"; icon = "?"; title = "Есть подозрения"; text = "Один из сканеров насторожился. Если не уверен, откуда этот файл, — не запускай его. Подробности — в режиме «Разработчик»." }
   else if (w === "error" && !okRows.length) { cls = "i-warn"; icon = "!"; title = "Не удалось проверить"; text = "Ни один сканер не смог выполнить проверку — смотри причины ниже." }
   else { cls = "i-ok"; icon = "✓"; title = "Угроз не найдено"; text = b.quick ? "Проверка ничего опасного не нашла." : `Ни один из ${okRows.length} сканеров не нашёл ничего опасного.` }
+  if (b.quick && rows.length && rows.every(r => r.mode === "update")) {      // это была загрузка баз, а не проверка
+    if (running) { title = "Скачиваю…"; text = "Можно свернуть окно." }
+    else if (w === "error") { title = "Не удалось скачать"; text = "Причина — в строке ниже. Проверь интернет и попробуй ещё раз." }
+    else { title = "Готово"; text = "Всё скачано, можно проверять." }
+  }
   const adv = running || b.quick ? null : adviceOf(rows, b);
   if (adv) ({cls, icon, title, text} = adv);
   const el = r => { const s = Math.max(0, Math.round((Date.now() - new Date(r.started)) / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` };
@@ -601,7 +614,7 @@ function renderSimpleResult(){
     r.tool === "circl" ? ((r.details || []).some(d => d.malicious) ? "файл есть в базе известных, там стоит отметка «вредоносный» — одна она ничего не доказывает" :
       (r.details || []).some(d => d.known) ? ((r.details || []).length > 1 ? `известных оригинальных файлов: ${r.details.filter(d => d.known).length} из ${r.details.length}` : "известный оригинальный файл, не подменён")
       : r.verdict?.[0] === "error" ? "не смог проверить" : "нет в базе известных файлов — это нормально для новых версий и небольших программ") :
-    r.tool === "signature" && r.verdict?.[0] === "clean" ? r.verdict[1] :
+    (r.tool === "signature" || r.tool === "polygon") && r.verdict?.[0] === "clean" ? r.verdict[1] :
     r.verdict?.[0] === "unknown" && tool(r.tool) && !isService(tool(r.tool)) ? (r.verdict[1] || "").toLowerCase() + (r.tool === "signature" ? " — у небольших программ это нормально" : "") : ({clean: "всё чисто", threat: "нашёл угрозу", suspicious: "подозревает", unknown: "файла нет в базе — это нормально для редких файлов",
     error: "не смог проверить", launched: "открыт"}[r.verdict?.[0]] || r.verdict?.[1]);
   const probs = running ? [] : rows.filter(r => r.verdict?.[0] === "error").map(r => ({step: r.tool_name, text: `не смог проверить: ${r.verdict?.[1] || "ошибка"}` + (r.code != null ? ` (код ${r.code})` : ""),

@@ -1,0 +1,16 @@
+скачиваю Python	downloading Python
+Python не обновлён:	Python not updated:
+Скачиваю библиотеки Microsoft Visual C++…	Downloading Microsoft Visual C++ libraries…
+Библиотеки Microsoft не прошли проверку подписи: ничего не установлено. Попробуй позже.	The Microsoft libraries failed the signature check: nothing was installed. Try again later.
+подменила адрес кошелька в буфере обмена: деньги ушли бы чужому	replaced a wallet address in the clipboard: the money would have gone to someone else
+Имя ScanHub в уведомлениях Windows	ScanHub's name in Windows notifications
+контрольная сумма не совпала	the checksum did not match
+обращалась к Windows в обход обычных функций, чтобы её не заметили	called Windows directly, bypassing the usual functions, to stay unnoticed
+испортила несколько чужих документов	damaged several of your documents
+затирает удалённые файлы или открывает всем доступ к чужим папкам	wipes deleted files or opens other folders to everyone
+в обновлении неверный путь к файлу	the update contains a wrong file path
+прошлое обновление не закончилось. Перезапусти ScanHub и попробуй ещё раз	the previous update did not finish. Restart ScanHub and try again
+клетка не запустилась	the sandbox did not start
+Полигон занят другой проверкой. Попробуй позже.	The Test Range is busy with another scan. Try again later.
+Сбросов:	Resets:
+дн.).	days).

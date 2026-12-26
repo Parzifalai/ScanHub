@@ -9,6 +9,8 @@ import sys
 VERSION = "2.6.0"
 # репозиторий на GitHub (владелец/имя), где выходят новые версии ScanHub; пусто — проверка обновлений ScanHub выключена
 UPDATE_REPO = "Parzifalai/ScanHub"
+# встроенный Python этой версии ScanHub: номер и SHA-256 архива с python.org. Его ставит обновление, а сборка архива сверяет с ним свой
+PY_EMBED = ("3.14.10", "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159")
 
 def windows_lang():
     """Язык интерфейса Windows: «ru» для русской, «en» для остальных (первый запуск ScanHub — на языке системы)."""
@@ -91,6 +93,7 @@ try:
     import ultra
 except ImportError:          # нет psutil — разделы «Ресурсы» и «Система» не работают
     metrics = system = deepscan = pcclean = tweaks = uninstall = diag = alerts = ultra = None
+import polygon
 import yarascan
 import intel
 import assistant
@@ -869,6 +872,9 @@ def start_job(tid, mode_id, target, batch=None):
                 if m["source"]["builtin"] == "yara" and mode_id == "update":
                     meta = yarascan.update_rules(emit, token=config().get("github_token") or None)
                     code, v = 0, ["clean", f"Правила обновлены: {meta['rules']}"]
+                elif m["source"]["builtin"] == "polygon":
+                    code, v, job["found"] = polygon.job(mode_id, target, emit, lambda: job.get("stop"), job.setdefault("details", []),
+                                                        progress=lambda x: job.__setitem__("progress", x))
                 elif m["source"]["builtin"] in intel.BUILTINS:
                     code, v = intel.run(m["source"]["builtin"], mode_id, target, emit, lambda: job.get("stop"), job.setdefault("details", []))
                 elif m["source"]["builtin"] == "yara":
@@ -1189,6 +1195,62 @@ def _upd(stage, pct, text):
     UPD_PROG.update(stage=stage, pct=round(pct, 1), text=text, error=None)
 
 
+def fresh_python(code, folder):
+    """Нужен ли новой версии ScanHub Python посвежее. Если да — скачать с python.org, сверить и разложить рядом с новыми файлами.
+    → список файлов для замены. Не вышло — остаётся прежний Python: ScanHub с ним работает."""
+    import hashlib
+    import io
+    import zipfile
+    here = os.path.join(ROOT, "python")
+    if os.path.normcase(os.path.dirname(os.path.abspath(sys.executable))) != os.path.normcase(here):
+        return []                                      # Python поставил сам человек: не наше дело
+    m = re.search(r'^PY_EMBED = \("(3\.\d+\.\d+)", "([0-9a-f]{64})"\)', code, re.M)
+    want = tuple(map(int, m.group(1).split("."))) if m else ()
+    if not m or want[:2] != sys.version_info[:2] or want <= sys.version_info[:3]:      # другой 3.x не подойдёт к установленным пакетам
+        return []
+    try:
+        _upd("python", 84, f"скачиваю Python {m.group(1)}")
+        req = urllib.request.Request(f"https://www.python.org/ftp/python/{m.group(1)}/python-{m.group(1)}-embed-amd64.zip", headers={"User-Agent": "ScanHub"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            data = r.read(60 << 20)
+        if hashlib.sha256(data).hexdigest() != m.group(2):
+            raise ValueError("контрольная сумма не совпала")
+        out = []
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            for n in z.namelist():
+                if not re.fullmatch(r"[\w.\-]+", n) or n.endswith("._pth"):      # пути к папкам ScanHub записаны в нашем ._pth
+                    continue
+                os.makedirs(os.path.join(folder, "python"), exist_ok=True)
+                with open(os.path.join(folder, "python", n), "wb") as f:
+                    f.write(z.read(n))
+                out.append(os.path.join("python", n))
+        return out
+    except (OSError, ValueError, zipfile.BadZipFile) as e:
+        print("Python не обновлён:", e)
+        shutil.rmtree(os.path.join(folder, "python"), ignore_errors=True)
+        return []
+
+
+def tidy(days=30):
+    """Убрать за собой: журналы проверок, которых уже нет в истории, и остатки оборвавшихся запусков. Чужие имена не трогаем."""
+    try:
+        keep = set()
+        for p in [HISTORY_FILE, ULTRA_FILE] + glob.glob(os.path.join(DATA, "ultra_history", "*")):
+            if os.path.isfile(p):
+                with open(p, encoding="utf-8", errors="replace") as f:
+                    keep.update(re.findall(r"\b[0-9a-f]{10}\b", f.read()))
+        now, n = time.time(), 0
+        for e in list(os.scandir(LOGS)) + list(os.scandir(DATA)):
+            m, old = re.fullmatch(r"([0-9a-f]{10})\.log", e.name), now - e.stat(follow_symlinks=False).st_mtime
+            if e.is_file(follow_symlinks=False) and (m and m[1] not in keep and old > days * 86400
+                                                     or re.fullmatch(r"elev_[0-9a-f]{32}\.(?:out\.json|started|progress)|fps_live\.csv", e.name) and old > 86400):
+                os.remove(e.path)
+                n += 1
+        return n
+    except OSError:
+        return 0
+
+
 def self_update_start():
     """Обновление в фоне — окно спрашивает ход через /api/self_update/progress и рисует проценты."""
     if UPD_PROG.get("stage") not in (None, "error", "done"):
@@ -1268,6 +1330,7 @@ def self_update_apply():
             with open(dst, "wb") as f:
                 f.write(data)
             files.append(os.path.join(*parts))
+        files += fresh_python(z.read(strip + "scanhub.py").decode("utf-8"), new)
     quiet.swap_files(ROOT, up, files, lambda i: i % 10 or _upd("install", 86 + 12 * i / max(1, len(files)), f"ставлю новые файлы: {i} из {len(files)}"))
     copied = len(files)
     shutil.rmtree(up, ignore_errors=True)
@@ -1411,6 +1474,14 @@ def _tool_item(m, st):
             import yara_x  # noqa: F401
         except ImportError:
             item["missing"] = [{"label": "модуль yara-x (pip install yara-x)", "url": "https://pypi.org/project/yara-x/", "path": ""}]
+            item["ready"] = False
+    elif exe and nd and nd.get("builtin") == "polygon":
+        why = polygon.why_not()
+        item["data_missing"] = not why and not polygon.installed()
+        if polygon.installed():
+            item["state"] = {**ts, "installed": polygon.SOGEN, "verified": "SHA-256 сверена с закреплённой"}
+        if why:
+            item["missing"] = [{"label": "64-битный процессор Intel или AMD и Python 3.14", "url": "https://github.com/momo5502/sogen", "path": ""}]
             item["ready"] = False
     elif exe and nd and not glob.glob(os.path.join(ts.get("path") or "", nd["glob"])):
         item["data_missing"] = True
@@ -3947,6 +4018,8 @@ def self_traces():
         {"id": "sensors", "title": "Датчики Lenovo — задача планировщика и скрипт в Program Files", "found": bool(metrics and metrics.sensors_installed()), "admin": True},
         {"id": "memclean", "title": "Полная очистка памяти — задача планировщика и скрипт", "found": bool(system and system.memclean_installed()), "admin": True},
         {"id": "hosts", "title": "Блокировка майнинг-сайтов в файле hosts", "found": bool(hosts.get("enabled")), "admin": True},
+        {"id": "polygon", "title": "Запись о клетке Полигона в Windows", "found": polygon.box.known(), "admin": False},
+        {"id": "toast", "title": "Имя ScanHub в уведомлениях Windows", "found": bool(system and system.toast_name(None)), "admin": False},
         {"id": "pf", "title": "Папки ScanHub в Program Files и ProgramData",
          "found": bool(pf_dir and os.path.isdir(pf_dir)) or os.path.isdir(os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "ScanHub")), "admin": True},
     ]
@@ -3965,6 +4038,12 @@ def uninstall_self(delete_folder):
     if "links" in found:
         system.ps(LINKS_DEL_PS, env={"SH_ARGS": json.dumps({"root": ROOT})}, timeout=60)
         done.append("links")
+    if "toast" in found:
+        system.toast_name(False)
+        done.append("toast")
+    if "polygon" in found:
+        polygon.box.forget()
+        done.append("polygon")
     if "watch" in found:
         system.watch_set(False)
         done.append("watch")
@@ -4246,8 +4325,9 @@ def main():
                 except Exception as e:
                     print(f"  ошибка: {e}")
         return
+    tidy()
     # отодвинутые при обновлении занятые файлы (ScanHub.exe, библиотеки окна)
-    for old in [f for d in ("", "window", "launcher") for f in glob.glob(os.path.join(ROOT, d, "*.old"))]:
+    for old in [f for d in ("", "window", "launcher", "python") for f in glob.glob(os.path.join(ROOT, d, "*.old"))]:
         try:
             os.remove(old)
         except OSError:

@@ -6,6 +6,18 @@ The text of the newest version's section goes into the GitHub release descriptio
 
 ## 2.6.0
 
+**New: Test Range, ScanHub's own engine**
+- It runs an unknown file on a fake computer inside an emulator and watches what the file does: whether it damages documents, reads passwords, or gets into other programs and startup. The file never runs in your real Windows.
+- If a program waits an hour or a day before it starts, time on the fake computer is skipped forward.
+- It checks programs, scripts, MSI installers, shortcuts, macros in documents, and whatever is inside ZIP, 7z, RAR, ISO and CAB files.
+- A “person” sits at the fake computer: they move the mouse, type and press buttons. This exposes programs that steal typed text or wait until someone sits down at the computer.
+- It extracts the code from programs built with Python and looks for a ready-made theft kit in the file: a list of other people's passwords and a bot to send them to.
+- The file is taken apart in a locked Windows sandbox that can't see your files or the internet. If that sandbox doesn't work on some computer, a simpler one is used.
+- It works offline and on Windows Home. The Sogen emulator has to be downloaded once, about 8 MB.
+- It needs an ordinary Intel or AMD processor and doesn't run on ARM computers.
+- “Nothing bad seen” doesn't mean “safe”: some programs don't work in the emulator, and a clever virus can lie low.
+- It notices when a program swaps a crypto wallet address in the clipboard.
+
 **False alarms**
 - An ordinary file is no longer shown as “Dangerous” because of a single mark in the CIRCL database. Such a mark proves nothing on its own, so it's now just a note.
 - If Defender couldn't check a file, ScanHub says so. It used to look like a detected threat.
@@ -20,6 +32,7 @@ The text of the newest version's section goes into the GitHub release descriptio
 - The ScanHub update checks all new files first. If the replacement fails or the PC shuts down, the previous version comes back.
 
 **On other computers**
+- On a new Windows ScanHub couldn't download some scanners and updates: Python didn't know the certificates of some sites. Now ScanHub asks Windows to load the missing certificate. Sites that Windows itself doesn't trust are still refused.
 - Scanners also install when ScanHub is started from PowerShell 7. It used to say the file was signed by someone else.
 - On slow computers checks wait longer for Windows and don't all start at once.
 - HiJackThis+: if the author signed a build with an expired certificate, ScanHub explains it and doesn't install that build.
@@ -30,8 +43,12 @@ The text of the newest version's section goes into the GitHub release descriptio
 - The ultra scan time is the same everywhere.
 - The English translation no longer changes file names.
 - The microphone and camera turn off even if you close the test before they start.
+- When you play with a gamepad, ScanHub no longer thinks nobody is at the computer.
+- Notifications come from ScanHub, not PowerShell.
+- ScanHub cleans up after itself: logs older than 30 days that are no longer in the history, and leftovers of the frame counter.
 
 **Security**
+- Python built into ScanHub is now updated together with it. The file comes from python.org and is checked against a recorded fingerprint.
 - ScanHub's local server checks requests more strictly and doesn't serve its window to another user of the same PC.
 - Only ScanHub itself opens in the ScanHub window; other addresses open in your regular browser.
 

@@ -1,0 +1,30 @@
+denied|отказано	-
+интернет	the internet
+Запись о клетке Полигона в Windows	Windows record of the Test Range sandbox
+Один из файлов внутри сразу забрал антивирус.	The antivirus immediately took one of the files inside.
+Программа собрана из кода на Python: достаю его и читаю отдельно.	This program is built from Python code: extracting it and reading it separately.
+внутри был файл, который сразу забрал антивирус	had a file inside that the antivirus immediately took
+записала то, что человек набирал на клавиатуре	recorded what the person typed on the keyboard
+клетка недоступна	the sandbox is unavailable
+ключ браузера	browser key
+ключи и игры	keys and games
+кошельки	wallets
+не удалось открыть папку для клетки	couldn't open a folder to the sandbox
+номер клетки	sandbox ID
+отключала брандмауэр Windows	turned off Windows Firewall
+отправка ботом	sent by a bot
+папка прогона подменена	the run folder was swapped
+пароли браузера	browser passwords
+переписка	messages
+подменила компонент Windows своей библиотекой	replaced a Windows component with its own library
+права меняем только внутри папки ScanHub	permissions are changed only inside the ScanHub folder
+просит Защитник Windows не проверять часть папок	asks Windows Defender not to check some folders
+пыталась вытащить пароли Windows из памяти или реестра	tried to pull Windows passwords from memory or the registry
+пыталась получить права администратора тайком, без вопроса Windows	tried to get administrator rights secretly, without the Windows prompt
+рядом с подписанной программой лежит чужая библиотека с именем системной	an unsigned library named like a system one sits next to a signed program
+скачивала файл через системную программу, которая для этого не нужна	downloaded a file through a system program that isn't meant for that
+создала себе учётную запись администратора	created an administrator account for itself
+спряталась в подписках WMI, чтобы запускаться без следов в автозагрузке	hid in WMI subscriptions to start without leaving traces in startup
+стирала журналы Windows, чтобы скрыть следы	erased Windows logs to hide its tracks
+установщик распаковал программу во временную папку и запустил	the installer unpacked a program into a temporary folder and ran it
+хранит внутри адреса чужих паролей и кошельков и место, куда их отправить	contains the locations of other people's passwords and wallets and the place to send them

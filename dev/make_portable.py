@@ -5,6 +5,7 @@
 Результат: ..\\ScanHub-release\\ScanHub-<версия>-portable.zip
 """
 import glob
+import hashlib
 import os
 import shutil
 import subprocess
@@ -37,6 +38,11 @@ def main():
         step(f"скачиваю {url}")
         urllib.request.urlretrieve(url, emb + ".part")
         os.replace(emb + ".part", emb)
+    with open(emb, "rb") as f:
+        have = (PYVER, hashlib.file_digest(f, "sha256").hexdigest())
+    code = open(os.path.join(SRC, "scanhub.py"), encoding="utf-8").read()
+    if f'PY_EMBED = ("{have[0]}", "{have[1]}")' not in code:      # по этой строке обновление ставит людям новый Python
+        sys.exit(f"В scanhub.py записан другой Python. Нужно: PY_EMBED = {have}")
     shutil.rmtree(BUILD, ignore_errors=True)
     app = os.path.join(BUILD, "ScanHub")
     py = os.path.join(app, "python")
