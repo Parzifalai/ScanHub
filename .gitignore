@@ -24,3 +24,5 @@ dev/ai_eval_last.json
 
 # служебный кэш wrangler (Cloudflare)
 support/.wrangler/
+
+ScanHub.old.exe
