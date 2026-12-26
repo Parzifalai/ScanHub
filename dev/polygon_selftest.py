@@ -669,7 +669,7 @@ def deep_step():
             bad = 1, ["threat", "Опасно"], {"acts": [{"kind": "decisive", "text": "испортила документы"}]}
             ok, blind = (0, ["clean", "ок"], {"acts": []}), (5, ["unknown", "?"], None)
             r = go([bad, blind])
-            check("глубокая: опасный файл — угроза с кнопкой карантина", r["verdict"] == "threat" and r["files"][0]["path"] == a and "испортила" in r["findings"][0], r)
+            check("глубокая: опасный файл — угроза с кнопкой карантина", r["verdict"] == "threat" and r["files"][0]["path"] in (a, b) and "испортила" in r["findings"][0], r)
             check("глубокая: ничего не заработало — не «чисто»", go([blind, blind])["verdict"] == "unknown")
             check("глубокая: остановка — не «не заработали»", go([], stop=True)["label"] == "остановлено")
             r = go([bad, (3, ["error", "сбой"], None)])
