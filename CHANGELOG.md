@@ -8,7 +8,7 @@ The text of the newest version's section goes into the GitHub release descriptio
 
 **Test Range**
 - It now takes part in the deep and ultra checks: it runs up to 6 files on the fake computer, first those other scanners flagged, then recent unsigned programs. This adds up to 10 minutes.
-- The AI “Final verdict” takes into account what a file did in Test Range. The AI used to rely mostly on antivirus engines and could soften a correct “Dangerous”.
+- The AI “Final verdict” takes into account what a file did in Test Range. The AI's rules now say plainly which actions count as strong evidence.
 - The emulator is downloaded with everything else by the “Prepare” button and before an ultra check.
 - Fixed the description: PowerShell scripts are only read, in the detailed check too.
 
