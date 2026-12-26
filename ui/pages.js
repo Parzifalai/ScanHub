@@ -153,7 +153,7 @@ function prepMissing(){
   const out = Object.entries(PREP).filter(([id]) => tool(id) && !tool(id).ready && !tool(id).busy).map(([, n]) => n);
   if (tool("clamav")?.ready && tool("clamav").data_missing) out.push("базы ClamAV");
   if (tool("yara")?.data_missing) out.push("правила YARA");
-  if (tool("polygon")?.data_missing) out.push("эмулятор Полигона");
+  if (tool("polygon")?.ready && !tool("polygon").busy && tool("polygon").data_missing) out.push("эмулятор Полигона");
   return out;
 }
 function prepCard(){

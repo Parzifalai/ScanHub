@@ -1702,38 +1702,52 @@ class DeepScan:
         if not polygon.installed():
             return self.fail(s, "не скачан", "эмулятор Полигона не скачан — подозрительные программы не запускались на поддельном компьютере",
                              {"run": ["polygon", "update"]})
-        own = ROOT.lower() + os.sep
-        mine = lambda p: not p.lower().startswith(own)
-        files, rest = polygon.choose(filter(mine, self.suspects), filter(mine, self.targets or []))
-        if not files:
-            return s.update(verdict="clean", label="проверять нечего: подозрительных программ нет")
-        t0, seen, bad, blind = time.time(), 0, [], 0
+        full = lambda p: os.path.normcase(os.path.abspath(p))
+        own = full(ROOT).rstrip("\\") + os.sep
+        mine = lambda p: not full(p).startswith(own)
+        t0 = time.monotonic()
+        files, rest = polygon.choose(filter(mine, self.suspects), filter(mine, self.targets or []), stopped=self.stopped)
+        if not files and not self.stopped():
+            return s.update(verdict="clean", label="проверять нечего: подходящих программ без подписи нет")
+        seen, bad, ok, blind, broken = 0, [], 0, 0, ""
         for n, f in enumerate(files):
-            if self.stopped() or n and time.time() - t0 > 480:      # не больше 8 минут, начатый файл доводим до конца
+            if self.stopped() or n and time.monotonic() - t0 > 480:      # не больше 8 минут, начатый файл доводим до конца
                 break
             self.emit(f"  {n + 1} из {len(files)}: {f}")
-            _, v, d = polygon.analyze(f, lambda t: self.emit("    " + str(t).replace("\n", "\n    ")), self.stopped)
+            try:
+                _, v, d = polygon.analyze(f, lambda t: self.emit("    " + str(t).replace("\n", "\n    ")), self.stopped)
+            except Exception as e:                             # сбой на одном файле не теряет находки по остальным
+                self.emit(f"    [ScanHub] ошибка: {e}")
+                v, d = ["error", str(e)], None
             if self.stopped():
                 break
             seen += 1
-            blind += v[0] in ("unknown", "error")
+            ok += v[0] == "clean"
+            if v[0] == "error":
+                broken = v[1]
             if v[0] not in ("threat", "suspicious"):
+                blind += v[0] != "clean"
                 continue
             bad.append(v[0])
-            acts = [a["text"] for a in (d or {}).get("acts") or [] if a["kind"] in ("decisive", "core")] or [v[1]]
+            acts = [a["text"] for a in (d or {}).get("acts") or [] if a["kind"] in ("decisive", "core")] or [v[1]]      # решающие идут первыми
             s["findings"].append(f"{'⚠ ' if v[0] == 'threat' else ''}{os.path.basename(f)}: на поддельном компьютере программа {'; '.join(acts[:3])} · {f}")
             self.suspects.add(f)
             if os.path.isfile(f):
                 s["files"].append({"path": f, "name": acts[0], "engine": "Полигон"})
         if blind:
             s["findings"].append(f"к сведению: не удалось проверить на поддельном компьютере: {blind}")
-        late = len(files) - seen + rest
+        late = files[seen:] + rest
         if late and not self.stopped():
-            s["findings"].append(f"к сведению: не хватило времени на файлы: {late} — их можно проверить по одному в «Проверка»")
-        ok = seen - blind - len(bad)
-        s.update(verdict="threat" if "threat" in bad else "suspicious" if bad else "clean" if ok else "unknown",
-                 label=(", ".join(f"{t}: {bad.count(k)}" for k, t in (("threat", "опасных"), ("suspicious", "подозрительных")) if k in bad) if bad else f"проверено программ: {ok}, плохого не увидел" if ok
-                        else "программы не заработали на поддельном компьютере"))
+            s["findings"].append(f"к сведению: до этих файлов очередь не дошла, проверь их по одному в «Проверка»: {', '.join(late[:5])}")
+        if bad:
+            label = ", ".join(f"{t}: {bad.count(k)}" for k, t in (("threat", "опасных"), ("suspicious", "подозрительных")) if k in bad)
+            return s.update(verdict="threat" if "threat" in bad else "suspicious", label=label)
+        if self.stopped():
+            return s.update(verdict="skipped", label="остановлено")
+        if broken and not ok:
+            return self.fail(s, "не сработал", f"Полигон не сработал: {broken}")
+        s.update(verdict="clean" if ok else "unknown", label=f"проверено программ: {ok}, плохого не увидел" if ok
+                 else "программы не заработали на поддельном компьютере")
 
     def s_online(self, s):
         cfg = self.ctx["config"]()

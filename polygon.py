@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import threading
@@ -621,29 +622,40 @@ def pick(folder, most=5):
 RUNS = (".exe", ".scr", ".com", ".lnk", ".msi", ".docm", ".xlsm") + judge.SCRIPTS
 
 
-def choose(suspects, fresh=(), most=6, days=14):
+def choose(suspects, fresh=(), most=6, days=14, stopped=lambda: False):
     """Что отдать полигону в глубокой проверке: сначала файлы, которые уже насторожили другие сканеры, потом свежие
-    программы без подписи. Подписанные издателем не берём: на каждую программу уходит до пары минут. → (файлы, сколько не вошло)"""
+    программы без подписи. Подписанные издателем не берём: на каждую программу уходит до пары минут.
+    → (файлы, подозрительные, которые не вошли)"""
+    edge = time.time() - days * 86400
 
-    def fit(p):
-        try:
-            return p.lower().endswith(RUNS) and 0 < os.path.getsize(p) <= MAX_SAMPLE
-        except OSError:
-            return False
+    def sort(paths, ends, since=0):
+        """Обычные файлы нужных видов без повторов, сначала новые."""
+        out = {}
+        for p in paths:
+            try:
+                st = os.stat(p)
+            except (OSError, ValueError):
+                continue
+            born = max(st.st_mtime, st.st_ctime)               # время изменения у скачанного файла бывает старым
+            if p.lower().endswith(ends) and stat.S_ISREG(st.st_mode) and 0 < st.st_size <= MAX_SAMPLE and born > since:
+                out.setdefault(os.path.normcase(os.path.abspath(p)), (born, p))
+        return {k: p for k, (_, p) in sorted(out.items(), key=lambda x: -x[1][0])}
 
-    def born(p):
-        try:
-            return max(os.path.getmtime(p), os.path.getctime(p))      # время изменения у скачанного файла бывает старым
-        except OSError:
-            return 0
-    first = sorted(filter(fit, set(suspects)))
-    known, edge = {os.path.normcase(p) for p in first}, time.time() - days * 86400
-    new = [p for p in set(fresh) if p.lower().endswith((".exe", ".scr", ".com", ".msi")) and os.path.normcase(p) not in known and born(p) > edge and fit(p)]
-    new = sorted(new, key=born, reverse=True)[:60]
-    sigs = system.signatures(first + new) if first or new else {}
-    ok = lambda p: (sigs.get(p) or {}).get("status") != "Valid"
-    first, new = list(filter(ok, first)), list(filter(ok, new))
-    return (first + new)[:most], max(0, len(first) - most)
+    def unsigned(paths, need):
+        """Подписи — частями: можно остановить, и десятки подписанных обновлений не вытесняют незнакомый файл."""
+        out = []
+        for i in range(0, min(len(paths), 600), 60):
+            if stopped() or len(out) >= need:
+                break
+            part = paths[i:i + 60]
+            sigs = system.signatures(part)
+            out += [p for p in part if (sigs.get(p) or {}).get("status") != "Valid"]
+        return out
+    first = sort(suspects, RUNS)
+    new = sort(fresh, (".exe", ".scr", ".com", ".msi"), edge)
+    bad = unsigned(list(first.values()), most + 20)
+    more = unsigned([p for k, p in new.items() if k not in first], most - len(bad)) if len(bad) < most else []
+    return (bad + more)[:most], bad[most:]
 
 
 KIDS = 1500 << 20                                         # сколько всего распаковываем за одну проверку

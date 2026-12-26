@@ -643,15 +643,25 @@ def deep_step():
         a, b, signed, note, old = names
         try:
             P.system.signatures = lambda ps: {x: {"status": "Valid" if x == signed else "NotSigned"} for x in ps}
-            check("глубокая: сначала подозрительные, без подписанных и документов", P.choose({b, signed, note}, [a, signed]) == ([b, a], 0))
-            check("глубокая: старые файлы без подозрений не берём", P.choose((), [old], days=-1) == ([], 0))
-            check("глубокая: лишнее считается", P.choose({a, b, old}, (), most=2)[1] == 1)
+            check("глубокая: сначала подозрительные, без подписанных и документов", P.choose({b, signed, note}, [a, signed]) == ([b, a], []))
+            check("глубокая: старые файлы без подозрений не берём", P.choose((), [old], days=-1) == ([], []))
+            check("глубокая: лишнее называется", len(P.choose({a, b, old}, (), most=2)[1]) == 1)
 
-            def go(answers, suspects=(a, b)):
+            crowd = [os.path.join(d, f"signed{n}.exe") for n in range(70)]
+            for n in crowd:
+                with open(n, "wb") as f:
+                    f.write(b"MZ")
+            P.system.signatures = lambda ps: {x: {"status": "NotSigned" if x == a else "Valid"} for x in ps}
+            check("глубокая: подписанные обновления не вытесняют незнакомый файл", P.choose((), crowd + [a, a.upper()])[0] in ([a], [a.upper()]))
+            P.system.signatures = lambda ps: {}
+
+            def go(answers, suspects=(a, b), stop=False):
                 it, job = iter(answers), {"id": "t", "lines": []}
                 P.analyze = lambda *x, **k: next(it)
                 scan = deepscan.DeepScan(job, {})
                 scan.targets, scan.suspects = [], set(suspects)
+                if stop:
+                    scan.stopped = lambda: True
                 step = scan.step("polygon", "Полигон")
                 scan.s_polygon(step)
                 return step
@@ -661,6 +671,10 @@ def deep_step():
             r = go([bad, blind])
             check("глубокая: опасный файл — угроза с кнопкой карантина", r["verdict"] == "threat" and r["files"][0]["path"] == a and "испортила" in r["findings"][0], r)
             check("глубокая: ничего не заработало — не «чисто»", go([blind, blind])["verdict"] == "unknown")
+            check("глубокая: остановка — не «не заработали»", go([], stop=True)["label"] == "остановлено")
+            r = go([bad, (3, ["error", "сбой"], None)])
+            check("глубокая: сбой не теряет угрозу", r["verdict"] == "threat", r)
+            check("глубокая: одни сбои — ошибка шага", "сбой" in (go([(3, ["error", "сбой"], None)] * 2)["problem"] or ""))
             check("глубокая: чисто", go([ok, ok])["verdict"] == "clean")
             P.installed = lambda: False
             check("глубокая: нет эмулятора — подсказка скачать", go([])["fix"] == {"run": ["polygon", "update"]})

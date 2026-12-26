@@ -301,7 +301,7 @@ class Ultra:
             j = self.tool_job(s, "polygon", "update")
             if (j.get("verdict") or [""])[0] == "clean":
                 done.append("Полигон")
-            else:
+            elif not self.stopped():
                 self.add(s, "warn", "Эмулятор Полигона не скачался", (j.get("verdict") or ["", ""])[1], {"run": ["polygon", "update"], "label": "Повторить"})
         # дополнительные антивирусы — скачиваем сразу, а не через пару часов в конце: если интернет пропадёт, видно в начале
         if "extra" in self.sel["steps"] and not self.stopped():

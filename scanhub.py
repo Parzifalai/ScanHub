@@ -2905,7 +2905,8 @@ def prepare(prog=lambda s: None, cancel=lambda: False, trails=False):
     step[0] += 1
     if not cancel() and not polygon.why_not() and not polygon.installed():
         v = wait_job(start_job("polygon", "update", None), "эмулятор Полигона (~8 МБ)")
-        (done if v[0] != "error" else errors).append("эмулятор Полигона" if v[0] != "error" else f"эмулятор Полигона: {v[1]}")
+        if not cancel():
+            (done if v[0] == "clean" else errors).append("эмулятор Полигона" if v[0] == "clean" else f"эмулятор Полигона: {v[1]}")
     # правила Atomdrift: скачать сейчас и разобрать заранее, чтобы первая проверка не ждала 1–3 минуты
     step[0] += 1
     ats = tool_state(state(), "atomscan")
