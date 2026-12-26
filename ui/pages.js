@@ -612,6 +612,8 @@ function renderSimpleResult(){
   const vtSum = r => { const d = (r.details || []).filter(x => !x.missing); if (!d.length) return null;
     const hits = d.reduce((n, x) => n + (x.engines || []).filter(e => e.c === "malicious" || e.c === "suspicious").length, 0);
     return (d[0].sent ? "в базе не было, отправил файл: " : "") + (d.length === 1 ? (hits ? `тревогу подняли ${hits} из ${d[0].total}` : `чисто у всех ${d[0].total}`) : (hits ? `тревоги в ${d.filter(x => x.positives || x.suspicious).length} из ${d.length} файлов` : `чисто, файлов: ${d.length}`)) };
+  const polyWhy = r => { const a = ["threat", "suspicious"].includes(r.verdict?.[0]) && (r.details || []).find(d => d.level === r.verdict[0])?.acts?.find(x => x.kind === "decisive" || x.kind === "core");
+    return a ? (r.verdict[0] === "threat" ? "опасно: " : "подозрительно: ") + a.text : "" };
   const plain = r => r.status === "running" ? `проверяет… ${r.started ? el(r) : ""}${r.progress ? " · " + progOf(r.progress).t : ""}${progOf(r.progress).f != null ? ` · ${Math.round(progOf(r.progress).f * 100)}%${etaText(r.started, progOf(r.progress).f) ? ", " + etaText(r.started, progOf(r.progress).f) : ""}` : ""}` :
     (r.tool === "virustotal" || r.tool === "metadefender") && vtSum(r) ? vtSum(r) :
     // CIRCL не ищет вирусы — он только подтверждает, что файл оригинальный из известного дистрибутива
@@ -619,8 +621,9 @@ function renderSimpleResult(){
       (r.details || []).some(d => d.known) ? ((r.details || []).length > 1 ? `известных оригинальных файлов: ${r.details.filter(d => d.known).length} из ${r.details.length}` : "известный оригинальный файл, не подменён")
       : r.verdict?.[0] === "error" ? "не смог проверить" : "нет в базе известных файлов — это нормально для новых версий и небольших программ") :
     (r.tool === "signature" || r.tool === "polygon") && r.verdict?.[0] === "clean" ? r.verdict[1] :
+    r.tool === "polygon" && polyWhy(r) ? polyWhy(r) :
     (r.details || []).some(d => d.send_error) ? "файла нет в базе, отправить не получилось: " + r.details.find(d => d.send_error).send_error :
-    r.verdict?.[0] === "unknown" && tool(r.tool) && !isService(tool(r.tool)) ? (r.verdict[1] || "").toLowerCase() + (r.tool === "signature" && /^Без подписи/.test(r.verdict[1] || "") ? " — у небольших программ это нормально" : "") : ({clean: "всё чисто", threat: "нашёл угрозу", suspicious: "подозревает", unknown: "файла нет в базе — это нормально для редких файлов",
+    r.verdict?.[0] === "unknown" && tool(r.tool) && !isService(tool(r.tool)) ? (r.verdict[1] || "").replace(/^./, c => c.toLowerCase()) + (r.tool === "signature" && /^Без подписи/.test(r.verdict[1] || "") ? " — у небольших программ это нормально" : "") : ({clean: "всё чисто", threat: "нашёл угрозу", suspicious: "подозревает", unknown: "файла нет в базе — это нормально для редких файлов",
     error: "не смог проверить", launched: "открыт"}[r.verdict?.[0]] || r.verdict?.[1]);
   const probs = running ? [] : rows.filter(r => r.verdict?.[0] === "error").map(r => ({step: r.tool_name, text: `не смог проверить: ${r.verdict?.[1] || "ошибка"}` + (r.code != null ? ` (код ${r.code})` : ""),
     fix: tool(r.tool)?.needs_data ? {run: [r.tool, tool(r.tool).needs_data.mode]} : null}))

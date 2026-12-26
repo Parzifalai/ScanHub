@@ -58,12 +58,13 @@ VirusTotal не принял файл больше 32 МБ	VirusTotal didn't acc
 Плохого не увидел (не запускал)	Saw nothing bad (not run)
 Подписи разработчика нет: телефон такое приложение не установит.	There's no developer signature: a phone won't install this app.
 Подпись разработчика есть, но чья она, сказать нельзя: в Android её делает сам автор.	There is a developer signature, but it can't tell you who made it: on Android the author creates it.
-Приложение Android, подпись Windows не нужна	Android app, no Windows signature needed
+приложение Android, подпись Windows не нужна	Android app, no Windows signature needed
 Это отладочная сборка: для своего приложения нормально, а чужое в таком виде ставить не стоит.	This is a debug build: normal for your own app, but don't install someone else's app in this form.
 Это приложение для Android. Полигон запускает только программы Windows, поэтому его не запускаю, а разбираю, как оно устроено.	This is an Android app. Test Range runs only Windows programs, so instead of running it I examine how it's built.
 Это приложение для Android: подпись Windows к нему не относится.	This is an Android app: the Windows signature doesn't apply to it.
 в базе нет, отправлю файл	not in the database, about to send the file
 внутри спрятано второе приложение, и оно просит права его установить	a second app is hidden inside, and it asks for the right to install it
+в базе нет, отправляю файл	not in the database, sending the file
 жду очереди: сначала файл уходит в другой сервис	waiting in line: the file is going to another service first
 журнал звонков	call log
 интернет медленный (ещё около	slow internet connection (about
@@ -91,3 +92,6 @@ VirusTotal не принял файл больше 32 МБ	VirusTotal didn't acc
 чтение чужих уведомлений	reading other apps' notifications
 связь прервалась во время отправки	the connection was interrupted while sending
 паспорт приложения не читается	-
+Приложение Android, подпись Windows не нужна	Android app, no Windows signature needed
+опасно:	dangerous:
+подозрительно:	suspicious:
