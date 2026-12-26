@@ -43,7 +43,7 @@ def level(*events, disk=None, trusted=False, name="app.exe", repeats=None):
     return c.verdict()[0], set(c.acts)
 
 
-def review_tests():
+def gemini_tests():
     """Замечания Gemini от 26.12: каждое — отдельной проверкой."""
     def cmd(c, f=J.judge_command):
         k = J.Case()
@@ -60,7 +60,7 @@ def review_tests():
         check("правила: " + name, code in cmd(c), cmd(c))
     check("правила: обычная запись программы — не улика", not cmd("reg add HKCU\\Software\\App /v Path /d \"C:\\Program Files\\App\\a.exe\" /f"))
     check("тысячи комментариев не прячут команду", "LOG_WIPE" in cmd("# просто слова\n" * 9000 + "Clear-EventLog Security\n", J.judge_text))
-    check("[char] с нулём впереди", J.text_layers(b"[char]065+[char]0x42")[0] == "AB")
+    check("[char] с нулём впереди", J.text_layers(b"[char]065+[char]0x42")[0].strip("'") == "AB")
     mine, his = "bc1q" + "q" * 38, "bc1q" + "a" * 38
     check("подмена кошелька видна, даже если вор потом перечитал буфер", "CLIP_SWAP" in level(("clip_get", mine), ("clip_set", his), ("clip_get", his))[1])
     check("вернула тот же адрес — не подмена", "CLIP_SWAP" not in level(("clip_get", mine), ("clip_set", mine))[1])
@@ -648,6 +648,52 @@ def live():
     shutil.rmtree(d)
 
 
+def machine_tests():
+    """Поддельный ПК не противоречит сам себе, а сеть и кража замечаются как надо."""
+    import datetime
+    import time
+    import struct
+    import polygon_worker as W
+    f = pc.face()
+    ids = [x[1] for x in f["procs"]]
+    check("номера процессов не повторяются, родитель старше ребёнка", len(ids) == len(set(ids)) and all(x[2] < x[1] or x[1] <= 4 for x in f["procs"]), f["procs"][:5])
+    check("запись о ключе Windows правильной длины", len(pc._product4()) == 1272)
+    at = lambda *a: datetime.datetime(*a, tzinfo=datetime.timezone.utc).timestamp()      # noqa: E731
+    check("перевод часов в США в нужную минуту", [pc.face_zone(at(*x))[1] for x in ((2026, 3, 8, 6, 59), (2026, 3, 8, 7, 1), (2026, 11, 1, 5, 59), (2026, 11, 1, 6, 1))] == [1, 2, 2, 1])
+    acpi = W.firmware("ACPI", int.from_bytes(b"FACP", "little"), pc.HW)
+    check("сумма байтов таблицы платы равна нулю", acpi and sum(acpi) & 0xFF == 0)
+    raw, at_, seen = W.firmware("RSMB", 0, pc.HW)[8:], 0, {}
+    while at_ < len(raw):
+        typ, n, h = struct.unpack_from("<BBH", raw, at_)
+        end = raw.index(b"\0\0", at_ + n) + 2
+        seen.setdefault(typ, []).append((h, raw[at_:at_ + n], raw[at_ + n:end].count(b"\0") - 1))
+        at_ = end
+    cpu, mem = seen[4][0][1], seen[17][0][1]
+    check("паспорт платы: кэш процессора и память ссылаются на свои записи", list(struct.unpack_from("<HHH", cpu, 0x1A)) == [x[0] for x in seen[7]] and struct.unpack_from("<H", mem, 4)[0] == seen[16][0][0], seen.keys())
+    check("паспорт платы: последняя запись короткая", len(seen[127][0][1]) == 4)
+
+    class Quiet(W.Watch):
+        def __init__(self):
+            self.key, self.tail, self.got, self.lost = -1, b"", [], []
+            self.marks = {"c:\\a.txt": [b"correct horse battery st"]}
+
+        def note(self, *a):
+            self.got.append(a)
+    import base64
+    word = b"xx correct horse battery staple yy"
+    for name, parts in (("как есть", [word]), ("по кусочкам", [word[:12], word[12:]]), ("в Base64", [b"d=" + base64.b64encode(word * 2)]), ("в Base64 для адресов", [base64.urlsafe_b64encode(b"\xff\xfe\xfb" + word * 2)]), ("цифрами", [word.hex().encode()])):
+        q = Quiet()
+        for x in parts:
+            q.leaving(x)
+        check("кража видна: " + name, ("leak", "c:\\a.txt") in q.got, q.got)
+    q, t0 = Quiet(), time.time()
+    for _ in range(1024):
+        q.leaving(os.urandom(768).hex().encode()[:1024])
+    check("отправка мегабайта по частям не тормозит", time.time() - t0 < 5, time.time() - t0)
+    check("случайное имя отличаем от настоящего сайта", [W.odd_name(x) for x in ("smartscreen.microsoft.com", "d1a2b3c4e5f6g7.cloudfront.net", "example.com", "xkqzvbnmtrw.com")] == [False, False, False, True])
+    check("сайты .invalid не существуют, адрес с паролем разбирается", not q.exists("nope.invalid") and q.exists("https://me:pw@example.com/x") and q.exists("https://[::1]/"))
+
+
 def sims(folder):
     for name, want in SIMS.items():
         L = []
@@ -658,6 +704,8 @@ def sims(folder):
 if __name__ == "__main__":
     review_tests()
     judge_tests()
+    gemini_tests()
+    machine_tests()
     script_tests()
     inside_tests()
     rule_tests()

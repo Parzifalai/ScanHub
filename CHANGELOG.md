@@ -10,6 +10,7 @@ The text of the newest version's section goes into the GitHub release descriptio
 - It runs an unknown file on a fake computer inside an emulator and watches what the file does: whether it damages documents, reads passwords, or gets into other programs and startup. The file never runs in your real Windows.
 - If a program waits an hour or a day before it starts, time on the fake computer is skipped forward.
 - It checks programs, scripts, MSI installers, shortcuts, macros in documents, and whatever is inside ZIP, 7z, RAR, ISO and CAB files.
+- PowerShell scripts are read, not run: the emulator is too slow for them.
 - A “person” sits at the fake computer: they move the mouse, type and press buttons. This exposes programs that steal typed text or wait until someone sits down at the computer.
 - It extracts the code from programs built with Python and looks for a ready-made theft kit in the file: a list of other people's passwords and a bot to send them to.
 - The file is taken apart in a locked Windows sandbox that can't see your files or the internet. If that sandbox doesn't work on some computer, a simpler one is used.

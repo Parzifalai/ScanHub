@@ -98,9 +98,17 @@ def firmware(kind, num, hw):
     return bytes(t)
 
 
+REAL = ("microsoft.com", "windows.com", "windowsupdate.com", "msftconnecttest.com", "live.com", "office.com", "azureedge.net", "windows.net", "cloudfront.net", "akamaihd.net", "akamaiedge.net", "akamaized.net",
+        "fastly.net", "amazonaws.com", "googleapis.com", "googleusercontent.com", "gstatic.com", "google.com", "digicert.com", "github.com", "githubusercontent.com", "trycloudflare.com", "workers.dev",
+        "pages.dev", "discordapp.com", "discord.com", "telegram.org")
+
+
 def odd_name(host):
     """Похоже ли имя сайта на набор случайных букв. Настоящие ПК на такой адрес ответа не получат."""
-    part = max(host.lower().rstrip(".").split(".")[:-1] or [host], key=len)
+    host = host.lower().rstrip(".")
+    if any(host == r or host.endswith("." + r) for r in REAL):      # у больших сетей случайные имена бывают и настоящие
+        return False
+    part = max(host.split(".")[:-1] or [host], key=len)
     if len(part) < 10 or part.startswith("xn--"):
         return False
     vowels, digits = sum(c in "aeiouy" for c in part), sum(c.isdigit() for c in part)

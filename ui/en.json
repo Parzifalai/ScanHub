@@ -5432,6 +5432,7 @@
 "Скрипт прячет своё окно": "The script hides its window",
 "Скрипт с подозрительными аргументами": "A script with suspicious arguments",
 "Скрипт скачивает код из интернета и сразу его запускает": "The script downloads code from the internet and runs it right away",
+"Скрипты PowerShell полигон не запускает, а читает: раскрывает спрятанное и ищет опасные команды.": "Test Range reads PowerShell scripts instead of running them: it unpacks hidden parts and looks for dangerous commands.",
 "Скрыт:": "Hidden:",
 "Скрытая программа держит в памяти около 2 ГБ — столько нужно для добычи Monero": "A hidden program holds about 2 GB in memory — that's what Monero mining needs",
 "Скрытая программа ровно и без пауз нагружает процессор": "A hidden program loads the processor steadily and without pauses",

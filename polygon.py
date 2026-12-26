@@ -42,8 +42,7 @@ MAX_RUNS, MAX_DEPTH, MAX_SAMPLE, MAX_REPORT = 5, 2, 300 << 20, 12 << 20
 _SYS = "c:/windows/system32/"
 HOSTS = {**dict.fromkeys((".bat", ".cmd"), ("cmd.exe", 'cmd.exe /d /c "{}"')),
          **dict.fromkeys((".jse", ".vbs", ".vbe", ".wsf"), ("cscript.exe", 'cscript.exe //nologo "{}"')),
-         ".js": ("cscript.exe", 'cscript.exe //nologo //e:{{F414C260-6AC0-11CF-B6D1-00AA00BBBB58}} "{}"'),
-         ".ps1": ("windowspowershell/v1.0/powershell.exe", 'powershell.exe -NoLogo -NonInteractive -ExecutionPolicy Bypass -File "{}"')}
+         ".js": ("cscript.exe", 'cscript.exe //nologo //e:{{F414C260-6AC0-11CF-B6D1-00AA00BBBB58}} "{}"')}
 XOR = bytes(b ^ 0xA5 for b in range(256))
 _busy = threading.Lock()
 
@@ -516,7 +515,9 @@ def _analyze(path, emit, stopped, deep, progress):
                     with open(q, "rb") as f:
                         judge.python_code(case, f.read(), name, os.path.basename(q).startswith("entry"), trusted)
             ext = os.path.splitext(name)[1].lower()
-            if kind not in ("exe", "dll") and not (kind == "script" and ext in HOSTS and (deep or ext != ".ps1")):       # PowerShell в эмуляторе очень медленный
+            if kind not in ("exe", "dll") and not (kind == "script" and ext in HOSTS):
+                if ext in (".ps1", ".psm1"):               # PowerShell в эмуляторе и за четыре минуты не доходит до самого скрипта
+                    emit("Скрипты PowerShell полигон не запускает, а читает: раскрывает спрятанное и ищет опасные команды.")
                 cov.append("static" if kind == "script" else "none")
                 continue
             n += 1
