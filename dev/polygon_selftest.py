@@ -23,7 +23,7 @@ import polygon_judge as J  # noqa: E402
 import polygon_pc as pc  # noqa: E402
 
 OK, FAIL = [], []
-SIMS = {"ransom": "threat", "stealer": "threat", "sleeper": "threat", "loader": "suspicious", "inject": "threat", "hollow": "threat", "patch": "suspicious",
+SIMS = {"ransom": "threat", "stealer": "threat", "sleeper": "threat", "loader": "suspicious", "inject": "threat", "hollow": "threat", "patch": "suspicious", "clipper": "threat",
         "unpack": "clean", "defender": "threat", "keylog": "suspicious", "typed": "threat", "poll": "threat", "badout": "threat", "shell": "threat", "plain": "clean", "setup": "clean"}
 
 
@@ -314,6 +314,15 @@ def review_tests():
     c = J.Case()
     J.assess(c, {"events": [], "repeats": {}}, {}, pics, [], "", "a.exe", False)
     check("описания на двух языках — не записка вымогателя", "NOTE" not in c.acts)
+    mine, other = "0x" + "a1" * 20, "0x" + "b2" * 20
+    for what, get, put, want in (("подмена адреса кошелька", mine, other, True), ("тот же адрес", mine, mine, False), ("обычный текст", mine, "привет", False),
+                                 ("другая монета", mine, "T" + "a" * 33, False)):
+        c = J.Case()
+        J.assess(c, {"events": [[0, "clip_get", get], [0, "clip_set", put]], "repeats": {}}, {}, {}, [], "", "a.exe", False)
+        check(f"буфер обмена: {what}", ("CLIP_SWAP" in c.acts) == want, dict(c.acts))
+    c = J.Case()
+    J.assess(c, {"events": [[0, "clip_set", other]], "repeats": {}}, {}, {}, [], "", "a.exe", False)
+    check("буфер обмена: кошелёк копирует свой адрес", "CLIP_SWAP" not in c.acts)
     # вторая рецензия правок
     for what, t in (("пустые строки", "\n" * 900000), ("пробелы после значения", "$a='x'" + " " * 900000 + "!"), ("пробелы в set", "set a=" + " " * 900000 + "|")):
         t0 = time.time()

@@ -19,6 +19,7 @@ DOC_EXT = r"(?:pdf|docx?|xlsx?|pptx?|jpe?g|png|gif|txt|mp3|mp4|avi|zip|rar|rtf|c
 A = {
     "RANSOM": (100, "decisive", "damage", "испортила документы и фото: так работают вирусы-вымогатели", "T1486"),
     "TYPED": (100, "decisive", "spy", "записала то, что человек набирал на клавиатуре", "T1056"),
+    "CLIP_SWAP": (100, "decisive", "steal", "подменила адрес кошелька в буфере обмена: деньги ушли бы чужому", "T1115"),
     "BACKUP_KILL": (100, "decisive", "damage", "пыталась удалить резервные копии Windows, чтобы файлы нельзя было вернуть", "T1490"),
     "STEAL": (100, "decisive", "steal", "прочитала сразу несколько хранилищ с паролями и кошельками", "T1555"),
     "INJECT": (100, "decisive", "inject", "встроила свой код в чужую программу", "T1055"),
@@ -462,6 +463,14 @@ def contents(case, name, cmds, notes, depth, emit):
 
 # ------------------------------------------------------------------ поступки
 
+COINS = {"btc": r"bc1[0-9a-z]{25,87}|[13][1-9A-HJ-NP-Za-km-z]{25,34}", "eth": r"0x[0-9a-fA-F]{40}", "trx": r"T[1-9A-HJ-NP-Za-km-z]{33}"}
+
+
+def coin(text):
+    """Похож ли весь текст на адрес кошелька, и какой."""
+    return next((k for k, rx in COINS.items() if re.fullmatch(rx, text.strip())), "")
+
+
 def assess(case, rep, decoys, disk, mem, sha, name, trusted, setup=False):
     """Разобрать один прогон. → новые файлы на диске поддельного ПК"""
     by = collections.defaultdict(list)
@@ -554,6 +563,10 @@ def assess(case, rep, decoys, disk, mem, sha, name, trusted, setup=False):
     # слежка и уловки
     if by["typed"]:
         case.add("TYPED", ", ".join(texts("typed")[:3]))
+    had = {coin(x): x.strip() for x in texts("clip_get") if coin(x)}
+    for x in texts("clip_set"):
+        if coin(x) in had and x.strip() not in {g.strip() for g in texts("clip_get")}:
+            case.add("CLIP_SWAP", f"{had[coin(x)][:8]}… → {x.strip()[:8]}…")
     hook = any(x and x[0] == 13 for x in by["hook"])
     if (hook or rep["repeats"].get("keys", 0) > 100) and by["net_send"]:
         case.add("KEYLOG")

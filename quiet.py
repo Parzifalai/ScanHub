@@ -3,11 +3,14 @@
 Подключается раньше всех: убирает из окружения PSModulePath. Если ScanHub запущен из PowerShell 7, эта переменная ведёт
 в папки PowerShell 7, и Windows PowerShell 5.1 не может загрузить свои же модули — например, проверку цифровых подписей.
 Без переменной Windows PowerShell берёт правильные пути сам."""
+import ctypes
 import filecmp
+import http.client
 import json
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import time
 
@@ -25,6 +28,61 @@ def run(cmd, timeout=60, **kw):
     except (OSError, subprocess.TimeoutExpired):
         empty = "" if kw.get("text") else b""
         return subprocess.CompletedProcess(cmd, -1, empty, empty)
+
+
+# ---------------------------------------------------------------- сертификаты сайтов на новой Windows
+
+_asked = {}
+
+
+def ask_windows(host, port=443):
+    """Попросить саму Windows открыть сайт: она проверит сертификат и, если корень есть в списке Microsoft, добавит его к себе."""
+    if _asked.get((host, port), 0) > time.time() - 600:
+        return False
+    _asked[(host, port)] = time.time()
+    P, U = ctypes.c_void_p, ctypes.c_uint32
+    try:
+        w = ctypes.WinDLL("winhttp")
+        for f, a in ((w.WinHttpOpen, [ctypes.c_wchar_p, U, P, P, U]), (w.WinHttpConnect, [P, ctypes.c_wchar_p, ctypes.c_ushort, U]),
+                     (w.WinHttpOpenRequest, [P, ctypes.c_wchar_p, ctypes.c_wchar_p, P, P, P, U])):
+            f.restype, f.argtypes = P, a
+        w.WinHttpSetTimeouts.argtypes = [P] + [ctypes.c_int] * 4
+        w.WinHttpSendRequest.argtypes = [P, P, U, P, U, U, P]
+        w.WinHttpCloseHandle.argtypes = [P]
+    except (OSError, AttributeError):
+        return False
+    s = c = r = None
+    try:
+        s = w.WinHttpOpen("ScanHub", 4, None, None, 0) or w.WinHttpOpen("ScanHub", 0, None, None, 0)
+        w.WinHttpSetTimeouts(s, 10000, 10000, 15000, 15000)
+        c = w.WinHttpConnect(s, host, port, 0)
+        r = w.WinHttpOpenRequest(c, "HEAD", "/", None, None, None, 0x800000)      # 0x800000 — только https
+        return bool(r and w.WinHttpSendRequest(r, None, 0, None, 0, 0, None))
+    finally:
+        for h in (r, c, s):
+            if h:
+                w.WinHttpCloseHandle(h)
+
+
+_connect = http.client.HTTPSConnection.connect
+
+
+def _https(self):
+    """Новая Windows знает не все корневые сертификаты: остальные она подгружает, когда встретит. Python этого не умеет,
+    и на новом ПК не скачивалось ничего. Проверка остаётся прежней: незнакомый Windows сертификат по-прежнему отказ."""
+    try:
+        return _connect(self)
+    except ssl.SSLCertVerificationError as e:
+        if self.sock:                                      # не self.close(): он забыл бы, что запрос уже начат
+            self.sock.close()
+            self.sock = None
+        if e.verify_code not in (2, 19, 20, 21) or not ask_windows(self._tunnel_host or self.host, self._tunnel_port or self.port or 443):
+            raise
+    self._context.load_default_certs(ssl.Purpose.SERVER_AUTH)
+    return _connect(self)
+
+
+http.client.HTTPSConnection.connect = _https
 
 
 def save_json(path, value, indent=None):

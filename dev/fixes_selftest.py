@@ -285,6 +285,97 @@ def _state(root):
 OLD = {"scanhub.py": b"old", "a.py": b"old", "ui\\x.js": b"old"}
 
 
+def t_https():
+    """Новая Windows не знает корневого сертификата: спрашиваем её и пробуем ещё раз, а отказ остаётся отказом."""
+    import http.client
+    import ssl
+    import quiet
+    real, ask, n = quiet._connect, quiet.ask_windows, []
+
+    def stub(fail, code):
+        def f(self):
+            n.append(1)
+            if len(n) <= fail:
+                e = ssl.SSLCertVerificationError(1, "нет корня")
+                e.verify_code = code
+                raise e
+        return f
+
+    def go(fail, code, learned):
+        n.clear()
+        quiet._connect, quiet.ask_windows = stub(fail, code), lambda h, p: learned
+        try:
+            http.client.HTTPSConnection("example.com").connect()
+            return True
+        except ssl.SSLCertVerificationError:
+            return False
+    try:
+        check("сертификат: Windows подгрузила корень — вторая попытка", go(1, 20, True) and len(n) == 2)
+        check("сертификат: Windows сайту не верит — отказ", not go(1, 20, False) and len(n) == 1)
+        check("сертификат: просрочен или чужое имя — отказ без второй попытки", not go(1, 10, True) and not go(1, 62, True) and len(n) == 1)
+    finally:
+        quiet._connect, quiet.ask_windows = real, ask
+
+
+def t_tidy():
+    import time
+    import scanhub as S
+    keep = S.DATA, S.LOGS, S.HISTORY_FILE, S.ULTRA_FILE
+    d = os.path.join(T, "tidy")
+    for n in ("aaaaaaaaaa.log", "bbbbbbbbbb.log", "cccccccccc.log", "мой.log"):
+        mk("tidy", "logs", n, data=b"1")
+    mk("tidy", "history.json", data=b'[{"id": "bbbbbbbbbb"}]')
+    for n in ("elev_" + "a" * 32 + ".started", "elev_" + "b" * 32 + ".started", "config.json"):
+        mk("tidy", n, data=b"{}")
+    old = time.time() - 40 * 86400
+    for n in ("logs\\aaaaaaaaaa.log", "logs\\bbbbbbbbbb.log", "logs\\мой.log", "elev_" + "a" * 32 + ".started", "config.json"):
+        os.utime(os.path.join(d, n), (old, old))
+    try:
+        S.DATA, S.LOGS, S.HISTORY_FILE, S.ULTRA_FILE = d, os.path.join(d, "logs"), os.path.join(d, "history.json"), os.path.join(d, "ultra.json")
+        n = S.tidy()
+        left = sorted(os.listdir(d)) + sorted(os.listdir(S.LOGS))
+        check("уборка за собой: только старые журналы вне истории", n == 2 and "bbbbbbbbbb.log" in left and "cccccccccc.log" in left and "мой.log" in left and "config.json" in left and "aaaaaaaaaa.log" not in left, left)
+    finally:
+        S.DATA, S.LOGS, S.HISTORY_FILE, S.ULTRA_FILE = keep
+    import metrics
+    check("простой считается и с геймпадом", isinstance(metrics.idle_seconds(), float))
+
+
+def t_python():
+    """Обновление встроенного Python: качаем только когда нужно, чужое не ставим."""
+    import hashlib
+    import io
+    import urllib.request
+    import zipfile
+    import scanhub as S
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        for n in ("python.exe", "python314._pth", "../evil.dll"):
+            z.writestr(n, "new")
+    data, asked = b.getvalue(), []
+
+    class Net(io.BytesIO):
+        pass
+
+    def net(req, timeout=0):
+        asked.append(req.full_url)
+        return Net(data)
+    v = sys.version_info
+    new, sha = f"{v[0]}.{v[1]}.{v[2] + 1}", hashlib.sha256(data).hexdigest()
+    keep = S.sys.executable, S.ROOT, urllib.request.urlopen
+    code = lambda ver, s: f'PY_EMBED = ("{ver}", "{s}")\n'
+    try:
+        urllib.request.urlopen, S.ROOT = net, os.path.join(T, "py")
+        d = os.path.join(T, "pynew")
+        check("Python: установленный человеком не трогаем", S.fresh_python(code(new, sha), d) == [] and not asked)
+        S.sys.executable = os.path.join(S.ROOT, "python", "pythonw.exe")
+        check("Python: та же версия и другой 3.x не ставятся", S.fresh_python(code("%d.%d.%d" % v[:3], sha), d) == [] and S.fresh_python(code(f"3.{v[1] + 1}.0", sha), d) == [] and not asked)
+        check("Python: чужой архив не ставится", S.fresh_python(code(new, "0" * 64), d) == [] and not os.path.exists(os.path.join(d, "python")))
+        check("Python: новый ставится, пути ScanHub и лишние файлы не трогаются", S.fresh_python(code(new, sha), d) == [os.path.join("python", "python.exe")] and "python.org" in asked[0], asked)
+    finally:
+        S.sys.executable, S.ROOT, urllib.request.urlopen = keep
+
+
 def t_update():
     import json
     import quiet
@@ -341,6 +432,9 @@ def t_update():
         check("обновление: занятый файл тоже заменился", _state(root)["a.py"] == b"new")
     finally:
         ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(h))
+    t_python()
+    t_tidy()
+    t_https()
     p = os.path.join(T, "j.json")
     quiet.save_json(p, {"a": 1})
     try:

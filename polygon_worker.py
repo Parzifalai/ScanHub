@@ -9,6 +9,7 @@ import collections
 import ctypes
 import json
 import os
+import random
 import re
 import struct
 import sys
@@ -146,6 +147,7 @@ class Watch:
         self.ms, self.cyc, self.asked, self.sleeps = 0.0, 0, 0, 0
         self.h, self.pend, self.exec, self.mods, self.back = {}, {}, {}, [], {}
         self.dumps, self.dumped, self.t0, self.main = [], 0, time.time(), None
+        self.clips = []
         self.payload, self.kids, self.fake_alloc, self.last_sys = {}, 0, 0x1F0000000, time.time()
         self.near = {m[1].lower().rsplit("/", 1)[-1] for m in job["mounts"] if "/downloads/" in m[1].lower()}
         self.wrote_to, self.disk, self.svc, self.stopped, self.kid = set(), 0, {}, set(), {}
@@ -1097,6 +1099,13 @@ class Watch:
                     app.write_register(R.rsp, top)
                 app.write_register(R.rip, proc)
                 return None
+            if self.clips and p[0]:                        # «в буфере обмена новое»: этого сообщения ждут и менеджеры буфера, и воры
+                wnd, num = self.clips.pop(0)
+                self.ms += 15100
+                clip_number(p)
+                app.write_memory(p[0], struct.pack("<QIIQQIiiI", wnd, num, 0, 0, 0, int(self.ms) & 0xFFFFFFFF, 0, 0, 0) if wide64 else struct.pack("<IIIIIii", wnd, num, 0, 0, int(self.ms) & 0xFFFFFFFF, 0, 0))
+                call.return_value = 1
+                return sg.ApiContinuation.intercept
             if self.buttons and p[0]:
                 wnd, num, box_ = self.buttons.pop(0)
                 self.ms += 900
@@ -1110,8 +1119,50 @@ class Watch:
         human("GetMessageW GetMessageA", [P] * 4)
         human("PeekMessageW PeekMessageA", [P] * 5)
         hook("BitBlt", [P] * 9, lambda p, w: self.note("bitblt"))
-        hook("GetClipboardData", [P], lambda p, w: self.note("clip_read"))
-        hook("SetClipboardData", [P] * 2, lambda p, w: self.note("clip_write"))
+        # буфер обмена: человек «скопировал» адрес кошелька. Вор подменит его своим, а обычной программе он ни к чему
+        coins = ("bc1q" + "".join(random.choices("023456789acdefghjklmnpqrstuvwxyz", k=38)), "0x" + "".join(random.choices("0123456789abcdef", k=40)),
+                 "T" + "".join(random.choices("123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz", k=33)))
+        clip = {"at": 0, "n": 0, "own": None, "len": 0}
+
+        def clip_get(p, _):
+            fmt = p[0] & 0xFFFFFFFF
+            if fmt not in (1, 13):
+                return 0
+            if not clip["at"]:
+                clip["at"] = app.memory.allocate_memory(0x1000, getattr(sg, "MemoryPermission", None) and sg.MemoryPermission.read_write or sg.windows.MemoryPermission.read_write, start=0x21000000 if self.wow else 0)
+            text = clip["own"] if clip["own"] is not None else coins[clip["n"] % 3]
+            if clip["own"] is None:                        # своё же, только что записанное, — не добыча
+                self.note("clip_get", text[:120])
+            data = text.encode("utf-16le" if fmt == 13 else "latin-1", "replace") + b"\0\0"
+            app.write_memory(clip["at"], data[:0x1000])
+            clip["len"] = min(len(data), 0x1000)
+            return clip["at"]
+
+        def clip_set(p, _):
+            fmt, h = p[0] & 0xFFFFFFFF, p[1]
+            if fmt not in (1, 13) or not h:
+                return None
+            at = self.u(h, ptr) if h & ptr else h          # у подвижной памяти номер указывает на ячейку с её адресом
+            text = self.wz(at, 200, fmt == 13)
+            self.note("clip_set", text[:120])
+            clip.update(own=text, n=clip["n"] + 1)
+            return h
+
+        def clip_number(p):
+            if self.ms - clip.get("ms", 0) > 15000:        # человек время от времени копирует что-то новое
+                clip.update(ms=self.ms, n=clip["n"] + 1, own=None)
+            return 57 + clip["n"]
+        hook("OpenClipboard", [P], lambda p, w: 1)
+        hook("CloseClipboard EmptyClipboard", [], lambda p, w: 1)
+        hook("IsClipboardFormatAvailable", [P], lambda p, w: int(p[0] & 0xFFFFFFFF in (1, 13)))
+        hook("GetClipboardSequenceNumber", [], lambda p, w: clip_number(p))
+        hook("GetClipboardData", [P], clip_get)
+        hook("SetClipboardData", [P] * 2, clip_set)
+        hook("GlobalLock", [P], lambda p, w: p[0] if p[0] and p[0] == clip["at"] else None)
+        hook("GlobalUnlock", [P], lambda p, w: 1 if p[0] and p[0] == clip["at"] else None)
+        hook("GlobalSize", [P], lambda p, w: clip["len"] if p[0] and p[0] == clip["at"] else None)
+        hook("AddClipboardFormatListener", [P], lambda p, w: (self.clips.extend([(p[0], 0x31D)] * 3), 1)[1])
+        hook("SetClipboardViewer", [P], lambda p, w: (self.clips.extend([(p[0], 0x308)] * 3), 0)[1])
         hook("CryptEncrypt", [P] * 7, lambda p, w: self.note("encrypt"))
         hook("BCryptEncrypt", [P] * 10, lambda p, w: self.note("encrypt"))
         hook("IsDebuggerPresent", [], lambda p, w: self.note("antidebug", "IsDebuggerPresent"))
@@ -1219,7 +1270,7 @@ class Watch:
                    calls=sum(self.cnt.values()), counts=dict(self.cnt.most_common(60)), events=self.ev, wow=self.wow,
                    dumps=[{k: d[k] for k in ("file", "kind", "size")} for d in self.dumps],
                    modules=[m[0] for m in self.mods][:200], say="".join(getattr(self, "say", ()))[:3000], errors={k: v for k, v in self.cnt.items() if k[0] == "!"},
-                   repeats={k[0]: n for k, n in self.seen.most_common(40) if k[0] in ("keys", "bitblt", "encrypt", "clip_read", "clip_write")})
+                   repeats={k[0]: n for k, n in self.seen.most_common(40) if k[0] in ("keys", "bitblt", "encrypt")})
         return res
 
     def on_module(self, m):

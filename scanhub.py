@@ -9,6 +9,8 @@ import sys
 VERSION = "2.6.0"
 # репозиторий на GitHub (владелец/имя), где выходят новые версии ScanHub; пусто — проверка обновлений ScanHub выключена
 UPDATE_REPO = "Parzifalai/ScanHub"
+# встроенный Python этой версии ScanHub: номер и SHA-256 архива с python.org. Его ставит обновление, а сборка архива сверяет с ним свой
+PY_EMBED = ("3.14.10", "90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159")
 
 def windows_lang():
     """Язык интерфейса Windows: «ru» для русской, «en» для остальных (первый запуск ScanHub — на языке системы)."""
@@ -1193,6 +1195,62 @@ def _upd(stage, pct, text):
     UPD_PROG.update(stage=stage, pct=round(pct, 1), text=text, error=None)
 
 
+def fresh_python(code, folder):
+    """Нужен ли новой версии ScanHub Python посвежее. Если да — скачать с python.org, сверить и разложить рядом с новыми файлами.
+    → список файлов для замены. Не вышло — остаётся прежний Python: ScanHub с ним работает."""
+    import hashlib
+    import io
+    import zipfile
+    here = os.path.join(ROOT, "python")
+    if os.path.normcase(os.path.dirname(os.path.abspath(sys.executable))) != os.path.normcase(here):
+        return []                                      # Python поставил сам человек: не наше дело
+    m = re.search(r'^PY_EMBED = \("(3\.\d+\.\d+)", "([0-9a-f]{64})"\)', code, re.M)
+    want = tuple(map(int, m.group(1).split("."))) if m else ()
+    if not m or want[:2] != sys.version_info[:2] or want <= sys.version_info[:3]:      # другой 3.x не подойдёт к установленным пакетам
+        return []
+    try:
+        _upd("python", 84, f"скачиваю Python {m.group(1)}")
+        req = urllib.request.Request(f"https://www.python.org/ftp/python/{m.group(1)}/python-{m.group(1)}-embed-amd64.zip", headers={"User-Agent": "ScanHub"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            data = r.read(60 << 20)
+        if hashlib.sha256(data).hexdigest() != m.group(2):
+            raise ValueError("контрольная сумма не совпала")
+        out = []
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            for n in z.namelist():
+                if not re.fullmatch(r"[\w.\-]+", n) or n.endswith("._pth"):      # пути к папкам ScanHub записаны в нашем ._pth
+                    continue
+                os.makedirs(os.path.join(folder, "python"), exist_ok=True)
+                with open(os.path.join(folder, "python", n), "wb") as f:
+                    f.write(z.read(n))
+                out.append(os.path.join("python", n))
+        return out
+    except (OSError, ValueError, zipfile.BadZipFile) as e:
+        print("Python не обновлён:", e)
+        shutil.rmtree(os.path.join(folder, "python"), ignore_errors=True)
+        return []
+
+
+def tidy(days=30):
+    """Убрать за собой: журналы проверок, которых уже нет в истории, и остатки оборвавшихся запусков. Чужие имена не трогаем."""
+    try:
+        keep = set()
+        for p in [HISTORY_FILE, ULTRA_FILE] + glob.glob(os.path.join(DATA, "ultra_history", "*")):
+            if os.path.isfile(p):
+                with open(p, encoding="utf-8", errors="replace") as f:
+                    keep.update(re.findall(r"\b[0-9a-f]{10}\b", f.read()))
+        now, n = time.time(), 0
+        for e in list(os.scandir(LOGS)) + list(os.scandir(DATA)):
+            m, old = re.fullmatch(r"([0-9a-f]{10})\.log", e.name), now - e.stat(follow_symlinks=False).st_mtime
+            if e.is_file(follow_symlinks=False) and (m and m[1] not in keep and old > days * 86400
+                                                     or re.fullmatch(r"elev_[0-9a-f]{32}\.(?:out\.json|started|progress)", e.name) and old > 86400):
+                os.remove(e.path)
+                n += 1
+        return n
+    except OSError:
+        return 0
+
+
 def self_update_start():
     """Обновление в фоне — окно спрашивает ход через /api/self_update/progress и рисует проценты."""
     if UPD_PROG.get("stage") not in (None, "error", "done"):
@@ -1272,6 +1330,7 @@ def self_update_apply():
             with open(dst, "wb") as f:
                 f.write(data)
             files.append(os.path.join(*parts))
+        files += fresh_python(z.read(strip + "scanhub.py").decode("utf-8"), new)
     quiet.swap_files(ROOT, up, files, lambda i: i % 10 or _upd("install", 86 + 12 * i / max(1, len(files)), f"ставлю новые файлы: {i} из {len(files)}"))
     copied = len(files)
     shutil.rmtree(up, ignore_errors=True)
@@ -4262,8 +4321,9 @@ def main():
                 except Exception as e:
                     print(f"  ошибка: {e}")
         return
+    tidy()
     # отодвинутые при обновлении занятые файлы (ScanHub.exe, библиотеки окна)
-    for old in [f for d in ("", "window", "launcher") for f in glob.glob(os.path.join(ROOT, d, "*.old"))]:
+    for old in [f for d in ("", "window", "launcher", "python") for f in glob.glob(os.path.join(ROOT, d, "*.old"))]:
         try:
             os.remove(old)
         except OSError:

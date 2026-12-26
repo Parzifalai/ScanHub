@@ -225,8 +225,39 @@ def power_mode():
         return None
 
 
+_PAD = {"dll": None, "seen": {}, "at": 0.0}
+
+
+def _pad_idle():
+    """Сколько секунд не трогали геймпад (None — его нет или ещё не трогали). Windows его не считает, и игра на нём выглядела простоем."""
+    import ctypes
+    if _PAD["dll"] is None:
+        try:
+            _PAD["dll"] = ctypes.WinDLL("xinput1_4")
+        except OSError:
+            _PAD["dll"] = False
+    if not _PAD["dll"]:
+        return None
+    now = time.time()
+    for i in range(4):
+        b = ctypes.create_string_buffer(16)                # первое число растёт с каждым нажатием и движением стика
+        if _PAD["dll"].XInputGetState(i, b):
+            _PAD["seen"].pop(i, None)
+            continue
+        n = int.from_bytes(b.raw[:4], "little")
+        if _PAD["seen"].get(i, n) != n:
+            _PAD["at"] = now
+        _PAD["seen"][i] = n
+    return now - _PAD["at"] if _PAD["at"] else None
+
+
 def idle_seconds():
-    """Сколько секунд не было ввода с клавиатуры и мыши."""
+    """Сколько секунд человек не трогал клавиатуру, мышь и геймпад."""
+    key, pad = _key_idle(), _pad_idle()
+    return min(key, pad) if key is not None and pad is not None else key
+
+
+def _key_idle():
     try:
         import ctypes
 
