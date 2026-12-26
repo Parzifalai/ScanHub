@@ -153,6 +153,7 @@ function prepMissing(){
   const out = Object.entries(PREP).filter(([id]) => tool(id) && !tool(id).ready && !tool(id).busy).map(([, n]) => n);
   if (tool("clamav")?.ready && tool("clamav").data_missing) out.push("базы ClamAV");
   if (tool("yara")?.data_missing) out.push("правила YARA");
+  if (tool("polygon")?.data_missing) out.push("эмулятор Полигона");
   return out;
 }
 function prepCard(){
@@ -272,7 +273,7 @@ function computeTodo(){
   for (const t of TOOLS) {
     const s = t.state || {};
     if (t.busy) continue;
-    if (prep && ["clamav", "yara"].includes(t.id) && t.data_missing) continue;      // это и так сделает «Подготовить»
+    if (prep && ["clamav", "yara", "polygon"].includes(t.id) && t.data_missing) continue;      // это и так сделает «Подготовить»
     if (t.ready && t.data_missing && t.needs_data) add("warn", `${t.name}: ${t.needs_data.label.charAt(0).toLowerCase() + t.needs_data.label.slice(1)}`, "Пока этого нет, сканер не участвует в проверках.",
       ["Скачать", `data-run="${t.id}" data-mode="${esc(t.needs_data.mode)}"`]);
     else if (s.error) add("warn", `${t.name}: не получилось`, s.error, ["Подробнее", `data-go-page="tools"`]);

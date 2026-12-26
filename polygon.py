@@ -618,6 +618,34 @@ def pick(folder, most=5):
     return [p for p in out if sigs.get(p, {}).get("status") != "Valid"][:most]
 
 
+RUNS = (".exe", ".scr", ".com", ".lnk", ".msi", ".docm", ".xlsm") + judge.SCRIPTS
+
+
+def choose(suspects, fresh=(), most=6, days=14):
+    """Что отдать полигону в глубокой проверке: сначала файлы, которые уже насторожили другие сканеры, потом свежие
+    программы без подписи. Подписанные издателем не берём: на каждую программу уходит до пары минут. → (файлы, сколько не вошло)"""
+
+    def fit(p):
+        try:
+            return p.lower().endswith(RUNS) and 0 < os.path.getsize(p) <= MAX_SAMPLE
+        except OSError:
+            return False
+
+    def born(p):
+        try:
+            return max(os.path.getmtime(p), os.path.getctime(p))      # время изменения у скачанного файла бывает старым
+        except OSError:
+            return 0
+    first = sorted(filter(fit, set(suspects)))
+    known, edge = {os.path.normcase(p) for p in first}, time.time() - days * 86400
+    new = [p for p in set(fresh) if p.lower().endswith((".exe", ".scr", ".com", ".msi")) and os.path.normcase(p) not in known and born(p) > edge and fit(p)]
+    new = sorted(new, key=born, reverse=True)[:60]
+    sigs = system.signatures(first + new) if first or new else {}
+    ok = lambda p: (sigs.get(p) or {}).get("status") != "Valid"
+    first, new = list(filter(ok, first)), list(filter(ok, new))
+    return (first + new)[:most], max(0, len(first) - most)
+
+
 KIDS = 1500 << 20                                         # сколько всего распаковываем за одну проверку
 
 

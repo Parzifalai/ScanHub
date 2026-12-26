@@ -6,7 +6,7 @@
 import ctypes
 import sys
 
-VERSION = "2.6.0"
+VERSION = "2.6.1"
 # репозиторий на GitHub (владелец/имя), где выходят новые версии ScanHub; пусто — проверка обновлений ScanHub выключена
 UPDATE_REPO = "Parzifalai/ScanHub"
 # встроенный Python этой версии ScanHub: номер и SHA-256 архива с python.org. Его ставит обновление, а сборка архива сверяет с ним свой
@@ -2856,7 +2856,7 @@ def prepare(prog=lambda s: None, cancel=lambda: False, trails=False):
     """Поставить недостающие рекомендуемые сканеры и скачать их базы. Уже готовое пропускается — можно нажимать повторно.
     trails — человек согласился с лицензией баз Maltrail (мастер первого запуска): скачать и их."""
     done, errors = [], []
-    step, total = [0], len(PREPARE) + 4
+    step, total = [0], len(PREPARE) + 5
     _prog = prog
 
     def prog(text):                                     # «37% · …» — окно рисует полосу и сколько осталось
@@ -2901,6 +2901,11 @@ def prepare(prog=lambda s: None, cancel=lambda: False, trails=False):
     if not cancel() and not yarascan.installed():
         v = wait_job(start_job("yara", "update", None), "правила YARA")
         (done if v[0] != "error" else errors).append("правила YARA" if v[0] != "error" else f"правила YARA: {v[1]}")
+    # эмулятор Полигона
+    step[0] += 1
+    if not cancel() and not polygon.why_not() and not polygon.installed():
+        v = wait_job(start_job("polygon", "update", None), "эмулятор Полигона (~8 МБ)")
+        (done if v[0] != "error" else errors).append("эмулятор Полигона" if v[0] != "error" else f"эмулятор Полигона: {v[1]}")
     # правила Atomdrift: скачать сейчас и разобрать заранее, чтобы первая проверка не ждала 1–3 минуты
     step[0] += 1
     ats = tool_state(state(), "atomscan")

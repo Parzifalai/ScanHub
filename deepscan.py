@@ -1198,6 +1198,7 @@ class DeepScan:
             ("clamav", "ClamAV", "программы, скрипты, архивы и документы в Загрузках, на Рабочем столе, в TEMP и AppData", self.s_clamav),
             ("yara", "Правила YARA", "7 тыс. правил Elastic и YARA Forge по тем же файлам, что и ClamAV", self.s_yara),
             ("atomscan", "Atomdrift Scan", "процессы, автозагрузка и временные папки (ИИ-анализ)", self.s_atomscan),
+            ("polygon", "Полигон", "свой движок ScanHub: запускает подозрительные и свежие программы без подписи на поддельном компьютере", self.s_polygon),
             ("online", "Онлайн-сверка", "VirusTotal и Filescan по подозрительным файлам", self.s_online),
         ]
         for sid, title, hint, _ in plan:
@@ -1692,6 +1693,47 @@ class DeepScan:
         s.update(verdict="suspicious" if real else "clean",
                  label=(f"подозрительных: {len(real)}" if real else f"чисто ({total} файлов)") +
                        (f", ложных тревог: {len(fp)}" if fp else ""))
+
+    def s_polygon(self, s):
+        """Свой движок: самые подозрительные файлы запускаются на поддельном компьютере, а не в настоящей Windows."""
+        import polygon
+        if polygon.why_not():
+            return s.update(verdict="skipped", label="не для этого компьютера")
+        if not polygon.installed():
+            return self.fail(s, "не скачан", "эмулятор Полигона не скачан — подозрительные программы не запускались на поддельном компьютере",
+                             {"run": ["polygon", "update"]})
+        own = ROOT.lower() + os.sep
+        mine = lambda p: not p.lower().startswith(own)
+        files, rest = polygon.choose(filter(mine, self.suspects), filter(mine, self.targets or []))
+        if not files:
+            return s.update(verdict="clean", label="проверять нечего: подозрительных программ нет")
+        t0, seen, bad, blind = time.time(), 0, [], 0
+        for n, f in enumerate(files):
+            if self.stopped() or n and time.time() - t0 > 480:      # не больше 8 минут, начатый файл доводим до конца
+                break
+            self.emit(f"  {n + 1} из {len(files)}: {f}")
+            _, v, d = polygon.analyze(f, lambda t: self.emit("    " + str(t).replace("\n", "\n    ")), self.stopped)
+            if self.stopped():
+                break
+            seen += 1
+            blind += v[0] in ("unknown", "error")
+            if v[0] not in ("threat", "suspicious"):
+                continue
+            bad.append(v[0])
+            acts = [a["text"] for a in (d or {}).get("acts") or [] if a["kind"] in ("decisive", "core")] or [v[1]]
+            s["findings"].append(f"{'⚠ ' if v[0] == 'threat' else ''}{os.path.basename(f)}: на поддельном компьютере программа {'; '.join(acts[:3])} · {f}")
+            self.suspects.add(f)
+            if os.path.isfile(f):
+                s["files"].append({"path": f, "name": acts[0], "engine": "Полигон"})
+        if blind:
+            s["findings"].append(f"к сведению: не удалось проверить на поддельном компьютере: {blind}")
+        late = len(files) - seen + rest
+        if late and not self.stopped():
+            s["findings"].append(f"к сведению: не хватило времени на файлы: {late} — их можно проверить по одному в «Проверка»")
+        ok = seen - blind - len(bad)
+        s.update(verdict="threat" if "threat" in bad else "suspicious" if bad else "clean" if ok else "unknown",
+                 label=(f"опасных: {bad.count('threat')}, подозрительных: {bad.count('suspicious')}" if bad else f"проверено программ: {ok}, плохого не увидел" if ok
+                        else "программы не заработали на поддельном компьютере"))
 
     def s_online(self, s):
         cfg = self.ctx["config"]()

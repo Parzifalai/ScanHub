@@ -21,7 +21,7 @@ PLAN = [
      "hint": "свежие базы Defender, ClamAV и правил YARA, недостающие сканеры и выбранные дополнительные антивирусы — без них новые вирусы не найти"},
     {"id": "quick", "title": "Быстрая проверка", "mins": 4,
      "hint": "Microsoft Defender: память, автозагрузка и системные папки"},
-    {"id": "deep", "title": "Глубокая проверка", "mins": 25, "admin": True,
+    {"id": "deep", "title": "Глубокая проверка", "mins": 30, "admin": True,
      "hint": "все сканеры по очереди: внедрённый код в процессах, майнеры, сеть, автозагрузка, исключения Defender, браузеры, файлы в опасных местах, онлайн-сверка"},
     {"id": "clean", "title": "Очистка", "mins": 3,
      "hint": "мусор, кэши, оперативная память, битые ярлыки и старые драйверы",
@@ -295,6 +295,14 @@ class Ultra:
                 self.add(s, "warn", "Правила YARA не обновились", (j.get("verdict") or ["", ""])[1], {"run": ["yara", "update"], "label": "Повторить"})
         elif y and y["ready"]:
             done.append("YARA (свежие)")
+        g = tv.get("polygon")
+        if deep and g and g["ready"] and g.get("data_missing") and not self.stopped():
+            s["progress"] = "скачиваю эмулятор Полигона (~8 МБ)"
+            j = self.tool_job(s, "polygon", "update")
+            if (j.get("verdict") or [""])[0] == "clean":
+                done.append("Полигон")
+            else:
+                self.add(s, "warn", "Эмулятор Полигона не скачался", (j.get("verdict") or ["", ""])[1], {"run": ["polygon", "update"], "label": "Повторить"})
         # дополнительные антивирусы — скачиваем сразу, а не через пару часов в конце: если интернет пропадёт, видно в начале
         if "extra" in self.sel["steps"] and not self.stopped():
             got = self._fetch_extra(s)
