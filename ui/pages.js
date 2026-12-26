@@ -332,7 +332,7 @@ function renderTodo(){
 // сканеры, которые не смогли участвовать в «Проверить файл/папку», — чтобы пользователь видел, что проверка неполная
 function excludedOf(tools){
   // дополнительные онлайн-сервисы (optional) без ключа — не «неполная проверка», а просто не подключены
-  return TOOLS.filter(t => t.modes.some(m => m.multi) && !tools.includes(t) && (!t.ready || t.data_missing) && !(t.optional && isService(t) && !t.ready)).map(t => ({
+  return TOOLS.filter(t => t.modes.some(m => m.multi) && !tools.includes(t) && !canScan(t) && !(t.optional && isService(t) && !t.ready)).map(t => ({
     name: t.name,
     reason: (t.data_missing ? (t.needs_data?.label || "нет баз") : isService(t) ? "нет API-ключа" : status(t)[1]) + " — в проверке не участвовал",
     fix: t.data_missing && t.needs_data ? {run: [t.id, t.needs_data.mode]} : isService(t) ? {settings: true} : t.missing ? null : {install: t.id}}));
@@ -512,6 +512,8 @@ const cleanLog = t => String(t || "").split("\n").filter(l => !/^\s*[⠀-⣿]/.t
   .map(l => l.replace(/[\u3000-\u9fff\u4e00-\uffff]{3,}/g, "")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
 const extA = (href, label) => href ? `<a class="ext" href="${esc(href)}" target="_blank" rel="noopener">${esc(label)} ↗</a>` : "";
 function vtBlock(d, site = "VirusTotal"){
+  if (d.send_error) return `<div class="det-file"><div class="det-h"><b>${esc(d.name)}</b><span class="pill">нет в базе</span></div>
+    <div class="sub">Отправить файл не получилось: ${esc(d.send_error)}</div></div>`;
   if (d.missing) return `<div class="det-file"><div class="det-h"><b>${esc(d.name)}</b><span class="pill">нет в базе</span></div>
     <div class="sub">Этот файл на ${site} ещё никто не проверял. Отправлен только отпечаток (хэш), сам файл остался у тебя.</div></div>`;
   const E = d.engines || [], hits = E.filter(e => ["malicious", "suspicious"].includes(e.c));
@@ -578,9 +580,10 @@ function uploadOffer(rows){
   if (d.length !== 1 || !d[0].missing || !d[0].file) return "";        // одна проверка по хэшу и файла нет в базе
   const fs = tool("filescan")?.ready;
   return `<div class="note info upload-offer"><b>Этот файл ещё никто не проверял</b> — поэтому онлайн-сервисы ответили «нет в базе»: они ищут файл по отпечатку, сам файл ScanHub без спроса не отправляет.
-    Чтобы VirusTotal реально прогнал его через ~70 антивирусов, загрузи файл (до 32 МБ, обычно 1–3 минуты).
+    Чтобы VirusTotal реально прогнал его через ~70 антивирусов, загрузи файл (обычно 1–3 минуты).
     <div class="row-tools" style="margin-top:8px"><button class="small primary" data-upload="virustotal" data-file="${esc(d[0].file)}">Загрузить в VirusTotal</button>
-    ${fs ? `<button class="small" data-upload="filescan" data-file="${esc(d[0].file)}">Загрузить в Filescan (приватно)</button>` : ""}</div></div>`;
+    ${fs ? `<button class="small" data-upload="filescan" data-file="${esc(d[0].file)}">Загрузить в Filescan (приватно)</button>` : ""}
+    ${CFG?.send_missing ? "" : `<button class="small" data-send-always>Всегда отправлять такие файлы</button>`}</div></div>`;
 }
 
 function renderSimpleResult(){
@@ -608,7 +611,7 @@ function renderSimpleResult(){
   const el = r => { const s = Math.max(0, Math.round((Date.now() - new Date(r.started)) / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` };
   const vtSum = r => { const d = (r.details || []).filter(x => !x.missing); if (!d.length) return null;
     const hits = d.reduce((n, x) => n + (x.engines || []).filter(e => e.c === "malicious" || e.c === "suspicious").length, 0);
-    return d.length === 1 ? (hits ? `тревогу подняли ${hits} из ${d[0].total}` : `чисто у всех ${d[0].total}`) : (hits ? `тревоги в ${d.filter(x => x.positives || x.suspicious).length} из ${d.length} файлов` : `чисто, файлов: ${d.length}`) };
+    return (d[0].sent ? "в базе не было, отправил файл: " : "") + (d.length === 1 ? (hits ? `тревогу подняли ${hits} из ${d[0].total}` : `чисто у всех ${d[0].total}`) : (hits ? `тревоги в ${d.filter(x => x.positives || x.suspicious).length} из ${d.length} файлов` : `чисто, файлов: ${d.length}`)) };
   const plain = r => r.status === "running" ? `проверяет… ${r.started ? el(r) : ""}${r.progress ? " · " + progOf(r.progress).t : ""}${progOf(r.progress).f != null ? ` · ${Math.round(progOf(r.progress).f * 100)}%${etaText(r.started, progOf(r.progress).f) ? ", " + etaText(r.started, progOf(r.progress).f) : ""}` : ""}` :
     (r.tool === "virustotal" || r.tool === "metadefender") && vtSum(r) ? vtSum(r) :
     // CIRCL не ищет вирусы — он только подтверждает, что файл оригинальный из известного дистрибутива
@@ -616,6 +619,7 @@ function renderSimpleResult(){
       (r.details || []).some(d => d.known) ? ((r.details || []).length > 1 ? `известных оригинальных файлов: ${r.details.filter(d => d.known).length} из ${r.details.length}` : "известный оригинальный файл, не подменён")
       : r.verdict?.[0] === "error" ? "не смог проверить" : "нет в базе известных файлов — это нормально для новых версий и небольших программ") :
     (r.tool === "signature" || r.tool === "polygon") && r.verdict?.[0] === "clean" ? r.verdict[1] :
+    (r.details || []).some(d => d.send_error) ? "файла нет в базе, отправить не получилось: " + r.details.find(d => d.send_error).send_error :
     r.verdict?.[0] === "unknown" && tool(r.tool) && !isService(tool(r.tool)) ? (r.verdict[1] || "").toLowerCase() + (r.tool === "signature" ? " — у небольших программ это нормально" : "") : ({clean: "всё чисто", threat: "нашёл угрозу", suspicious: "подозревает", unknown: "файла нет в базе — это нормально для редких файлов",
     error: "не смог проверить", launched: "открыт"}[r.verdict?.[0]] || r.verdict?.[1]);
   const probs = running ? [] : rows.filter(r => r.verdict?.[0] === "error").map(r => ({step: r.tool_name, text: `не смог проверить: ${r.verdict?.[1] || "ошибка"}` + (r.code != null ? ` (код ${r.code})` : ""),
@@ -1829,7 +1833,7 @@ async function pollAlerts(){
     ALERTS = fresh.concat(ALERTS).slice(0, 200);
     if (ALERT_LAST !== null) for (const a of fresh) toast(a.title, a.text, a.level === "bad" ? "err" : "warn", 15000, () => {
       if (a.action?.page) { const [p, s] = a.action.page.split(":"); go(p, s) }
-      else if (a.action?.scan) { go("scan", "check"); scanBatch(a.action.scan, TOOLS.filter(t => t.ready && !t.data_missing && t.modes.some(m => m.multi))).then(b => { simpleBatch = b; renderSimpleResult() }) }
+      else if (a.action?.scan) { go("scan", "check"); scanBatch(a.action.scan, TOOLS.filter(t => canScan(t) && t.modes.some(m => m.multi))).then(b => { simpleBatch = b; renderSimpleResult() }) }
     });
     ALERT_LAST = r.last;
     if (fresh.length && PAGE === "health" && SUB === "alerts") redrawPanels();
@@ -2068,7 +2072,7 @@ async function dropUpload(id, file){
 async function dropScan(dt){
   const ents = [...dt.items].filter(i => i.kind === "file").map(i => ({file: i.getAsFile(), dir: !!i.webkitGetAsEntry?.()?.isDirectory})).filter(x => x.file);
   if (!ents.length) return;
-  const tools = TOOLS.filter(t => t.ready && !t.data_missing && t.modes.some(m => m.multi));
+  const tools = TOOLS.filter(t => canScan(t) && t.modes.some(m => m.multi));
   if (!tools.length) return say("Сначала установи хотя бы один сканер — в разделе «Сканеры» или «Защита от вирусов».", "Нечем проверять");
   if (ents.some(x => x.dir) && ents.length > 1) return say("Перетащи папку отдельно от других файлов — или выбери её кнопкой «Проверить папку».", "Папку — по одной");
   let paths;

@@ -193,7 +193,7 @@ def config():
     cfg = {"github_token": "", "check_every_hours": 6, "virustotal_key": "", "filescan_key": "", "metadefender_key": "", "hybrid_key": "",
            "gemini_key": "", "deepseek_key": "", "ai_provider": "", "ai_model": "", "ai_files": "meta", "report_url": "", "lang": windows_lang(),
            "alerts_on": True,
-           "vt_files": 8, "fs_files": 20, "smart_mb": 100, "folder_full": False}
+           "vt_files": 8, "fs_files": 20, "smart_mb": 100, "folder_full": False, "send_missing": False}
     raw = load_json(CONFIG_FILE, {})
     cfg.update(raw)
     for k in SECRET_KEYS:
@@ -901,11 +901,13 @@ def start_job(tid, mode_id, target, batch=None):
                 mm = re.match(r"^\[(\d+)/(\d+)\]", line)
                 if mm:
                     job["progress"] = f"файл {mm.group(1)} из {mm.group(2)}"
+                elif line.startswith("Загружаю "):
+                    job["progress"] = "в базе нет, отправил файл и жду ответа"
             try:
                 code, v = services.run(m["source"]["service"], mode["action"], config().get(m["source"].get("key") or "", ""),
                                        target, emit, lambda: job.get("stop"),
                                        limit=config()["vt_files" if m["source"]["service"] == "virustotal" else "fs_files"],
-                                       details=job.setdefault("details", []))
+                                       details=job.setdefault("details", []), send_missing=bool(batch) and bool(config().get("send_missing")))
             except Exception as e:
                 job["lines"].append(f"[ScanHub] ошибка: {e}")
                 code, v = 3, ["error", "Ошибка"]
@@ -3304,7 +3306,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                    "metadefender_key": bool(c["metadefender_key"]), "hybrid_key": bool(c["hybrid_key"]),
                                    "github_token": bool(c["github_token"]), "alerts_on": bool(c.get("alerts_on", True)),
                                    "check_every_hours": c["check_every_hours"], "vt_files": c["vt_files"], "fs_files": c["fs_files"],
-                                   "smart_mb": c["smart_mb"], "folder_full": bool(c["folder_full"]), "ctx_menu": ctxmenu_on(), "errors_auto": bool(c.get("errors_auto"))})
+                                   "smart_mb": c["smart_mb"], "folder_full": bool(c["folder_full"]), "send_missing": bool(c["send_missing"]), "ctx_menu": ctxmenu_on(), "errors_auto": bool(c.get("errors_auto"))})
         if u.path == "/api/log":
             h = next((x for x in load_json(HISTORY_FILE, []) if x["id"] == q.get("id")), None)
             if not h or not os.path.exists(h["log"]):
@@ -3486,6 +3488,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             c[k] = max(lo, min(hi, int(body[k] or dflt)))
                     if "folder_full" in body:
                         c["folder_full"] = bool(body["folder_full"])
+                    if "send_missing" in body:
+                        c["send_missing"] = bool(body["send_missing"])
                     if "check_every_hours" in body:
                         c["check_every_hours"] = max(1, min(168, int(body["check_every_hours"])))
                     if body.get("lang") in ("ru", "en"):

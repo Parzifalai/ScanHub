@@ -1,7 +1,7 @@
 """Онлайн-сервисы проверки: VirusTotal и Filescan.io.
 
 По умолчанию отправляется только SHA-256 файла (сам файл не уходит никуда).
-Загрузка файла целиком — отдельный режим, только по явной кнопке.
+Загрузка файла целиком — по явной кнопке или если человек включил «отправлять файл, если его нет в базах».
 """
 import base64
 import hashlib
@@ -18,6 +18,10 @@ RISKY = {".exe", ".dll", ".scr", ".msi", ".com", ".sys", ".bat", ".cmd", ".ps1",
          ".wsf", ".hta", ".jar", ".lnk", ".zip", ".rar", ".7z", ".iso", ".img", ".docm", ".xlsm", ".pptm", ".apk",
          ".py", ".appx", ".msix", ".cpl", ".pif"}
 MAX_UPLOAD = 32 * 1024 * 1024
+BIG_UPLOAD = 200 * 1024 * 1024       # больше — долго грузить и держать в памяти
+# сами отправляются только программы и скрипты: в документах и архивах бывает личное, для них остаётся кнопка
+AUTO_UPLOAD = {".exe", ".dll", ".scr", ".msi", ".com", ".sys", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".hta",
+               ".jar", ".lnk", ".apk", ".appx", ".msix", ".cpl", ".pif"}
 
 
 class ServiceError(Exception):
@@ -124,7 +128,7 @@ class VirusTotal:
             h = {"x-apikey": self.key, "accept": "application/json"}
             if ctype:
                 h["Content-Type"] = ctype
-            code, body = request(self.API + path, h, data, method)
+            code, body = request(path if path.startswith("https://") else self.API + path, h, data, method, 600 if data else 120)
             if code == 429:
                 self.emit("  VirusTotal: превышен лимит, жду минуту…")
                 nap(61, self.stopped)
@@ -188,11 +192,17 @@ class VirusTotal:
 
     def upload(self, path):
         size = os.path.getsize(path)
-        if size > MAX_UPLOAD:
-            raise ServiceError("файл больше 32 МБ — бесплатный API такие не принимает")
+        if size > BIG_UPLOAD:
+            raise ServiceError("файл больше 200 МБ, такие ScanHub не отправляет")
         self.emit(f"Загружаю {os.path.basename(path)} ({size // 1024} КБ) в VirusTotal…")
         data, ctype = multipart({}, "file", path)
-        code, body = self.call("/files", data, ctype)
+        where = "/files"
+        if size > MAX_UPLOAD:                              # большим файлам VirusTotal выдаёт отдельный одноразовый адрес
+            code, body = self.call("/files/upload_url")
+            where = body.get("data") if code == 200 else None
+            if not str(where).startswith("https://www.virustotal.com/"):
+                raise ServiceError("VirusTotal не принял файл больше 32 МБ")
+        code, body = self.call(where, data, ctype)
         if code != 200:
             raise ServiceError(f"загрузка не удалась ({code}): {body.get('error', {}).get('message', '')}")
         attrs, meta = self.wait_analysis(body["data"]["id"])
@@ -257,7 +267,8 @@ class Filescan:
             link = f"https://www.filescan.io/uploads/{reps[0].get('flow_id')}/reports/{reps[0].get('report_id')}/overview"
             self.emit(f"  отчёт: {link}")
         self.details.append({"file": path, "name": os.path.basename(path), "sha": sha, "verdict": v, "raw": raw,
-                             "reports": len(reps), "link": link})
+                             "reports": len(reps), "link": link,
+                             **({"missing": True} if v == "unknown" and not reps else {})})        # на незнакомый файл Filescan отвечает «unknown», а не 404
         return v
 
     def wait_flow(self, flow):
@@ -312,15 +323,16 @@ MD_CAT = {0: "undetected", 1: "malicious", 2: "suspicious", 3: "failure", 4: "ma
 
 
 class MetaDefender:
-    """~20–30 антивирусных движков OPSWAT. Сверка только по хэшу — сам файл не отправляется."""
+    """~20–30 антивирусных движков OPSWAT."""
     API = "https://api.metadefender.com/v4"
 
     def __init__(self, key, emit, stopped, details=None):
         self.key, self.emit, self.stopped = key, emit, stopped
         self.details = details if details is not None else []
 
-    def call(self, path):
-        code, body = request(self.API + path, {"apikey": self.key, "accept": "application/json"})
+    def call(self, path, data=None, ctype=None):
+        code, body = request(self.API + path, {"apikey": self.key, "accept": "application/json", **({"Content-Type": ctype} if ctype else {})},
+                             data, timeout=600 if data else 120)
         if code in (401, 403):
             raise ServiceError("неверный API-ключ MetaDefender (Настройки)")
         if code == 429:
@@ -337,6 +349,27 @@ class MetaDefender:
             return "unknown"
         if code != 200:
             raise ServiceError(f"MetaDefender ответил {code}: {(body.get('error') or {}).get('messages', [''])[0]}")
+        return self.describe(body, sha, path)
+
+    def upload(self, path):
+        size = os.path.getsize(path)
+        if size > BIG_UPLOAD:
+            raise ServiceError("файл больше 200 МБ, такие ScanHub не отправляет")
+        self.emit(f"Загружаю {os.path.basename(path)} ({size // 1024} КБ) в MetaDefender…")
+        data, ctype = multipart({}, "file", path)
+        code, body = self.call("/file", data, ctype)
+        if code != 200 or not body.get("data_id"):
+            raise ServiceError(f"загрузка не удалась ({code}): {((body.get('error') or {}).get('messages') or [''])[0]}")
+        for _ in range(60):
+            nap(10, self.stopped)
+            code, rep = self.call(f"/file/{body['data_id']}")
+            pct = (rep.get("scan_results") or {}).get("progress_percentage")
+            if code == 200 and pct == 100:
+                return self.describe(rep, sha256(path), path)
+            self.emit(f"  анализ: {pct or 0}%")
+        raise ServiceError("анализ идёт слишком долго, проверь файл ещё раз позже")
+
+    def describe(self, body, sha, path):
         sr = body.get("scan_results") or {}
         engines = []
         for name, d in (sr.get("scan_details") or {}).items():
@@ -460,7 +493,7 @@ class Circl:
 SERVICES = {"virustotal": VirusTotal, "filescan": Filescan, "metadefender": MetaDefender, "hybrid": HybridAnalysis, "circl": Circl}
 
 
-def run(service, action, key, target, emit, stopped, limit=None, details=None):
+def run(service, action, key, target, emit, stopped, limit=None, details=None, send_missing=False):
     """Выполнить действие сервиса; вернуть (код, [вердикт, подпись]). details — сюда складываются подробности по файлам."""
     s = SERVICES[service](key, emit, stopped, details)
     try:
@@ -486,6 +519,18 @@ def run(service, action, key, target, emit, stopped, limit=None, details=None):
                 except OSError as e:
                     emit(f"  не прочитать файл: {e}")
             v = worst(verdicts)
+            miss = s.details[-1] if s.details and s.details[-1].get("missing") else None
+            if send_missing and miss and files == [target] and hasattr(s, "upload") and not stopped():
+                if os.path.splitext(target)[1].lower() not in AUTO_UPLOAD:
+                    emit("  сам не отправляю: в документах и архивах бывает личное. Отправить можно кнопкой.")
+                else:
+                    try:
+                        v = s.upload(target)
+                        s.details.remove(miss)
+                        s.details[-1]["sent"] = True
+                    except (ServiceError, OSError) as e:      # отправить не вышло — это по-прежнему «нет в базе», а не сбой сверки
+                        emit(f"  отправить файл не получилось: {e}")
+                        miss["send_error"] = str(e)[:120]
             if len(verdicts) > 1:
                 emit(f"\nИтог по {len(verdicts)} файлам: " + ", ".join(
                     f"{LABELS[k].lower()} — {verdicts.count(k)}" for k in LABELS if verdicts.count(k)))

@@ -321,7 +321,7 @@ document.addEventListener("click", async e => {
     return pollMetrics();
   }
   if (a.dataset.scanExe) {
-    const tools = TOOLS.filter(t => t.ready && !t.data_missing && t.modes.some(m => m.multi));
+    const tools = TOOLS.filter(t => canScan(t) && t.modes.some(m => m.multi));
     if (MODE === "simple") { go("scan", "check"); simpleBatch = await scanBatch(a.dataset.scanExe, tools, {kind: "file"}); renderSimpleResult(); window.scrollTo({top: 0, behavior: "smooth"}) }
     else { go("tools"); $("#target").value = a.dataset.scanExe; scanBatch(a.dataset.scanExe, tools); window.scrollTo({top: 0}) }
   }

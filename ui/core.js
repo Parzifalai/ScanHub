@@ -264,7 +264,7 @@ async function simpleScan(kind){
   return simpleScanPath(r.path, kind);
 }
 async function simpleScanPath(path, kind){
-  const tools = TOOLS.filter(t => t.ready && !t.data_missing && t.modes.some(m => m.multi));
+  const tools = TOOLS.filter(t => canScan(t) && t.modes.some(m => m.multi));
   const batch = await scanBatch(path, tools, {kind});
   simpleBatch = batch; renderSimpleResult();
   if (PAGE !== "scan" || SUB !== "check") go("scan", "check");
@@ -607,6 +607,10 @@ async function run(toolId, mode, target, batch, quiet){
   try { const r = await api("/api/run", {tool: toolId, mode, target, batch}); follow(r.id, quiet); return r.id }
   catch(e) { say(e.message) }
 }
+const uploadAsk = id => id === "filescan" ? "Загрузить файл в песочницу Filescan? Файл загружается в приватном режиме: его увидишь только ты."
+  : `Загрузить файл в ${id === "metadefender" ? "MetaDefender" : "VirusTotal"}? Загруженные файлы становятся доступны исследователям безопасности — не загружай личные документы и код, который не должен утечь. Для своих программ это обычное дело.`;
+// «Полигон» без эмулятора тоже участвует: он сам докачает 8 МБ при первой проверке
+const canScan = t => t.ready && (!t.data_missing || t.id === "polygon");
 async function scanBatch(target, tools, meta = {}){
   const batch = Math.random().toString(36).slice(2, 10);
   batches[batch] = {target, jobs: [], excluded: excludedOf(tools), ...meta};
@@ -622,12 +626,17 @@ async function scanBatch(target, tools, meta = {}){
 document.addEventListener("click", async e => {
   if (e.target.id === "sResClose") { simpleBatch = null; renderSimpleResult(); return }
   if (e.target.id === "openSettings2" || e.target.closest("[data-settings]")) return openSettings();
+  if (e.target.closest("[data-send-always]")) {
+    if (!await ask("Всегда отправлять программы и скрипты, которых нет в базах? Они уйдут в VirusTotal и MetaDefender, где станут доступны исследователям безопасности, и в Filescan в приватном режиме. Документы и архивы сами не отправляются. Выключить можно в настройках.")) return;
+    try { await api("/api/config", {send_missing: true}) } catch (err) { return toast("Не получилось сохранить", err.message, "err") }
+    CFG = {...(typeof CFG === "object" && CFG || {}), send_missing: true};
+    toast("Готово", "Со следующей проверки незнакомые программы отправляются сами");
+    return renderSimpleResult();
+  }
   const up = e.target.closest("[data-upload]");
   if (up) {
     const svc = up.dataset.upload, file = up.dataset.file, b = batches[simpleBatch];
-    if (!await ask(svc === "virustotal"
-        ? "Загрузить файл в VirusTotal? Загруженные файлы становятся доступны исследователям безопасности — не загружай личные документы и код, который не должен утечь. Для своих программ это обычное дело."
-        : "Загрузить файл в песочницу Filescan? Файл загружается в приватном режиме: его увидишь только ты.")) return;
+    if (!await ask(uploadAsk(svc))) return;
     const id = await run(svc, "upload", file, simpleBatch, true);
     if (id && b) {                                  // строка «нет в базе» этого сервиса заменяется настоящей проверкой
       b.jobs = b.jobs.filter(j => openJobs.find(x => x.id === j)?.tool !== svc);
@@ -687,9 +696,7 @@ document.addEventListener("click", async e => {
       if (!target) { $("#target").focus(); return say("Сначала укажи файл или папку в строке сверху") }
     }
     if (m.target === "text" || m.target === "url") { target = $(`#tx-${t.id}-${m.id}`).value.trim(); if (!target) return }
-    if (m.upload && !await ask(t.id === "virustotal"
-        ? "Файл будет загружен в VirusTotal. Загруженные файлы становятся доступны исследователям безопасности, поэтому не загружай личные документы. Продолжить?"
-        : "Файл будет загружен в песочницу Filescan в приватном режиме. Продолжить?")) return;
+    if (m.upload && !await ask(uploadAsk(t.id))) return;
     if (m.confirm && !await ask(m.confirm, {danger: false})) return;
     const quick = MODE === "simple";
     if (quick && !m.gui && !m.console) { // в простом режиме — показать как результат
@@ -719,7 +726,7 @@ $("#target").addEventListener("keydown", e => { if (e.key === "Enter") $("#scanA
 $("#scanAll").onclick = async () => {
   const target = $("#target").value.trim().replace(/^"|"$/g, "");
   if (!target) { $("#target").focus(); return say("Укажи файл или папку") }
-  const tools = TOOLS.filter(t => t.ready && !t.data_missing && multiSel.has(t.id) && t.modes.some(m => m.multi));
+  const tools = TOOLS.filter(t => canScan(t) && multiSel.has(t.id) && t.modes.some(m => m.multi));
   if (!tools.length) return say("Не выбрано ни одного готового инструмента");
   scanBatch(target, tools);
 };
@@ -766,6 +773,7 @@ async function openSettings(){
   f.check_every_hours.value = CFG.check_every_hours;
   for (const k of ["vt_files", "fs_files", "smart_mb"]) f[k].value = CFG[k];
   f.folder_full.checked = !!CFG.folder_full;
+  f.send_missing.checked = !!CFG.send_missing;
   f.ctx_menu.checked = !!CFG.ctx_menu;
   f.errors_auto.checked = !!CFG.errors_auto;
   try { USAGE = (await api("/api/usage")).on ?? null } catch {}
@@ -809,7 +817,7 @@ async function quitScanHub(viaWindow){
 $("#settings").addEventListener("close", async () => {
   if ($("#settings").returnValue !== "save") return;
   const f = $("#settingsForm"), body = {check_every_hours: +f.check_every_hours.value || 6, vt_files: +f.vt_files.value || 8,
-    fs_files: +f.fs_files.value || 20, smart_mb: +f.smart_mb.value || 100, folder_full: f.folder_full.checked};
+    fs_files: +f.fs_files.value || 20, smart_mb: +f.smart_mb.value || 100, folder_full: f.folder_full.checked, send_missing: f.send_missing.checked};
   for (const k of ["virustotal_key", "filescan_key", "metadefender_key", "hybrid_key", "github_token"]) {
     const v = f[k].value.trim();
     if (v === "-") body[k] = ""; else if (v) body[k] = v;

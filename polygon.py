@@ -571,6 +571,14 @@ def job(mode, target, emit, stopped, details, progress=lambda s: None):
     if mode == "update":
         install(emit)
         return 0, ["clean", "Эмулятор скачан"], []
+    if not installed():                                    # первая проверка сама докачивает эмулятор, а не пропускает полигон молча
+        progress("скачиваю эмулятор (~8 МБ, один раз)")
+        emit("Эмулятор ещё не скачан, скачиваю (~8 МБ, один раз).")
+        try:
+            install(emit)
+        except Exception as e:
+            emit(f"[ScanHub] ошибка: {e}")
+            return 3, ["error", "Эмулятор не скачался, проверь интернет"], []
     files = [target]
     if os.path.isdir(target):
         files = pick(target)

@@ -22,3 +22,28 @@
 к сведению: до этих файлов очередь не дошла, проверь их по одному в «Проверка»:	for your information: these files weren't reached, check them one by one in “Check”:
 проверять нечего: подходящих программ без подписи нет	nothing to check: no suitable unsigned programs
 Полигон не сработал:	Test Range didn't work:
+VirusTotal не принял файл больше 32 МБ	VirusTotal didn't accept the file larger than 32 MB
+Всегда отправлять программы и скрипты, которых нет в базах? Они уйдут в VirusTotal и MetaDefender, где станут доступны исследователям безопасности, и в Filescan в приватном режиме. Документы и архивы сами не отправляются. Выключить можно в настройках.	Always send programs and scripts that aren't in the databases? They will go to VirusTotal and MetaDefender, where security researchers can access them, and to Filescan in private mode. Documents and archives are never sent automatically. You can turn this off in settings.
+Всегда отправлять такие файлы	Always send such files
+Второе мнение рядом с VirusTotal: файл сверяется с базами 20+ антивирусных движков OPSWAT (среди них есть те, которых нет на VirusTotal). По умолчанию отправляется только хэш (отпечаток) файла. Сам файл уходит, если ты загрузишь его кнопкой или включишь отправку в настройках, и тогда он становится доступен исследователям безопасности. Нужен бесплатный API-ключ.	A second opinion next to VirusTotal: the file is checked against 20+ OPSWAT antivirus engines (some of them aren't on VirusTotal). By default only the file's hash (fingerprint) is sent. The file itself is sent only if you upload it with the button or turn on sending in settings, and then security researchers can access it. Needs a free API key.
+Загруженные файлы становятся доступны исследователям безопасности — не загружай личные документы и код, который не должен утечь. Для своих программ это обычное дело.	Uploaded files become available to security researchers — don't upload personal documents or code that mustn't leak. For your own programs this is a normal thing to do.
+Загрузить файл в	Upload the file to
+КБ) в MetaDefender…	KB) to MetaDefender…
+Отправить файл не получилось:	Couldn't send the file:
+Отправлять программу на проверку, если её нет в базах	Send a program for scanning if it isn't in the databases
+Проверка в 70+ антивирусах сразу. По умолчанию отправляется только хэш (отпечаток) файла: если такой файл уже кто-то проверял, ты сразу видишь результат. Сам файл уходит, только если ты загрузишь его кнопкой или включишь отправку в настройках. Учти, что загруженные файлы становятся доступны исследователям безопасности. Нужен бесплатный API-ключ (4 запроса в минуту, 500 в день).	A check by 70+ antivirus engines at once. By default only the file's hash (fingerprint) is sent: if someone has already checked this file, you see the result right away. The file itself is sent only if you upload it with the button or turn on sending in settings. Keep in mind that uploaded files become available to security researchers. Needs a free API key (4 requests per minute, 500 per day).
+Работает при проверке одного файла. В VirusTotal и MetaDefender он станет доступен исследователям безопасности, в Filescan останется приватным. Документы и архивы сами не отправляются: в них бывает личное.	Works when you check a single file. In VirusTotal and MetaDefender security researchers will be able to access it; in Filescan it stays private. Documents and archives are never sent automatically: they may hold personal data.
+Сверяет файл ещё с 20+ антивирусами. Сам файл отправляется, только если ты это разрешишь.	Checks the file with 20+ more antivirus engines. The file itself is sent only if you allow it.
+Сверяет файл с базой 70+ антивирусов. Сам файл отправляется, только если ты это разрешишь.	Checks the file against a database of 70+ antivirus engines. The file itself is sent only if you allow it.
+Со следующей проверки незнакомые программы отправляются сами	From the next check on, unknown programs are sent automatically
+Чтобы VirusTotal реально прогнал его через ~70 антивирусов, загрузи файл (обычно 1–3 минуты).	To have VirusTotal actually run it through ~70 antivirus engines, upload the file (usually 1–3 minutes).
+Эмулятор ещё не скачан, скачиваю (~8 МБ, один раз).	The emulator hasn't been downloaded yet, downloading it (~8 MB, once).
+Эмулятор не скачался, проверь интернет	The emulator didn't download, check your internet connection
+анализ идёт слишком долго, проверь файл ещё раз позже	the analysis is taking too long, check the file again later
+в базе не было, отправил файл:	it wasn't in the database, so I sent the file:
+в базе нет, отправил файл и жду ответа	not in the database, sent the file and waiting for the answer
+отправить файл не получилось:	couldn't send the file:
+сам не отправляю: в документах и архивах бывает личное. Отправить можно кнопкой.	not sending it automatically: documents and archives may hold personal data. You can send it with the button.
+скачиваю эмулятор (~8 МБ, один раз)	downloading the emulator (~8 MB, once)
+файл больше 200 МБ, такие ScanHub не отправляет	the file is larger than 200 MB, ScanHub doesn't send files that big
+файла нет в базе, отправить не получилось:	the file isn't in the database and couldn't be sent:

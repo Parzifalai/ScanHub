@@ -513,6 +513,41 @@ def cleanup():
     shutil.rmtree(T, ignore_errors=True)
 
 
+def t_send_missing():
+    """Файла нет в базах: отправляется сам, только если это разрешили, и только программы и скрипты."""
+    real, nap = services.request, services.nap
+    sent = []
+
+    def fake(url, headers, data=None, method=None, timeout=120):
+        if data:
+            sent.append(url)
+            return (200, {"data_id": "7"}) if fake.ok else (500, {})
+        if "/file/7" in url:
+            return 200, {"scan_results": {"progress_percentage": 100, "total_avs": 2, "scan_details": {"A": {"scan_result_i": 0}, "B": {"scan_result_i": 0}}}}
+        return 404, {}
+    services.request, services.nap = fake, lambda *a: None
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            exe, doc = os.path.join(d, "a.exe"), os.path.join(d, "b.docx")
+            for f in (exe, doc):
+                with open(f, "wb") as h:
+                    h.write(b"MZ")
+
+            def go(f, on, ok=True):
+                fake.ok, det = ok, []
+                sent.clear()
+                return services.run("metadefender", "lookup", "k", f, lambda s: None, lambda: False, details=det, send_missing=on)[1][0], len(sent), det
+            check("нет в базе, отправка выключена: файл не уходит", go(exe, False)[:2] == ("unknown", 0))
+            r = go(exe, True)
+            check("нет в базе, отправка включена: файл проверен", r[:2] == ("clean", 1) and r[2][0].get("sent") and len(r[2]) == 1, r)
+            check("документ сам не отправляется", go(doc, True)[:2] == ("unknown", 0))
+            check("папка сама не отправляется", go(d, True)[1] == 0)
+            r = go(exe, True, False)
+            check("отправка не удалась: «нет в базе», а не ошибка", r[0] == "unknown" and r[2][0].get("send_error"), r)
+    finally:
+        services.request, services.nap = real, nap
+
+
 if __name__ == "__main__":
     try:
         for name, fn in list(globals().items()):

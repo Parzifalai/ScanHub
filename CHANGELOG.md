@@ -13,6 +13,11 @@ The text of the newest version's section goes into the GitHub release descriptio
 - Fixed the description: PowerShell scripts are only read, in the detailed check too.
 - The list of deep check steps shown before it starts now has all 16. It used to show 11, although all of them ran.
 
+**File check**
+- Test Range no longer silently drops out of a check: if the emulator hasn't been downloaded yet, it downloads it (~8 MB) during the first check.
+- New setting “Send a program for scanning if it isn't in the databases”: the file goes to VirusTotal, Filescan and MetaDefender. Off by default. Documents and archives are never sent automatically.
+- You can now upload a file to MetaDefender, and files over 32 MB (up to 200 MB) to VirusTotal.
+
 ## 2.6.0
 
 **New: Test Range, ScanHub's own engine**
