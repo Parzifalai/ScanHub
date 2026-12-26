@@ -845,7 +845,7 @@ def shortcuts_scan():
     lnks = sorted(set(lnks))
     if not lnks:
         return {"broken": [], "total": 0}
-    tmp = os.path.join(DATA, f"lnk_{stamp()}.json")
+    tmp = os.path.join(DATA, f"lnk_{os.getpid()}_{time.time_ns()}.json")
     json.dump(lnks, open(tmp, "w", encoding="utf-8"))
     res = system.ps("$sh = New-Object -ComObject WScript.Shell; (Get-Content -Raw -Encoding UTF8 $env:SH_LIST | ConvertFrom-Json) | "
                     "ForEach-Object { $l = $sh.CreateShortcut($_); [pscustomobject]@{p=$_; t=$l.TargetPath; a=$l.Arguments} } | ConvertTo-Json -Compress",
