@@ -11,6 +11,7 @@ The text of the newest version's section goes into the GitHub release descriptio
 - The AI “Final verdict” takes into account what a file did in Test Range. The AI's rules now say plainly which actions count as strong evidence.
 - The emulator is downloaded with everything else by the “Prepare” button and before an ultra check.
 - Fixed the description: PowerShell scripts are only read, in the detailed check too.
+- The list of deep check steps shown before it starts now has all 16. It used to show 11, although all of them ran.
 
 ## 2.6.0
 

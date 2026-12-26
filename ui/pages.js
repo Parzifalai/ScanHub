@@ -286,7 +286,7 @@ function computeTodo(){
   const deep = HISTORY.find(h => h.tool === "deep");
   if (deep?.verdict?.[0] === "threat") add("bad", "Глубокая проверка нашла угрозы", deep.verdict[1], ["Посмотреть", `data-go-page="scan:deep"`]);
   else if (!deep || (Date.now() - new Date(deep.started)) / 864e5 > 14) add("info", deep ? `Глубокая проверка была ${ago(deep.started)}` : "Глубокую проверку ещё не запускали",
-    "Все сканеры по очереди: процессы, майнеры, сеть, автозагрузка, файлы. 15–40 минут, можно свернуть окно.", ["Начать", `data-go-page="scan:deep"`]);
+    "Все сканеры по очереди: процессы, майнеры, сеть, автозагрузка, файлы. 20–50 минут, можно свернуть окно.", ["Начать", `data-go-page="scan:deep"`]);
   const q = (TASK.quarantine_list?.result?.items || []).length;
   if (q) add("info", `В карантине файлов: ${q}`, "Они обезврежены и не запустятся. Если файл нужен и ты уверен в нём — его можно вернуть.", ["Открыть", `data-go-page="scan:quar"`]);
   if (TASK.game?.result?.active) add("warn", "Включён игровой режим", "После игры выключи его — вернутся режим питания и приостановленные службы.", ["Выключить", `data-task-run="game_off"`]);
