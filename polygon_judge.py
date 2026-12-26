@@ -51,6 +51,7 @@ A = {
     "DRIVER": (40, "core", "defense", "пыталась загрузить драйвер в ядро Windows", "T1068"),
     "CRITICAL": (60, "core", "defense", "сделала так, чтобы при её закрытии Windows падала", "T1499"),
     "YARA_MEM": (70, "core", "known", "в памяти открылся спрятанный код, знакомый исследователям вирусов", "T1027"),
+    "YARA_AUTO": (20, "mod", "known", "похожа на код из каталога вирусов, но это правило составлено автоматически и ошибается", ""),
     "YARA_FILE": (60, "core", "known", "внутри файла код, знакомый исследователям вирусов", ""),
     "CRED_DUMP": (90, "decisive", "steal", "пыталась вытащить пароли Windows из памяти или реестра", "T1003"),
     "UAC_SKIP": (60, "core", "defense", "пыталась получить права администратора тайком, без вопроса Windows", "T1548"),
@@ -405,7 +406,8 @@ def yara_hits(case, data, name, code, trusted):
             sc.set_global(k, v)
         for r in sc.scan(data).matching_rules:
             if yarascan.severity(r.identifier) == "threat" and r.identifier not in case.acts.get("YARA_FILE", ()):
-                case.add(code, r.identifier)
+                # правила «…_Auto» собирает программа по кускам машинного кода: на самом файле они путают его с обычными сборками
+                case.add("YARA_AUTO" if code == "YARA_FILE" and r.identifier.lower().endswith("_auto") else code, r.identifier)
     except Exception as e:
         case.notes.append(f"правила YARA не сработали: {type(e).__name__}")
 
@@ -529,6 +531,7 @@ def assess(case, rep, decoys, disk, mem, sha, name, trusted, setup=False):
         if k >= 2:
             case.add("NOTE", n)
     # хранилища паролей
+    backup = False
     got = collections.defaultdict(set)
     for p in texts("read"):
         g = decoys.get(p.lower(), ("",))[0]
@@ -541,25 +544,28 @@ def assess(case, rep, decoys, disk, mem, sha, name, trusted, setup=False):
         backup = trusted and len(mine) >= 5 and sum(p in read for p in mine) >= 0.8 * len(mine)
         case.add("STEAL" if len(got) >= 2 and not backup else "STEAL_ONE", ", ".join(sorted(x for v in got.values() for x in v)[:6]))
     # что было отправлено после чтения чужого. По порядку: сначала прочитала, потом отправила
-    when = [n for n, e in enumerate(rep["events"]) if e[1] in ("net_send", "http")]
+    # простой запрос «дай страницу» ничего не уносит: считаем только отправку
+    when = [n for n, e in enumerate(rep["events"]) if e[1] == "http" and str(e[2]).upper() in ("POST", "PUT") or e[1] == "net_send" and isinstance(e[2], int) and e[2] >= 200]
     last = max(when, default=-1)
-    if not trusted and last >= 0:
-        if got and any(n < last for n, e in enumerate(rep["events"]) if e[1] == "read" and decoys.get(str(e[2]).lower(), ("",))[0].startswith("secret:")):
+    dumped = max((n for n, e in enumerate(rep["events"]) if e[1] == "net_send" or e[1] == "http"), default=-1) if got else -1
+    if not trusted and max(last, dumped) >= 0:
+        if got and any(n < dumped for n, e in enumerate(rep["events"]) if e[1] == "read" and decoys.get(str(e[2]).lower(), ("",))[0].startswith("secret:")):
             case.add("STEAL_SEND", ", ".join(sorted(got)))
         docs = {str(e[2]).lower() for n, e in enumerate(rep["events"]) if e[1] == "read" and n < last and decoys.get(str(e[2]).lower(), ("",))[0] == "user"}
         if len(docs) >= 3:
             case.add("DOC_SEND", ", ".join(sorted(map(os.path.basename, docs))[:3]))
-        if by["screenshot"]:
+        if any(n < last for n, e in enumerate(rep["events"]) if e[1] == "screenshot"):
             case.add("SCREEN")
-    for p in texts("leak"):
+    for p in texts("leak") if not backup else ():
         case.add("LEAK" if decoys.get(p.lower(), ("",))[0].startswith("secret:") else "LEAK_DOC", p)
     for p in texts("write_open") + texts("delete"):
-        if p.lower().endswith("\\drivers\\etc\\hosts"):
+        if re.search(r"\\windows\\(?:system32|sysnative|syswow64)\\drivers\\etc\\hosts(?:::\$data)?$", p, re.I):
             case.add("HOSTS", p)
     for x in texts("moniker"):
-        if x.lower().startswith("elevation:"):
-            case.add("UAC_SKIP", x)
-        elif re.match(r"(?:script|https?|winmgmts:.*win32_process)", x, re.I):
+        if x.lower().startswith("elevation:"):             # обычный установщик тоже так спрашивает разрешение; без вопроса права дают только эти части Windows
+            if re.search(r"3e5fc7f9-9a51-4367-9063-a120244fbec7|d2e7041b-2927-42fb-8e9f-7ce93b6dc937|17cca47d-dae5-4e4a-ac42-cc54e28f334a|e9495b87-d950-4ab5-87a5-ff6d70bf3e90", x, re.I):
+                case.add("UAC_SKIP", x)
+        elif re.match(r"\s*(?:script:|soap:|https?://\S+\.(?:sct|wsc|hta)|winmgmts:.*win32_process)", x, re.I):
             case.add("LOL_RUN", x)
     if "планировщик заданий" in texts("com"):
         case.add("TASK_COM")

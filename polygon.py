@@ -9,6 +9,7 @@ Sogen (GPL-2.0) скачивается отдельно, с закреплённ
 """
 import hashlib
 import io
+import itertools
 import json
 import os
 import re
@@ -149,20 +150,26 @@ def _neighbours(path, guest_dir):
     out, sides, me = [], [], os.path.basename(path).lower()
     stem = os.path.splitext(me)[0]
     try:
-        for e in sorted(os.scandir(os.path.dirname(path)), key=lambda e: e.name)[:3000]:
+        ver = lambda s: tuple(int(x) for x in s.split(".")) if re.fullmatch(r"\d{1,9}(?:\.\d{1,9})+", s) else ()      # noqa: E731
+        with os.scandir(os.path.dirname(path)) as every:
+            every = sorted(itertools.islice(every, 3000), key=lambda e: (ver(e.name), e.name))
+        for e in every:
             low = e.name.lower()
             if low != me and e.is_file(follow_symlinks=False) and (low.endswith((".dll", ".manifest")) or low in (me + ".config", stem + ".runtimeconfig.json", stem + ".deps.json")):
-                out.append((e.path, guest_dir + low, "ro"))
-                if len(out) >= 250:
-                    break
+                if len(out) < 250:
+                    out.append((e.path, guest_dir + low, "ro"))
             elif e.is_dir(follow_symlinks=False) and os.path.isfile(os.path.join(e.path, low + ".manifest")):      # так устроены Chrome и Edge
                 sides.append(e.path)
         if sides:                                          # после обновления лежат две версии: берём ту, что вписана в саму программу
-            with open(path, "rb") as f:
-                data = f.read(64 << 20)
-            side = next((d for d in reversed(sides) if os.path.basename(d).encode() in data or os.path.basename(d).encode("utf-16le") in data), sides[-1])
+            versions = [d for d in sides if ver(os.path.basename(d))][-6:]
+            if versions:
+                with open(path, "rb") as f:
+                    data = f.read(64 << 20)
+                versions = [next((d for d in reversed(versions) if os.path.basename(d).encode() in data or os.path.basename(d).encode("utf-16le") in data), versions[-1])]
+            sides = versions + [d for d in sides if not ver(os.path.basename(d))][:8]      # остальные папки — отдельные части вроде Microsoft.VC90.CRT: нужны все
+        for side in sides:
             have = {g for _, g, _ in out}
-            names = sorted((x for x in os.listdir(side) if x.lower().endswith((".dll", ".manifest"))), key=lambda x: not x.lower().endswith(".manifest"))
+            names = sorted((x for x in os.listdir(side) if x.lower().endswith((".dll", ".manifest")) and os.path.isfile(os.path.join(side, x))), key=lambda x: not x.lower().endswith(".manifest"))
             out += [(os.path.join(side, x), guest_dir + x.lower(), "ro") for x in names if guest_dir + x.lower() not in have][:60]
     except OSError:
         pass
@@ -270,6 +277,10 @@ def _run(path, name, kind, limit, stopped, neighbours, emit, args, skip, parts=(
         low = re.sub(r"[^\w.\-()\[\] ]", "_", name) or "file.exe"
         # Windows здесь английская: имя переводим в латиницу, иначе старые программы не нашли бы сами себя
         low = "".join(_LATIN.get(c.lower(), c if c.isascii() else "_") for c in low)
+        base, dot = os.path.splitext(low.strip(" ."))      # точки и пробелы по краям, слишком длинные имена и имена устройств Windows сама не примет
+        low = (base[:80].rstrip(" .") or "file") + dot[:20]
+        if re.match(r"(?i)(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)", low):
+            low = "_" + low
         shown, low = low, low.lower()                      # программа видит своё имя таким, каким его видит человек
         if kind == "exe" and not low.endswith((".exe", ".scr", ".com")):
             low, shown = low + ".exe", shown + ".exe"
@@ -283,8 +294,11 @@ def _run(path, name, kind, limit, stopped, neighbours, emit, args, skip, parts=(
         c = pc.catalog()
         if c:                                              # каталог компонентов Windows: в клетку он не виден, поэтому кладём копию
             f = os.path.join(d, "com.clb")
-            shutil.copyfile(c, f)
-            job["mounts"].append((f, "c:/windows/registration/r000000000016.clb", "ro"))
+            try:
+                shutil.copyfile(c, f)
+                job["mounts"].append((f, "c:/windows/registration/r000000000016.clb", "ro"))
+            except OSError:
+                pass
         for i, (n, ver) in enumerate(parts):
             with open(path, "rb") as f:
                 head = f.read(1 << 20)
@@ -306,14 +320,18 @@ def _run(path, name, kind, limit, stopped, neighbours, emit, args, skip, parts=(
             with open(path, "rb") as f:
                 head = f.read(1 << 20)
             pe = int.from_bytes(head[60:64], "little")
-            job["guest"] = "c:/windows/" + ("syswow64" if head[pe + 4:pe + 6] == bytes((0x4C, 1)) else "system32") + "/rundll32.exe"
+            job["guest"] = "C:/Windows/" + ("SysWOW64" if head[pe + 4:pe + 6] == bytes((0x4C, 1)) else "System32") + "/rundll32.exe"
             job["command_line"] = "rundll32.exe \"" + seen + "\"," + (args or "#1")
         with open(os.path.join(d, "job.json"), "w", encoding="utf-8") as f:
             json.dump(job, f, ensure_ascii=False)
         box.low_dir(d, full)
+        t0 = time.time()
         code = box.run([_python(), "-I", "-X", "utf8", os.path.join(HERE, "polygon_worker.py"), os.path.join(d, "job.json")], d, box.clean_env(d), limit + 45, stopped,
                        (os.path.join(HERE, "polygon_worker.py"), pkg_dir()), full)
         rep = read_report(os.path.join(out, "report.json"))
+        if not rep and code and full is None and time.time() - t0 < 20 and not stopped():      # закрылся сразу, не начав: ПК был занят, пробуем ещё раз
+            time.sleep(2)
+            return _run(path, name, kind, limit, stopped, neighbours, emit, args, skip, parts, _full(stopped))
         if not rep:
             rep = {"error": "эмулятор завис" if code is None else "эмулятор закрылся с ошибкой", "events": [], "stop": "break", "repeats": {}}
         return rep, decoys, changes(root, decoys, sample), dumps(out, rep)
