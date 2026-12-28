@@ -1137,6 +1137,48 @@ def t_starts():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def t_counts():
+    """Папка: человек видит, сколько файлов всего и сколько взял каждый сканер."""
+    import live
+    import scanhub
+    d = tempfile.mkdtemp()
+
+    def put(name):
+        p = os.path.join(d, name)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        open(p, "w").write("x")
+    try:
+        for x in ("a.exe", "b.js", "c.txt", "node_modules\\m\\i.js", "node_modules\\m\\evil.exe", "node_modules\\m\\n.node", ".git\\hooks\\h.exe", ".git\\o"):
+            put(x)
+        files, ok, total = scanhub.smart_files(d)
+        names = sorted(os.path.basename(f) for f in files)
+        check("папка: в счёт идут все файлы, вместе с библиотеками", total == 8 and scanhub.folder_total(d) == 8, total)
+        check("папка: программы из node_modules быстрая проверка берёт", names == ["a.exe", "b.js", "evil.exe", "n.node"], names)
+        j = {"id": "0" * 10, "tool": "x", "tool_name": "x", "mode_label": "", "target": d, "cmd": [], "lines": [], "log": os.path.join(d, "l.log"), "started": "", "finished": "", "code": 0,
+             "verdict": ["clean", "Чисто"], "batch": None, "status": "done", "live": {"count": 5, "done": 3}, "count": {"n": None, "all": 8}, "progress": "файл 3 из 5"}
+        keep, scanhub.HISTORY_FILE = scanhub.HISTORY_FILE, os.path.join(d, "h.json")
+        try:
+            scanhub.finish_job(j)
+            check("папка: число файлов остаётся после проверки", j["count"] == {"n": 5, "all": 8} and j["progress"] is None, j["count"])
+            j.update(stop=True, count={"n": None, "all": 8})
+            scanhub.finish_job(j)
+            check("папка: остановили — считаем только проверенные", j["count"]["n"] == 3, j["count"])
+        finally:
+            scanhub.HISTORY_FILE = keep
+        box, keep = {}, scanhub.defender_block
+        st = {"tools": {"atomscan": {"installed": "v9", "path": d}}}
+        olds, save = scanhub.state, scanhub.save_json
+        scanhub.state, scanhub.save_json, scanhub.defender_block = lambda: st, lambda f, s: box.update(saved=s), lambda p: "Behavior:Test"
+        try:
+            os.remove(os.path.join(d, "a.exe"))
+            scanhub._taken("atomscan")
+            check("сканер убрал антивирус — это видно", st["tools"]["atomscan"].get("blocked") == "v9: Behavior:Test" and box, st)
+        finally:
+            scanhub.state, scanhub.save_json, scanhub.defender_block = olds, save, keep
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def t_volume():
     """Громкость Sandbox: пределы, сохранение и возврат прежней."""
     import sandbox

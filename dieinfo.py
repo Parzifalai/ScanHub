@@ -62,10 +62,10 @@ def label(r):
     return "Не узнал, чем собран файл"
 
 
-def scan(exe, target, emit, stopped, details, more=()):
+def scan(exe, target, emit, stopped, details, more=(), most=None):
     import services
     live.stage("look")
-    files, rest = services.files_for(target, MOST)
+    files, rest = services.files_for(target, most or MOST)
     files += list(more)
     if not files:
         emit("В папке нет программ, скриптов или архивов.")
@@ -73,11 +73,12 @@ def scan(exe, target, emit, stopped, details, more=()):
     if rest:
         emit(f"Файлов много, смотрю {len(files)} главных, ещё {rest} пропущено.")
     bad = 0
+    live.tell(count=len(files))
     for i, f in enumerate(files, 1):
         if stopped():
             return 4, ["unknown", "Остановлено"]
         if len(files) > 1:
-            live.tell(pct=(i - 1) / len(files))
+            live.tell(pct=(i - 1) / len(files), done=i - 1)
         r = read(ask(exe, f, stopped) or "")
         if stopped():
             return 4, ["unknown", "Остановлено"]

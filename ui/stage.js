@@ -740,8 +740,9 @@ function stageUpdate(){
   const tl = TOOLS.find(t => t.id === j.tool), ab = howHtml(tl) || (tl?.description ? `<p class="det-lead">${esc(tl.description)}</p>` : "");
   put(".stg-how", "how", ab);
   put(".stg-ask", "ask", askHtml(j)); STAGE.w.querySelector(".stg").classList.toggle("asked", !run && !!ASKJ[j.id]);
+  const cnt = countText(j);
   const seats = !run && {metadefender: "Каждое кольцо — отдельный антивирус. Наведи мышь, чтобы узнать какой.", virustotal: "Каждое место в зале — отдельный антивирус. Наведи мышь, чтобы узнать какой."}[j.tool];
-  put(".stg-det", "body", (seats && j.details?.some(d => d.engines?.length) ? `<p class="stg-hint">${seats}</p>` : "") + body + (!PORTRAIT[STAGE.key] ? "" : `<p class="stg-legend"><i class="l0"></i>пусто<i class="l1"></i>текст<i class="l2"></i>код и данные<i class="l3"></i>сжатое — так устроен этот файл внутри</p>`));
+  put(".stg-det", "body", (cnt ? `<p class="stg-count">${cnt}</p>` : "") + (seats && j.details?.some(d => d.engines?.length) ? `<p class="stg-hint">${seats}</p>` : "") + body + (!PORTRAIT[STAGE.key] ? "" : `<p class="stg-legend"><i class="l0"></i>пусто<i class="l1"></i>текст<i class="l2"></i>код и данные<i class="l3"></i>сжатое — так устроен этот файл внутри</p>`));
   put(".stg-rail", "rail", railHtml());
   stageTime(); stageWake(run ? 2 : 3);
 }

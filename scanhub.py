@@ -869,7 +869,43 @@ def _watch_clam(p, job, cmd):
     return look
 
 
-def start_job(tid, mode_id, target, batch=None):
+_counted = {}
+_counting = threading.Lock()
+
+
+def folder_total(target):
+    """Сколько в папке файлов всего, вместе с node_modules и .git: человек должен видеть, какую часть проверили."""
+    with _counting:                                        # сканеры стартуют разом, а считать достаточно одному
+        t, n = _counted.get(target, (0, 0))
+        if time.time() - t > 60:
+            n = sum(len(f) for _, _, f in os.walk(target, onerror=lambda e: None))
+            _counted.clear()
+            _counted[target] = time.time(), n
+        return n
+
+
+def taken_away():
+    """Антивирус убрал уже поставленный сканер: так и пишем, а не «не установлен»."""
+    for tid in ("atomscan", "clamav", "die", "hollowshunter", "minersearch"):
+        _taken(tid)
+
+
+def _taken(tid):
+    try:
+        m, ts = manifest(tid), tool_state(state(), tid)
+        if m["source"]["type"] != "github-release" or not ts.get("installed") or ts.get("blocked") or not os.path.isdir(ts.get("path") or "") or exe_path(m, ts):
+            return
+        name = defender_block(ts["path"])
+        if name:
+            with lock:
+                st = state()
+                tool_state(st, tid)["blocked"] = f"{ts['installed']}: {name}"
+                save_json(STATE_FILE, st)
+    except Exception as e:
+        report.record("проверка сканера", e)
+
+
+def start_job(tid, mode_id, target, batch=None, full=False):
     m = manifest(tid)
     mode = next(x for x in m["modes"] if x["id"] == mode_id)
     st = state()
@@ -891,11 +927,14 @@ def start_job(tid, mode_id, target, batch=None):
     smart_note, listfile = None, None
     cfg_ = config()
     dropped = bool(target) and os.path.normpath(target).lower().startswith(DROP.lower())   # перетащенные файлы — все, без отбора
-    if batch and kind == "path" and target and os.path.isdir(target) and tid in ("clamav", "atomscan") and not cfg_["folder_full"] and not dropped:
+    full = bool(full or cfg_["folder_full"]) and not dropped
+    count = None
+    if batch and kind == "path" and target and os.path.isdir(target) and tid in ("clamav", "atomscan") and not full and not dropped:
         files, n_ok, n_all = smart_files(target, 3000 if tid == "clamav" else 200, cfg_["smart_mb"])
+        count = len(files)
         smart_note = (f"[ScanHub] быстрая проверка папки: {len(files)} файлов из {n_all} — программы, библиотеки, скрипты, архивы и документы "
                       f"с макросами до {cfg_['smart_mb']} МБ" + (f" (самые важные из {n_ok} подходящих)" if n_ok > len(files) else "") +
-                      ". Всю папку целиком проверяет режим в карточке сканера.")
+                      ". Всю папку проверяет кнопка «Проверить все файлы» под итогом.")
         if tid == "clamav":
             listfile = os.path.join(DATA, f"list_{uuid.uuid4().hex[:8]}.txt")
             with open(listfile, "w", encoding="utf-8") as f:
@@ -906,6 +945,8 @@ def start_job(tid, mode_id, target, batch=None):
             cmd = [exe, "--no-update", "path"] + files
         if not files:
             cmd = None
+    if tid == "clamav" and cmd and batch and target and os.path.isdir(target):
+        cmd = [x for x in cmd if x != "--infected"]          # пусть называет каждый файл: по ним видно, сколько уже проверено
     if tid == "atomscan" and cmd and mode_id != "version" and "--no-update" not in cmd:
         cmd = [cmd[0], "--no-update"] + list(cmd[1:])        # правила обновляет atomtraits — без образцов вирусов
     more = []                                              # батник: вместе с ним проверяем файлы, которые он запускает
@@ -921,6 +962,14 @@ def start_job(tid, mode_id, target, batch=None):
            "code": None, "verdict": None, "lines": [], "batch": batch, "gui": bool(mode.get("gui")),
            "log": os.path.join(LOGS, f"{jid}.log"), "progress": None, "listfile": listfile,
            "live": {"stage": "start"}, "t0": time.time(), "size": None, "expect": None}
+    if batch and mode.get("multi") and target and kind != "url" and os.path.isdir(target):
+        job["count"] = {"n": count, "all": None}
+
+        def measure():
+            job["count"]["all"] = n = folder_total(target)
+            if tid == "defender" or full and tid in ("clamav", "yara"):
+                job["count"]["n"] = n
+        threading.Thread(target=measure, daemon=True).start()
     if target and kind != "url" and os.path.isfile(target):
         job["size"] = os.path.getsize(target)
         if mode.get("multi") or tid == "sandbox" and mode_id == "path":
@@ -961,7 +1010,7 @@ def start_job(tid, mode_id, target, batch=None):
                 elif m["source"]["builtin"] == "yara":
                     code, v, found = yarascan.scan_target(target, emit, lambda: job.get("stop"), config(),
                                                           smart=(lambda t: smart_files(t, 3000, config()["smart_mb"]))
-                                                          if batch and not config()["folder_full"] and not dropped else None,
+                                                          if batch and not full and not dropped else None,
                                                           progress=lambda x: job.__setitem__("progress", x), more=more)
                     job["found"] = [f for f in found if f["real"]]
                 else:
@@ -991,7 +1040,7 @@ def start_job(tid, mode_id, target, batch=None):
             try:
                 code, v = services.run(m["source"]["service"], mode["action"], config().get(m["source"].get("key") or "", ""),
                                        target, emit, lambda: job.get("stop"),
-                                       limit=config()["vt_files" if m["source"]["service"] == "virustotal" else "fs_files"],
+                                       limit=max(config()["vt_files" if m["source"]["service"] == "virustotal" else "fs_files"], FULL_ONLINE.get(tid, 0) if full else 0),
                                        details=job.setdefault("details", []), send_missing=bool(batch) and bool(config().get("send_missing")),
                                        progress=lambda t: job.update(progress=t))
                 for f in more[:4]:                         # соседние файлы человек не выбирал: по ним уходит только отпечаток
@@ -1146,7 +1195,25 @@ def start_job(tid, mode_id, target, batch=None):
         job["pid"] = p.pid
         # «Стоп» срабатывает и когда программа ничего не пишет; вышедшая программа, чей вывод держит
         # дочерний процесс, тоже не подвешивает задачу
-        on_raw = lambda raw: job["lines"].append(ANSI.sub("", decode(raw).rstrip("\r\n")))
+        done = [0]
+
+        def on_raw(raw):
+            line = ANSI.sub("", decode(raw).rstrip("\r\n"))
+            if job.get("count") and tid == "clamav" and re.search(r": (?:OK|Empty file|Excluded|Symbolic link)$", line):
+                done[0] += 1
+                of = job["count"]["n"]
+                if of and (done[0] % 5 == 0 or done[0] == of):
+                    live.tell(done=min(done[0], of))
+                    job["progress"] = f"файл {min(done[0], of)} из {of}"
+                return
+            m_ = re.search(r"[━╸─]\s+(\d+)/(\d+)\b", line) if tid == "atomscan" else None
+            if m_:                                         # полоска хода Atomdrift: в журнале она не нужна, а число файлов показываем
+                if job.get("count"):
+                    job["count"]["n"] = int(m_[2])
+                    live.tell(done=int(m_[1]))
+                    job["progress"] = f"файл {m_[1]} из {m_[2]}"
+                return
+            job["lines"].append(line)
         if deepscan:
             deepscan.pump(p, on_raw, _watch_clam(p, job, c) if tid == "clamav" and mode.get("multi") else lambda: job.get("stop"))
         else:                                  # без psutil модуль не загрузился — по-старому
@@ -1161,7 +1228,7 @@ def start_job(tid, mode_id, target, batch=None):
         live.use(job["live"])
         try:
             if tid == "die":
-                code, v = dieinfo.scan(exe, target, job["lines"].append, lambda: job.get("stop"), job.setdefault("details", []), more)
+                code, v = dieinfo.scan(exe, target, job["lines"].append, lambda: job.get("stop"), job.setdefault("details", []), more, most=300 if full else None)
                 job.update(code=code, verdict=v, status="stopped" if job.get("stop") else "done", finished=now())
                 return finish_job(job)
             if tid == "atomscan" and mode_id != "version":
@@ -1212,7 +1279,7 @@ def start_job(tid, mode_id, target, batch=None):
 
 
 SMART_EXT = {".exe": 0, ".msi": 0, ".scr": 0, ".com": 0, ".pif": 0, ".bat": 1, ".cmd": 1, ".ps1": 1, ".vbs": 1, ".vbe": 1,
-             ".js": 1, ".jse": 1, ".wsf": 1, ".hta": 1, ".jar": 1, ".lnk": 1, ".py": 2, ".dll": 2, ".sys": 2, ".cpl": 2, ".ocx": 2,
+             ".js": 1, ".jse": 1, ".wsf": 1, ".hta": 1, ".jar": 1, ".lnk": 1, ".py": 2, ".dll": 2, ".node": 2, ".sys": 2, ".cpl": 2, ".ocx": 2,
              ".zip": 3, ".rar": 3, ".7z": 3, ".iso": 3, ".msix": 3, ".appx": 3, ".apk": 3, ".docm": 3, ".xlsm": 3, ".pptm": 3,
              ".doc": 4, ".xls": 4, ".pdf": 4}
 
@@ -1222,10 +1289,13 @@ def smart_files(target, limit=3000, max_mb=100):
     до max_mb МБ; сначала исполняемые. Возвращает (файлы, всего подходящих, всего файлов)."""
     found, total = [], 0
     for root, dirs, names in os.walk(target, onerror=lambda e: None):
-        dirs[:] = [d for d in dirs if d.lower() not in ("$recycle.bin", "system volume information", "node_modules", ".git")]
+        dirs[:] = [d for d in dirs if d.lower() not in ("$recycle.bin", "system volume information")]
+        low = root[len(target):].lower().split(os.sep)
         for n in names:
             total += 1
             pr = SMART_EXT.get(os.path.splitext(n)[1].lower())
+            if ".git" in low or pr is not None and "node_modules" in low and n.lower().endswith((".js", ".py", ".cmd", ".ps1")):
+                continue                                   # тысячи мелких файлов чужих библиотек: их берёт полная проверка, а программы оттуда — и быстрая
             if pr is None:
                 continue
             f = os.path.join(root, n)
@@ -1507,7 +1577,19 @@ def link_hosts():
     return _LINK_HOSTS["hosts"]
 
 
+FULL_ONLINE = {"virustotal": 40, "filescan": 60, "metadefender": 60, "circl": 60}      # больше бесплатные ключи не дают за разумное время
+
+
 def finish_job(job):
+    job["progress"] = None
+    if job.get("count"):
+        n = job["live"].get("count")
+        if isinstance(n, int):
+            job["count"]["n"] = n
+        if job.get("stop") or (job.get("verdict") or [""])[0] == "error":
+            job["count"]["n"] = job["live"].get("done")
+    if job.get("batch"):
+        threading.Thread(target=taken_away, daemon=True).start()
     if job.get("listfile"):
         try:
             os.remove(job["listfile"])
@@ -3746,7 +3828,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     save_json(STATE_FILE, st)
                 return self.send(200, {"ok": True})
             if p == "/api/run":
-                job = start_job(body["tool"], body["mode"], body.get("target"), body.get("batch"))
+                job = start_job(body["tool"], body["mode"], body.get("target"), body.get("batch"), bool(body.get("full")))
                 return self.send(200, {"id": job["id"]})
             if p == "/api/task":
                 return self.send(200, start_task(body["name"], body.get("args") or {}))

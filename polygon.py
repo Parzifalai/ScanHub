@@ -721,7 +721,9 @@ def job(mode, target, emit, stopped, details, progress=lambda s: None):
         files += own[:4]
         emit("Батник запускает: " + starts.names(calls) + "." + (" Проверю и эти файлы: " + ", ".join(os.path.basename(f) for f in own[:4]) + "." if own else ""))
     res, found = [], []
+    live.tell(count=len(files))
     for i, f in enumerate(files):
+        live.tell(done=i)
         if stopped():
             break
         if i:

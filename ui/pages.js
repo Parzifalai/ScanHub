@@ -635,6 +635,29 @@ function uploadOffer(rows){
 }
 
 // Песочница Windows: предлагаем сами, когда обычных сканеров мало, иначе оставляем тихую кнопку
+// папка: сколько файлов досталось этому сканеру
+const numRu = n => Number(n).toLocaleString("ru-RU");
+function countOf(r){
+  const c = r.count, L = r.live || {}, run = r.status === "running";
+  if (!c) return null;
+  const n = c.n ?? L.count ?? null;
+  return n == null && !c.all ? null : {n, all: c.all, done: run ? L.done ?? null : n};
+}
+function countText(r){
+  const c = countOf(r); if (!c) return "";
+  const run = r.status === "running";
+  if (c.n == null) return `В папке файлов: <b>${numRu(c.all)}</b>`;
+  return (run ? c.done != null ? `Проверено <b>${numRu(c.done)}</b> из ${numRu(c.n)}` : `Проверяет файлов: <b>${numRu(c.n)}</b>` : `Проверил файлов: <b>${numRu(c.n)}</b>`) + (c.all ? `, всего в папке ${numRu(c.all)}` : "");
+}
+const countShort = r => { const c = countOf(r); return c?.n != null && c.all && r.status !== "running" ? ` · файлов: ${numRu(c.n)} из ${numRu(c.all)}` : "" };
+function fullOffer(rows, b){
+  if (b.kind !== "folder" || b.dropped || !b.target) return "";
+  const all = Math.max(0, ...rows.map(r => r.count?.all || 0)), local = rows.filter(r => ["clamav", "yara", "atomscan"].includes(r.tool) && r.count?.n);
+  if (!all || b.full) return b.full && all ? `<div class="sub">Полная проверка: Defender, ClamAV и YARA смотрели всю папку. Онлайн-сервисы берут только главные файлы: на бесплатных ключах тысячи файлов заняли бы дни.</div>` : "";
+  const n = Math.max(0, ...local.map(r => r.count.n));
+  if (n >= all) return "";
+  return `<div class="note info"><b>Это быстрая проверка.</b> ${n ? `Сканеры на твоём ПК взяли самые важные файлы: ${numRu(n)} из ${numRu(all)}. ` : ""}Всю папку целиком проверил только Defender. Можно отдать все файлы ещё и ClamAV, YARA и Atomdrift, на большой папке это надолго.<div class="row-tools" style="margin-top:8px"><button class="small" data-check-full="${esc(b.target)}">Проверить все файлы</button></div></div>`;
+}
 // что запускает батник: пишут Mirage и Sandbox
 const launchOf = rows => rows.flatMap(r => ["polygon", "sandbox"].includes(r.tool) ? r.details || [] : []).find(d => d.launch)?.launch;
 function launchOffer(rows){
@@ -743,17 +766,18 @@ function renderSimpleResult(){
     ${running || b.quick || !LAST_CHECK_SUM ? "" : vdCard("check:" + simpleBatch, {scope: "check", ...LAST_CHECK_SUM,
       title: (b.dropped ? b.label : b.target || "").split("\\").filter(Boolean).pop() || "проверка файла"})}
     ${running || b.quick ? "" : launchOffer(rows)}
+    ${running || b.quick ? "" : fullOffer(rows, b)}
     ${running || b.quick ? "" : sandboxOffer(rows, b, aiDone ? aiV === "нельзя" : cls === "i-bad")}
     ${aiDone ? `<details class="vd-more"><summary>Что нашли сканеры (предварительный итог)</summary><div class="vd-more-body">${preHtml}</div></details>` : ""}
     ${qButtons(found)}
     ${running ? "" : uploadOffer(rows)}
     ${[[rows.filter(r => !blank(r)), "Что сказал каждый сканер — нажми на строку, чтобы увидеть подробности:"],
         [rows.filter(blank), "Эти сервисы о файле ничего не знают. Это не ошибка и не угроза:"]].filter(g => g[0].length).map(([list, head]) => `<div class="sub" style="margin-bottom:-4px">${head}</div>
-    <ul class="scanrows">${list.map(r => `<li class="det" data-det="${esc(r.id)}" tabindex="0" role="button"><span class="dot ${r.status === "running" ? "run" : (r.verdict?.[0] || "")}"></span><b>${esc(r.tool_name)}</b> — ${esc(plain(r))}<span class="more">Подробнее ›</span></li>`).join("")}</ul>`).join("")}
+    <ul class="scanrows">${list.map(r => `<li class="det" data-det="${esc(r.id)}" tabindex="0" role="button"><span class="dot ${r.status === "running" ? "run" : (r.verdict?.[0] || "")}"></span><b>${esc(r.tool_name)}</b> — ${esc(plain(r))}${countShort(r)}<span class="more">Подробнее ›</span></li>`).join("")}</ul>`).join("")}
     ${problemsHtml(probs, "Не участвовали или не сработали")}
     ${!running && prepMissing().length && TASK.prepare?.status !== "running" ? `<div class="row-tools"><button class="small primary" data-task-run="prepare">Подготовить ScanHub — поставить недостающие сканеры</button>
       <span class="sub">около 1 ГБ, один раз</span></div>` : ""}
-    ${running ? `<div class="sub">Папки проверяются быстро: только программы, библиотеки, скрипты, архивы и документы с макросами. Дольше всех обычно ClamAV и Atomdrift — они разбирают файлы целиком; VirusTotal на бесплатном ключе проверяет 4 файла в минуту.</div>` : ""}
+    ${running && b.kind === "folder" ? b.full ? `<div class="sub">Проверяю всю папку, это надолго. Окно можно свернуть.</div>` : `<div class="sub">Папки проверяются быстро: только программы, библиотеки, скрипты, архивы и документы с макросами. Дольше всех обычно ClamAV и Atomdrift — они разбирают файлы целиком; VirusTotal на бесплатном ключе проверяет 4 файла в минуту. Сколько файлов взял каждый сканер, видно, если на него нажать.</div>` : ""}
   </div>`)) return;
   const ask2 = box.querySelector(".vd-ask input");       // недописанный вопрос не теряем
   if (ask2 && typed) ask2.value = typed;

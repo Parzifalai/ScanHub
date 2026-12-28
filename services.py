@@ -871,7 +871,10 @@ def run(service, action, key, target, emit, stopped, limit=None, details=None, s
                      + (f" (ещё {rest} пропущено — бесплатный ключ VirusTotal даёт 4 запроса в минуту)" if rest and service == "virustotal"
                         else f" (ещё {rest} пропущено)" if rest else "") + ". Отправляются только хэши.\n")
             verdicts, lost = [], ""
+            if os.path.isdir(target):
+                live.tell(count=len(files))
             for i, p in enumerate(files, 1):
+                live.tell(done=i - 1)
                 if stopped():
                     break
                 if len(files) > 1:

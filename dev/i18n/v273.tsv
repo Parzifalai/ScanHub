@@ -150,3 +150,19 @@ MalwareBazaar: на сегодня запросы закончились	Malware
 В самом батнике опасного нет. Но он запускает другую программу, а она при проверке не запустилась.	There is nothing dangerous in the batch file itself. But it starts another program, and that program did not run during the check.
 Этот батник запускает целую программу.	This batch file starts a whole program.
 в чистой Windows нет	a clean Windows does not have
+В папке файлов:	Files in the folder:
+Возможно ложное срабатывание, но решать тебе. Когда выйдет новая версия, ScanHub попробует поставить её сам.	It may be a false positive, but it is up to you. When a new version comes out, ScanHub will try to install it by itself.
+Всю папку проверяет кнопка «Проверить все файлы» под итогом.	The “Check all files” button under the result checks the whole folder.
+Всю папку целиком проверил только Defender. Можно отдать все файлы ещё и ClamAV, YARA и Atomdrift, на большой папке это надолго.	Only Defender checked the whole folder. All files can also be given to ClamAV, YARA and Atomdrift, which takes long on a big folder.
+Защитник Windows убрал эту программу или не дал её скачать:	Windows Defender removed this program or blocked its download:
+Защитник Windows убрал эту программу или не даёт её скачать. Подробности — в режиме «Разработчик».	Windows Defender removed this program or blocks its download. Details are in Developer mode.
+Папки проверяются быстро: только программы, библиотеки, скрипты, архивы и документы с макросами. Дольше всех обычно ClamAV и Atomdrift — они разбирают файлы целиком; VirusTotal на бесплатном ключе проверяет 4 файла в минуту. Сколько файлов взял каждый сканер, видно, если на него нажать.	Folders are checked quickly: only programs, libraries, scripts, archives and documents with macros. ClamAV and Atomdrift usually take the longest because they go through whole files; VirusTotal checks 4 files a minute with a free key. Click a scanner to see how many files it took.
+Полная проверка: Defender, ClamAV и YARA смотрели всю папку. Онлайн-сервисы берут только главные файлы: на бесплатных ключах тысячи файлов заняли бы дни.	Full check: Defender, ClamAV and YARA went through the whole folder. Online services take only the main files: with free keys thousands of files would take days.
+Проверил файлов:	Files checked:
+Проверить все файлы	Check all files
+Проверяет файлов:	Checking files:
+Проверяю всю папку, это надолго. Окно можно свернуть.	Checking the whole folder, this takes a while. You can minimize the window.
+Сканеры на твоём ПК взяли самые важные файлы:	Scanners on your PC took the most important files:
+Это быстрая проверка.	This was a quick check.
+всего в папке	total in the folder
+проверка сканера	scanner check

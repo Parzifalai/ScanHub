@@ -174,7 +174,7 @@ document.querySelectorAll("[data-ic]").forEach(el => { el.innerHTML = icon(el.da
 function simpleTileButtons(t){
   const s = t.state || {};
   if (t.busy) return `<span class="sub">${esc(t.busy)}…</span>`;
-  if (s.blocked) return `<span class="note bad" style="flex-basis:100%">Защитник Windows не даёт скачать эту программу. Подробности — в режиме «Разработчик».</span>`;
+  if (s.blocked) return `<span class="note bad" style="flex-basis:100%">Защитник Windows убрал эту программу или не даёт её скачать. Подробности — в режиме «Разработчик».</span>`;
   if (t.source.type === "manual" && !t.ready) return `<button class="primary small" data-link="${esc(t.source.page)}">Скачать с сайта</button><button class="small" data-install="${t.id}">Я скачал — найти</button>`;
   if (t.source.type === "system" && !t.ready) return t.source.page ? `<button class="primary small" data-link="${esc(t.source.page)}">Скачать с сайта</button>` : `<span class="sub">не установлен</span>`;
   if (!t.ready) return `<button class="primary small" data-install="${t.id}">Скачать</button>`;
@@ -296,9 +296,9 @@ async function simpleScan(kind){
   if (!r.path) return;
   return simpleScanPath(r.path, kind);
 }
-async function simpleScanPath(path, kind){
+async function simpleScanPath(path, kind, full = false){
   const tools = TOOLS.filter(t => canScan(t) && t.modes.some(m => m.multi));
-  const batch = await scanBatch(path, tools, {kind});
+  const batch = await scanBatch(path, tools, {kind, full});
   simpleBatch = batch; renderSimpleResult();
   if (PAGE !== "scan" || SUB !== "check") go("scan", "check");
   $("#sResult")?.scrollIntoView({block: "start", behavior: "smooth"});
@@ -326,8 +326,8 @@ function devCard(t){
     if (s.installed) meta.push(s.verified ? "✓ " + esc(s.verified) : "⚠ сумма/подпись не проверены");
   }
   const notes = [];
-  if (s.blocked) notes.push(`<div class="note bad"><b>Defender заблокировал загрузку:</b> ${esc(s.blocked)}.
-      Возможно ложное срабатывание, но решать тебе. Если доверяешь — добавь исключение для папки <code>apps</code> внутри папки ScanHub в «Безопасность Windows» сам и нажми «Установить» снова. <a data-dismiss="${t.id}">скрыть</a></div>`);
+  if (s.blocked) notes.push(`<div class="note bad"><b>Защитник Windows убрал эту программу или не дал её скачать:</b> ${esc(s.blocked)}.
+      Возможно ложное срабатывание, но решать тебе. Когда выйдет новая версия, ScanHub попробует поставить её сам. <a data-dismiss="${t.id}">скрыть</a></div>`);
   if (s.error) notes.push(`<div class="note bad">${esc(s.error)} <a data-dismiss="${t.id}">скрыть</a></div>`);
   if (s.check_error) notes.push(`<div class="note warn">Не удалось проверить обновления: ${esc(s.check_error)}</div>`);
   if (t.missing) notes.push(...t.missing.map(m => `<div class="note warn">Нужен ${esc(m.label)}: <a data-link="${esc(m.url)}">скачать</a></div>`));
@@ -638,8 +638,8 @@ $("#summary").onclick = e => {
   const s = e.target.closest("[data-show]"); if (s) { show(s.dataset.show); conOpen() }
 };
 
-async function run(toolId, mode, target, batch, quiet){
-  try { const r = await api("/api/run", {tool: toolId, mode, target, batch}); follow(r.id, quiet); return r.id }
+async function run(toolId, mode, target, batch, quiet, full){
+  try { const r = await api("/api/run", {tool: toolId, mode, target, batch, full: !!full}); follow(r.id, quiet); return r.id }
   catch(e) { say(e.message) }
 }
 const uploadAsk = id => id === "filescan" ? "Загрузить файл в песочницу Filescan? Файл загружается в приватном режиме: его увидишь только ты."
@@ -654,7 +654,7 @@ async function scanBatch(target, tools, meta = {}){
   const batch = Math.random().toString(36).slice(2, 10);
   batches[batch] = {target, jobs: [], excluded: excludedOf(tools), ...meta};
   for (const t of tools) {
-    const id = await run(t.id, t.modes.find(m => m.multi).id, target, batch, MODE === "simple");
+    const id = await run(t.id, t.modes.find(m => m.multi).id, target, batch, MODE === "simple", meta.full);
     if (id) batches[batch].jobs.push(id);
   }
   renderSummary(batch);
@@ -711,7 +711,7 @@ document.addEventListener("click", async e => {
     const b = batches[simpleBatch];
     if (!b?.target) return;
     again.disabled = true;
-    try { return await simpleScanPath(b.target, b.kind) } catch (err) { return toast("Не получилось", err.message, "err") } finally { again.disabled = false }
+    try { return await simpleScanPath(b.target, b.kind, b.full) } catch (err) { return toast("Не получилось", err.message, "err") } finally { again.disabled = false }
   }
   if (e.target.id === "sResClose") { simpleBatch = null; renderSimpleResult(); return }
   if (e.target.id === "openSettings2" || e.target.closest("[data-settings]")) return openSettings();
@@ -724,6 +724,8 @@ document.addEventListener("click", async e => {
   }
   const cf = e.target.closest("[data-check-folder]");
   if (cf) return simpleScanPath(cf.dataset.checkFolder, "folder");
+  const af = e.target.closest("[data-check-full]");
+  if (af) return simpleScanPath(af.dataset.checkFull, "folder", true);
   const sb = e.target.closest("[data-sandbox]");
   if (sb) {
     const key = simpleBatch, b = batches[key];

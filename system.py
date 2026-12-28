@@ -17,6 +17,7 @@ import urllib.request
 
 import quiet
 import psutil
+import live
 
 NO_WINDOW = 0x08000000
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -893,6 +894,7 @@ def signature_check(target, emit, details=None):
     if not files:
         emit("Исполняемых файлов нет.")
         return 0, ["clean", "Нечего проверять"]
+    live.tell(count=len(files))
     sigs = signatures(files)
     unsigned = 0
     for f in files:

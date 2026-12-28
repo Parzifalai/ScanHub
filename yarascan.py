@@ -181,6 +181,8 @@ def scan(files, emit=print, stopped=lambda: False, progress=None, time_limit=Non
             errs += 1
             continue
         n += 1
+        if n % 10 == 0:
+            live.tell(done=n)
         if progress and n % 50 == 0:
             progress(n)
         hits = [r for r in res.matching_rules]
@@ -209,6 +211,7 @@ def scan_target(target, emit, stopped, cfg, smart=None, progress=None, more=()):
         files = list(iter_files(target)) + list(more)
         emit(f"Файлов: {len(files)}")
     total = len(files)
+    live.tell(count=total)
     found, n, errs = scan(files, emit, stopped, progress=(lambda k: progress(f"{k} из {total} файлов")) if progress else None,
                           max_size=None)
     emit(f"\nПроверено: {n}" + (f", не удалось прочитать: {errs}" if errs else ""))
