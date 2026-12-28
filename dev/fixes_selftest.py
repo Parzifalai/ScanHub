@@ -845,6 +845,89 @@ def t_scanner_question():
         scanhub.jobs.pop("qa2", None)
 
 
+def t_sandbox():
+    """Песочница: вывод по отчёту наблюдателя и недоверие ко всему, что пришло изнутри."""
+    import polygon_judge
+    import sandbox
+    quiet = {"procs": [["C:\\a.exe", "a.exe"]], "sec": 30, "docs": 24, "ended": "exit"}
+
+    def say(**kw):
+        case = polygon_judge.Case()
+        r = {**quiet, **kw}
+        sandbox.assess(case, r)
+        return sandbox.conclude(case, r, lambda s: None)[1][0], set(case.acts)
+    pw = lambda *names, who="1": [f"C:\\Users\\W\\{n}|C:\\a.exe|{who}" for n in names]
+    check("Песочница: спокойная программа", say()[0] == "clean")
+    check("Песочница: испорченные документы — опасно", say(hurt=[[f"C:\\d\\{i}.docx", "changed"] for i in range(9)])[0] == "threat")
+    check("Песочница: пароли двух программ — опасно", say(reads=pw("Login Data", "seed.seco"))[0] == "threat")
+    check("Песочница: два файла одного браузера — ещё не воровство всего подряд", say(reads=pw("Login Data", "Cookies"))[0] == "suspicious")
+    check("Песочница: чужой процесс прочитал приманку — файл ни при чём", say(reads=pw("Login Data", "seed.seco", who="0"))[0] == "clean")
+    check("Песочница: установщик со службой и автозагрузкой — нормально", say(service=[["AppSvc", "C:\\Program Files\\App\\s.exe", "new"]],
+          run=[["HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run|App", "C:\\Program Files\\App\\a.exe", "new"]])[0] == "clean")
+    check("Песочница: системные задания и службы не считаются", not say(task=[["\\Microsoft\\Windows\\X", "x.exe", "new"]], service=[["Bits", "C:\\WINDOWS\\system32\\svchost.exe -k", "changed"]])[1])
+    check("Песочница: не запустился — неизвестно, а не чисто", say(procs=[], error="нет программы")[0] == "unknown")
+    for junk in ({"procs": 5, "reads": {"a": 1}, "hurt": "x", "sec": 1}, {"run": [[1]], "service": [None], "dns": [3], "drop": [["a"]], "sec": 0}):
+        try:
+            say(**junk)
+            bad = ""
+        except Exception as e:
+            bad = repr(e)
+        check("Песочница: испорченный отчёт не роняет проверку", not bad, bad)
+    d = tempfile.mkdtemp()
+    try:
+        os.makedirs(os.path.join(d, "out"))
+        p = os.path.join(d, "out", "state.json")
+        open(p, "w").write('{"stage":"run"}')
+        check("Песочница: обычный ответ читается", sandbox._json(d, "state.json") == {"stage": "run"})
+        check("Песочница: слишком большой ответ не читается", sandbox._json(d, "state.json", 5) is None)
+        open(p, "w").write("[" * 100000)
+        check("Песочница: ядовитый ответ не роняет", sandbox._json(d, "state.json") is None)
+        check("Песочница: снимок — только по своему имени папки", sandbox.shot("..\\..\\x") is None and sandbox.shot("") is None)
+        x = sandbox.config("C:\\a & b", "C:\\<x>")
+        check("Песочница: сеть и буфер выключены, файл только для чтения", "<Networking>Disable" in x and "<ClipboardRedirection>Disable" in x and "scanhub_in</SandboxFolder><ReadOnly>true" in x and "a &amp; b" in x and "&lt;x&gt;" in x)
+        exe = os.path.join(d, "a.exe")
+        open(exe, "w").write("x")
+        check("Песочница: одиночный файл идёт без папки", sandbox.app_folder(exe) is None)
+        check("Песочница: документы и архивы не запускаем", not sandbox.can(p) and sandbox.can(exe))
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def t_own_opinion():
+    """Своё мнение ИИ: что показываем, что вырезаем и что делаем, если мнения нет."""
+    import aiview
+    import assistant
+    h = aiview.hide('api_key = "abcd1234efgh"\npassword: qwerty99\nконтроль A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7 конец\nобычный текст')
+    check("мнение ИИ: ключи и пароли вырезаны", not re.search("abcd1234|qwerty99|A1b2C3d4", h) and "обычный текст" in h, h)
+    d = tempfile.mkdtemp()
+    try:
+        p = os.path.join(d, "a.bat")
+        open(p, "w").write("echo privet-iz-skripta\n")
+        check("мнение ИИ: без разрешения содержимого нет", "privet-iz-skripta" not in aiview.facts(p) and "privet-iz-skripta" in aiview.facts(p, True))
+        t = os.path.join(d, "дневник.docx")
+        open(t, "w").write("x")
+        check("мнение ИИ: документы не показываем", not aiview.fits(t) and aiview.fits(p))
+        seen = []
+        real, assistant.start = assistant.start, lambda k, b, c: seen.append(b["path"]) or {"id": "op"}
+        conf, scanhub.config = scanhub.config, lambda: {"ai_provider": "gemini", "ai_files": "meta"}
+        try:
+            scanhub._opinion_start("тест-1", p)
+            scanhub._opinion_start("тест-1", p)
+            check("мнение ИИ: на одну проверку одно", seen == [p])
+            scanhub.config = lambda: {"ai_provider": "gemini", "ai_files": "off"}
+            check("мнение ИИ: файлы запрещены — не смотрит", scanhub._opinion_start("тест-2", p) is None and len(seen) == 1)
+        finally:
+            assistant.start, scanhub.config = real, conf
+            scanhub.OPINIONS.pop("тест-1", None)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    check("мнение ИИ: нет мнения — вывод делается без него", assistant._opinion_wait({"steps": []}, None) == "")
+    assistant.JOBS["op-t"] = {"status": "done", "answer": "", "opinion": {"v": "вредный", "text": "ворует"}}
+    j = {"steps": []}
+    check("мнение ИИ: доходит до окна", assistant._opinion_wait(j, "op-t") == "вредный. ворует" and j["opinion"]["v"] == "вредный")
+    assistant.JOBS.pop("op-t")
+
+
 if __name__ == "__main__":
     try:
         for name, fn in list(globals().items()):

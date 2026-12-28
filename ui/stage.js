@@ -42,13 +42,14 @@ const STEPS = {
   clamav: [["base", "Загрузить базы вирусов"], ["look", "Сверить файл с базами"]],
   atomscan: [["rules", "Освежить правила"], ["look", "Разобрать файл и дать оценку"]],
   polygon: [["passport", "Осмотреть файл"], ["unpack", "Достать содержимое"], ["code", "Прочитать код программы"], ["run", "Запустить на поддельном компьютере"], ["judge", "Разобрать поступки"]],
+  sandbox: [["passport", "Осмотреть файл"], ["open", "Открыть чистую Windows"], ["prepare", "Разложить приманки"], ["run", "Запустить и следить"], ["judge", "Сравнить до и после"]],
   circl: CLOUD, hybrid: CLOUD,
 };
 function stepsOf(j){
   const been = j.live?.been || [], all = STEPS[j.tool] || (["virustotal", "metadefender", "filescan"].includes(j.tool) ? [...CLOUD, ...SEND] : []);
   const opt = new Set(["pack", "send", "wait", "unpack", "code", "run", "judge"]);        // эти бывают не всегда: показываем, если дошло
   const run = j.status === "running", cur = j.live?.stage;
-  return all.filter(([k]) => been.includes(k) || !opt.has(k) || run && j.tool === "polygon" && (k === "run" || k === "judge"))
+  return all.filter(([k]) => been.includes(k) || !opt.has(k) || run && (j.tool === "polygon" || j.tool === "sandbox") && (k === "run" || k === "judge"))
     .map(([k, t]) => ({k, t, on: run && k === cur, was: been.includes(k) && !(k === cur && (run || j.verdict?.[0] === "error"))}));
 }
 const NOW = {
@@ -66,8 +67,11 @@ const NOW = {
   unpack: () => "Открываю и смотрю, что внутри",
   code: () => "Читаю код самой программы",
   get: () => "Скачиваю эмулятор, это нужно один раз",
+  open: () => "Открываю чистую Windows в отдельном окне",
+  prepare: () => "Раскладываю ненастоящие документы, пароли и кошельки",
+  close: () => "Закрываю Песочницу, всё внутри стирается",
   judge: () => "Программа закончила, разбираю её поступки",
-  run: l => l.calls ? `Программа работает: обращений к Windows ${l.calls.toLocaleString(LOC)}` : "Запускаю программу на поддельном компьютере",
+  run: l => l.limit ? (l.alive ? `Файл работает в Песочнице, процессов: ${l.alive}` : "Файл закончил работу, жду, не проснётся ли он") : l.calls ? `Программа работает: обращений к Windows ${l.calls.toLocaleString(LOC)}` : "Запускаю программу на поддельном компьютере",
 };
 const LOOK = {
   defender: "Сверяю файл с базами Microsoft", signature: "Проверяю, кто выпустил файл и не меняли ли его после этого",
@@ -424,6 +428,30 @@ Scenes.polygon = (g, W, H, t, S) => {
   g.beginPath(); g.ellipse(ax, ay, rx * .905, ry * 1.31, 0, Math.PI * 1.10, Math.PI * 1.24); g.strokeStyle = rgba("ice", .10); g.lineWidth = 4; g.stroke();
   if (S.say && !S.k) { const [x, y] = ZONE[S.say.z] || [0, 0], a = Math.max(0, 1 - (t - S.say.t0) / 2.2), q = iso(x, y, 1.55), w = tr(ACT[S.say.a[2]] || S.say.a[2]), nm = S.say.a[3] || "";
     if (a > 0) { g.font = '600 13.5px Bahnschrift,"Segoe UI",sans-serif'; const wide = Math.max(g.measureText(w).width, g.measureText(nm.slice(0, 34)).width) + 22, X = Math.max(8, Math.min(W - wide - 8, q[0] - wide / 2)), Y = Math.max(92, q[1] - 34); g.globalAlpha = Math.min(1, a * 2.5); g.beginPath(); g.roundRect(X, Y, wide, nm ? 38 : 24, 7); g.fillStyle = "rgba(20,34,78,.96)"; g.fill(); g.strokeStyle = rgba(RISK[S.say.z] ? "warn" : "ice", .5); g.lineWidth = 1; g.stroke(); text(g, w, X + 11, Y + 12.5, 1, 13.5, "ice", "left", 600); if (nm) text(g, nm.slice(0, 34), X + 11, Y + 27, .65, 12); g.globalAlpha = 1 } }
+};
+// ---------- Песочница: настоящее окно чистой Windows. Файл клетка за клеткой переходит внутрь, дальше виден настоящий снимок её экрана,
+// в конце черта проходит по экрану: до и после
+Scenes.sandbox = (g, W, H, t, S) => {
+  const L = S.l, been = L.been || [], st = S.k ? "" : L.stage, run = L.run, inn = S.ease("inn", S.k || ["prepare", "run", "judge", "close"].includes(st) ? 1 : st === "open" ? .5 : 0, .7);
+  if (run && been.includes("run") && (!S.ask || t - S.ask > 4 && !S.k || S.k && !S.fin)) {
+    S.ask = t; if (S.k) S.fin = 1;
+    api("/api/sandbox_shot?run=" + encodeURIComponent(run)).then(r => { if (!r.jpg) return; const i = new Image(); i.onload = () => { S.img = i; stageWake(.5) }; i.src = "data:image/jpeg;base64," + r.jpg }).catch(() => {});
+  }
+  const w = Math.min(W * .56, (H - 150) * 1.78), h = w / 1.78, x = W / 2 - w / 2 + W * .09, y = 92, bar = 20, tone = S.k ? S.c : "ice";
+  glow(g, x + w / 2, y + h / 2, w * .72, S.k ? S.c : "steel", .13 + .06 * S.k);
+  g.fillStyle = rgba("9,16,38", .96); g.fillRect(x, y - bar, w, h + bar);
+  g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
+  if (S.img) { g.globalAlpha = S.ease("pic", 1, 2); g.drawImage(S.img, x, y, w, h); g.globalAlpha = 1 }
+  else { const a = been.includes("open") ? S.ease("logo", 1, 1) : 0, q = Math.min(w, h) * .13, cx = x + w / 2, cy = y + h / 2; for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { g.fillStyle = rgba("ice", a * (.28 + .12 * Math.sin(t * 2 - i - j))); g.fillRect(cx + (i ? 2 : -q - 2), cy + (j ? 2 : -q - 2), q, q) } }
+  if (st === "judge") { const p = (t * .35) % 1, X = x + w * p; g.fillStyle = rgba("9,16,38", .45); g.fillRect(X, y, w - (X - x), h); line(g, [[X, y], [X, y + h]], "ice", .9, 1.6); text(g, tr("до"), X + 10, y + 16, .7, 12.5); text(g, tr("после"), X - 10, y + 16, .95, 12.5, "ice", "right") }
+  g.restore();
+  g.strokeStyle = rgba(tone, .55 + .3 * S.k); g.lineWidth = 1.4; g.strokeRect(x, y - bar, w, h + bar); line(g, [[x, y], [x + w, y]], tone, .35);
+  text(g, tr("Чистая Windows"), x + 10, y - bar / 2, .75, 12);
+  // сам файл: слева, уходит внутрь
+  const s = Math.min(5.2, W * .20 / 24), fx = Math.max(16, x - 24 * s - W * .05), fy = y + h / 2 - 12 * s, tx = x + w * .5, ty = y + h * .5;
+  sheet(g, S, fx, fy, s, (i, c, q, r) => { const p = smooth(inn * 1.7 - rnd(i) * .7); if (p >= 1) return {a: .22}; const k = p; return {a: 1 - k * k, dx: (tx - fx - q * s) * k * k, dy: (ty - fy - r * s) * k * k} }, 24, 24);
+  const names = L.names || [];
+  if (st === "run" && names.length) text(g, names.slice(0, 4).join("  "), x, y + h + 18, .7, 12.5);
 };
 // всё остальное (сканеры, которых нет в списке): портрет и луч
 Scenes.other = (g, W, H, t, S) => {

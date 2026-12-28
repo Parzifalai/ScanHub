@@ -26,6 +26,8 @@ The text of the newest version's section goes into the GitHub release descriptio
 - If MetaDefender only has an old answer from a couple of antiviruses, ScanHub sends the program for a new check; if sending is off, it says how many antiviruses looked at the file.
 - The AI final verdict comes faster: for a known file with no alarms the agent answers right away, otherwise it makes at most four requests.
 - Fixed the misaligned list of AI steps under the check result.
+- **Windows Sandbox.** The new “Run in Sandbox” button opens a separate clean Windows, runs the file there and shows what it changed: startup, documents, passwords, dropped programs. ScanHub suggests it when a file is unfamiliar or Test Range could not see everything. Your files and the internet are not available inside, and everything is erased afterwards. Needs Windows Pro.
+- **The AI has its own opinion.** While the scanners work, the agent studies the file itself without knowing their answers, then says whether the two agree. Pieces of the program's code go to the AI only if you allowed it to read files or allowed ScanHub to send programs for checking; anything that looks like a password or key is cut out.
 - Test Range shows the fake computer: whatever the program touches lights up, next to a list of what it did last. In VirusTotal the file leaves in pieces by the real percentage, and seats light up as antiviruses answer.
 - You see roughly how much time each scanner and the whole check have left. Where that is unknown, no number is made up.
 - If animations are turned off in Windows, still pictures are shown instead.

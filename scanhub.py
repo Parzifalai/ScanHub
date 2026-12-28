@@ -3,6 +3,7 @@
 Запуск:  pythonw scanhub.py            (сервер + окно)
          python  scanhub.py --update-all  (проверить и поставить обновления, без окна)
 """
+import base64
 import ctypes
 import sys
 
@@ -76,6 +77,7 @@ import zipfile
 from datetime import datetime
 from email.utils import parsedate_to_datetime
 
+import aiview
 import atomtraits
 import hwcheck
 import live
@@ -95,6 +97,7 @@ try:
 except ImportError:          # нет psutil — разделы «Ресурсы» и «Система» не работают
     metrics = system = deepscan = pcclean = tweaks = uninstall = diag = alerts = ultra = None
 import polygon
+import sandbox
 import yarascan
 import intel
 import assistant
@@ -899,11 +902,13 @@ def start_job(tid, mode_id, target, batch=None):
            "live": {"stage": "start"}, "t0": time.time(), "size": None, "expect": None}
     if target and kind != "url" and os.path.isfile(target):
         job["size"] = os.path.getsize(target)
-        if mode.get("multi"):
+        if mode.get("multi") or tid == "sandbox" and mode_id == "path":
             job["expect"] = live.expect(tid, job["size"], load_json(HISTORY_FILE, []))
         if is_service and mode["action"] == "upload":      # долгая отправка идёт сама по себе: итог проверки её не ждёт, а в конце придёт уведомление
             job["bg"] = job["size"] / services.speed() > 180 if services.speed() else job["size"] > services.MAX_UPLOAD
     jobs[jid] = job
+    if batch and mode.get("multi") and target and kind != "url":
+        _opinion_start(batch, target)
     if smart_note:
         job["files"] = files                                   # для сводки: какие именно файлы проверены
         job["lines"].append(smart_note)
@@ -925,6 +930,8 @@ def start_job(tid, mode_id, target, batch=None):
                 elif m["source"]["builtin"] == "polygon":
                     code, v, job["found"] = polygon.job(mode_id, target, emit, lambda: job.get("stop"), job.setdefault("details", []),
                                                         progress=lambda x: job.__setitem__("progress", x))
+                elif m["source"]["builtin"] == "sandbox":
+                    code, v, job["found"] = sandbox.job(target, emit, lambda: job.get("stop"), job.setdefault("details", []), long=mode_id == "deep")
                 elif m["source"]["builtin"] in intel.BUILTINS:
                     code, v = intel.run(m["source"]["builtin"], mode_id, target, emit, lambda: job.get("stop"), job.setdefault("details", []))
                 elif m["source"]["builtin"] == "yara":
@@ -1546,6 +1553,11 @@ def _tool_item(m, st):
         if why:
             item["missing"] = [{"label": "64-битный процессор Intel или AMD и Python 3.14", "url": "https://github.com/momo5502/sogen", "path": ""}]
             item["ready"] = False
+    elif exe and m["source"].get("builtin") == "sandbox":
+        why = sandbox.why_not()
+        if why:
+            item["missing"] = [{"label": why, "url": m["homepage"], "path": ""}]
+            item["ready"] = False
     elif exe and nd and not glob.glob(os.path.join(ts.get("path") or "", nd["glob"])):
         item["data_missing"] = True
     missing = [r for r in m.get("requires", []) if not os.path.exists(os.path.expandvars(r["path"]))]
@@ -1962,6 +1974,28 @@ def _scanner_payload(ids):
     return {"context": head + "\n" + text, "queries": q, "scope": "scanner"}
 
 
+OPINIONS = {}                                               # проверка → запрос к ИИ: своё мнение о файле, пока сканеры работают
+_opinion_lock = threading.Lock()
+
+
+def _opinion_start(batch, target):
+    """ИИ смотрит файл сам, одновременно со сканерами и не зная их ответов."""
+    cfg_ = config()
+    if not cfg_.get("ai_provider") or cfg_.get("ai_verdict") is False or cfg_.get("ai_files") == "off" or not aiview.fits(target):
+        return None
+    with _opinion_lock:
+        if batch in OPINIONS:
+            return OPINIONS[batch]
+        while len(OPINIONS) > 60:
+            OPINIONS.pop(next(iter(OPINIONS)))
+        try:
+            OPINIONS[batch] = assistant.start("opinion", {"path": target}, cfg_)["id"]
+        except Exception as e:                             # без мнения проверка всё равно идёт
+            report.record("мнение ИИ", e)
+            OPINIONS[batch] = None
+        return OPINIONS[batch]
+
+
 def _verdict_payload(body):
     """«Финальный вывод»: сводка проверки (то же, что «Сводка для ИИ», с обезличиванием) и что искать в интернете."""
     import hashlib
@@ -2008,7 +2042,10 @@ def _verdict_payload(body):
         if x and x.lower() not in seen:
             seen.add(x.lower())
             q.append(x)
-    return {"context": text, "queries": q[:4], "calm": calm, "scope": scope if scope in ("deep", "ultra") else "check"}
+    op = None
+    if rows and os.path.isfile(target):
+        op = _opinion_start(rows[0].get("batch") or "one:" + ids[0], target)
+    return {"context": text, "queries": q[:4], "calm": calm, "opinion": op, "scope": scope if scope in ("deep", "ultra") else "check"}
 
 
 def _summary_save(kind, private):
@@ -3348,6 +3385,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send(200, {"cells": j["portrait"], "cols": live.COLS})
             except OSError as e:
                 return self.send(404, {"error": str(e)[:100]})
+        if u.path == "/api/sandbox_shot":                  # что сейчас на экране Песочницы: картинка для живого окна
+            b = sandbox.shot(q.get("run", ""))
+            return self.send(200, {"jpg": base64.b64encode(b).decode()} if b else {})
         if u.path == "/api/jobs":
             return self.send(200, {"jobs": [{k: v for k, v in {**j, "live": dict(j.get("live") or {})}.items() if k not in ("lines", "files", "portrait")}
                                             for j in list(jobs.values()) if j["status"] == "running"]})

@@ -1,0 +1,174 @@
+# ScanHub: observer for Windows Sandbox. Runs INSIDE the disposable Windows, never on the real one.
+# Reads job.json from the input folder, starts one file, records what it does, writes result.json. ASCII only (PowerShell 5.1).
+param([string]$In = 'C:\scanhub_in', [string]$Out = 'C:\scanhub_out', [string]$App = 'C:\scanhub_app', [switch]$Vm)
+$ErrorActionPreference = 'SilentlyContinue'
+$me = $env:USERNAME
+if ($Vm) { $safe = $env:GITHUB_ACTIONS -eq 'true' } else { $safe = $me -eq 'WDAGUtilityAccount' }
+if (-not $safe) { Write-Host 'Only for Windows Sandbox'; exit 9 }   # never touch a real computer
+$job = Get-Content "$In\job.json" -Raw -Encoding UTF8 | ConvertFrom-Json
+$clock = [Diagnostics.Stopwatch]::StartNew()
+$utf = New-Object Text.UTF8Encoding($false)
+function Save($name, $obj) {
+  $t = "$Out\$name.tmp"
+  [IO.File]::WriteAllText($t, (ConvertTo-Json $obj -Depth 6 -Compress), $utf)
+  Move-Item -LiteralPath $t -Destination "$Out\$name" -Force
+}
+function State($stage, $extra) { $h = @{stage = $stage; at = [int]$clock.Elapsed.TotalSeconds}; if ($extra) { $h += $extra }; Save 'state.json' $h }
+State 'prepare'
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type @'
+using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
+public class SH {
+  delegate bool P(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(P p, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+  [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
+  public static void Move(int x, int y) { mouse_event(1, x, y, 0, IntPtr.Zero); }
+  public static string[] Windows() {
+    var r = new List<string>();
+    EnumWindows((h, l) => { if (IsWindowVisible(h)) { var s = new StringBuilder(200); GetWindowText(h, s, 200); uint p; GetWindowThreadProcessId(h, out p); if (s.Length > 0) r.Add(p + "|" + s); } return true; }, IntPtr.Zero);
+    return r.ToArray();
+  }
+}
+'@
+
+# ---------- decoys: documents and password stores that no honest program needs
+$home_ = $env:USERPROFILE
+$docs = @(); $secrets = @()
+$rnd = New-Object Random 7
+$words = 'invoice', 'budget', 'photo', 'diploma', 'contract', 'family', 'report', 'recipes'
+foreach ($d in 'Documents', 'Desktop', 'Pictures') {
+  $dir = Join-Path $home_ $d; New-Item -ItemType Directory $dir -Force | Out-Null
+  $n = 0
+  foreach ($w in $words) {
+    $ext = ('.docx', '.xlsx', '.jpg', '.pdf', '.txt')[$n % 5]; $n++
+    $p = Join-Path $dir ("$w-2026$ext"); $b = New-Object byte[] (9000 + $rnd.Next(9000)); $rnd.NextBytes($b)
+    if ($ext -eq '.txt') { $b = [Text.Encoding]::ASCII.GetBytes(("$w notes for the new year. " * 300)) }
+    [IO.File]::WriteAllBytes($p, $b); $docs += $p
+  }
+}
+foreach ($r in $job.stores) {
+  $p = [Environment]::ExpandEnvironmentVariables($r); New-Item -ItemType Directory (Split-Path $p) -Force | Out-Null
+  $b = New-Object byte[] 24576; $rnd.NextBytes($b); [IO.File]::WriteAllBytes($p, $b); $secrets += $p
+}
+function Hash($p) { $s = [Security.Cryptography.SHA256]::Create(); try { [BitConverter]::ToString($s.ComputeHash([IO.File]::ReadAllBytes($p))) } catch { '' } }
+$before = @{}; foreach ($p in $docs) { $before[$p] = Hash $p }
+
+# ---------- Windows itself writes down every new process and every touch of the password stores
+auditpol /set /subcategory:'{0CCE922B-69AE-11D9-BED3-505054503030}' /success:enable | Out-Null
+auditpol /set /subcategory:'{0CCE921D-69AE-11D9-BED3-505054503030}' /success:enable | Out-Null
+New-Item 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit' -Force | Out-Null
+Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit' ProcessCreationIncludeCmdLine_Enabled 1 -Type DWord
+wevtutil sl Security /ms:134217728
+wevtutil sl Microsoft-Windows-DNS-Client/Operational /e:true /q:true
+$rule = New-Object Security.AccessControl.FileSystemAuditRule((New-Object Security.Principal.SecurityIdentifier 'S-1-1-0'), 'ReadData', 'Success')
+foreach ($p in $secrets) { $a = Get-Acl -LiteralPath $p -Audit; $a.AddAuditRule($rule); Set-Acl -LiteralPath $p -AclObject $a }
+
+# ---------- what is normally in the system: compared before and after
+function Values($key) { $o = @{}; $k = Get-Item -LiteralPath "Registry::$key"; if ($k) { foreach ($n in $k.GetValueNames()) { $o["$key|$n"] = [string]($k.GetValue($n) -join ';') } }; $o }
+function Snap {
+  $s = @{run = @{}; service = @{}; task = @{}; guard = @{}; hosts = ''; startup = @{}; user = @{}; cert = @{}}
+  foreach ($h in 'HKEY_CURRENT_USER', 'HKEY_LOCAL_MACHINE') {
+    foreach ($k in 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce', 'SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run',
+        'SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run', 'SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon') { $s.run += Values "$h\$k" }
+    foreach ($k in 'SOFTWARE\Policies\Microsoft\Windows Defender', 'SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection', 'SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System',
+        'SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths', 'SOFTWARE\Microsoft\Windows Defender\Exclusions\Processes', 'SOFTWARE\Microsoft\Windows Defender\Exclusions\Extensions',
+        'SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings') { $s.guard += Values "$h\$k" }
+  }
+  foreach ($v in Get-CimInstance Win32_Service) { $s.service[$v.Name] = [string]$v.PathName }
+  foreach ($t in Get-ScheduledTask) { $s.task[$t.TaskPath + $t.TaskName] = [string](($t.Actions | ForEach-Object { "$($_.Execute) $($_.Arguments)" }) -join '; ') }
+  foreach ($d in "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Startup") {
+    foreach ($f in Get-ChildItem -LiteralPath $d -File -Force) { $s.startup[$f.FullName] = '1' } }
+  foreach ($u in Get-LocalUser) { $s.user[$u.Name] = [string]$u.Enabled }
+  foreach ($c in Get-ChildItem Cert:\LocalMachine\Root, Cert:\CurrentUser\Root) { $s.cert[$c.Thumbprint] = $c.Subject }
+  $s.hosts = Hash "$env:SystemRoot\System32\drivers\etc\hosts"
+  $s
+}
+function Diff($a, $b, $r) { foreach ($k in $b.Keys) { if (-not $a.ContainsKey($k)) { [void]$r.Add(@($k, $b[$k], 'new')) } elseif ($a[$k] -ne $b[$k]) { [void]$r.Add(@($k, $b[$k], 'changed')) } } }   # ConvertTo-Json spoils arrays returned from a function
+$s0 = Snap
+
+# ---------- start the file
+$dir = Join-Path $home_ 'Downloads\app'; New-Item -ItemType Directory $dir -Force | Out-Null
+if (Test-Path $App) { State 'copy'; robocopy $App $dir /E /NFL /NDL /NJH /NJS /NP /R:0 | Out-Null } else { Copy-Item -LiteralPath "$In\sample.bin" -Destination (Join-Path $dir $job.name) }
+$file = Join-Path $dir $job.name
+$since = Get-Date; $root = 0; $err = ''
+$ext = [IO.Path]::GetExtension($file).ToLower()
+try {
+  $si = New-Object Diagnostics.ProcessStartInfo
+  $si.WorkingDirectory = $dir; $si.UseShellExecute = $true; $si.FileName = $file; $si.Arguments = [string]$job.args
+  if ($ext -eq '.ps1') { $si.FileName = 'powershell.exe'; $si.Arguments = "-ExecutionPolicy Bypass -File `"$file`"" }
+  elseif ($ext -eq '.msi') { $si.FileName = 'msiexec.exe'; $si.Arguments = "/i `"$file`" /qn" }
+  elseif ($ext -eq '.dll') { $si.FileName = 'rundll32.exe'; $si.Arguments = "`"$file`",DllRegisterServer" }
+  elseif ($ext -eq '.jar') { throw 'no program for this file type' }
+  $p = [Diagnostics.Process]::Start($si); if ($p) { $root = $p.Id }
+} catch { $err = $_.Exception.GetBaseException().Message }
+
+# ---------- watch: the process tree, windows, a picture of the screen
+function Shot($name) {
+  $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp = New-Object Drawing.Bitmap $b.Width, $b.Height; $g = [Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($b.Location, [Drawing.Point]::Empty, $b.Size); $w = 960; $hh = [int]($b.Height * 960 / $b.Width)
+  $small = New-Object Drawing.Bitmap $bmp, $w, $hh; $small.Save("$Out\$name.tmp", [Drawing.Imaging.ImageFormat]::Jpeg); $g.Dispose(); $bmp.Dispose(); $small.Dispose()
+  Move-Item -LiteralPath "$Out\$name.tmp" -Destination "$Out\$name" -Force
+}
+$tree = @{}; if ($root) { $tree[[string]$root] = 1 }
+$titles = @{}; $t0 = $clock.Elapsed.TotalSeconds; $limit = [int]$job.seconds; $quiet = 0; $jumped = $false; $i = 0; $ended = 'time'; $peak = 0; $second = ''
+while (-not $err) {
+  $sec = $clock.Elapsed.TotalSeconds - $t0; $alive = 0; $i++
+  $all = Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name
+  for ($k = 0; $k -lt 3; $k++) { foreach ($q in $all) { if ($tree.ContainsKey([string]$q.ParentProcessId) -and $q.ProcessId -ne $PID) { $tree[[string]$q.ProcessId] = 1 } } }
+  $names = @(); foreach ($q in $all) { if ($tree.ContainsKey([string]$q.ProcessId)) { $alive++; $names += $q.Name } }
+  if ($alive -gt $peak) { $peak = $alive }
+  foreach ($w in [SH]::Windows()) { $a = $w.Split('|', 2); if ($tree.ContainsKey($a[0])) { $titles[$a[1]] = 1 } }
+  [SH]::Move($rnd.Next(-60, 60), $rnd.Next(-40, 40))
+  if ($i % 4 -eq 2) { Shot 'screen.jpg' }
+  State 'run' @{sec = [int]$sec; limit = $limit; alive = $alive; names = @($names | Select-Object -Unique -First 8); windows = @($titles.Keys | Select-Object -First 4)}
+  if (-not $jumped -and $sec -gt $limit * 0.6) { $jumped = $true; Set-Date (Get-Date).AddDays(9) | Out-Null }       # a virus that waits for its day
+  if ($alive) { $quiet = 0 } else { $quiet++ }
+  if ($quiet -eq 4 -and -not $second -and $sec -lt $limit * 0.7 -and ($job.args -or $ext -eq '.msi')) {                       # a silent installer has finished: start what it installed
+    $new = Get-ChildItem -LiteralPath $env:ProgramFiles, ${env:ProgramFiles(x86)}, "$env:LOCALAPPDATA\Programs", $env:APPDATA -Recurse -File -Filter *.exe | Where-Object { $_.CreationTime -ge $since -and $_.Name -notmatch '(?i)unins|update|crash|helper|setup' } | Sort-Object Length -Descending | Select-Object -First 1
+    if ($new) { $second = $new.FullName; try { $p2 = Start-Process -FilePath $second -WorkingDirectory (Split-Path $second) -PassThru; if ($p2) { $tree[[string]$p2.Id] = 1; $quiet = 0 } } catch { } } else { $second = '-' }
+  }
+  if ($quiet -ge 12 -and $sec -gt 25) { $ended = 'exit'; break }
+  if ($sec -ge $limit) { break }
+  if (Test-Path "$In\stop") { $ended = 'stop'; break }
+  Start-Sleep -Milliseconds 900
+}
+if ($jumped) { Set-Date (Get-Date).AddDays(-9) | Out-Null }
+if ($err) { $ended = 'error' }
+Shot 'screen.jpg'
+State 'judge'
+
+# ---------- what the event logs say
+function Events($log, $id) { Get-WinEvent -FilterHashtable @{LogName = $log; Id = $id} -MaxEvents 20000 -Oldest | ForEach-Object {
+    $x = [xml]$_.ToXml(); $h = @{}; foreach ($d in $x.Event.EventData.Data) { $h[$d.Name] = $d.'#text' }; $h } }
+$procs = @()
+foreach ($e in Events 'Security' 4688) {
+  $n = [string][Convert]::ToInt64($e.NewProcessId, 16); $par = [string][Convert]::ToInt64($e.ProcessId, 16)
+  if ($tree.ContainsKey($n) -or $tree.ContainsKey($par)) { $tree[$n] = 1; if ($procs.Count -lt 150) { $procs += , @($e.NewProcessName, ([string]$e.CommandLine)) } }
+}
+$reads = @{}; foreach ($e in Events 'Security' 4663) {
+  $n = [string][Convert]::ToInt64($e.ProcessId, 16); if ($n -ne [string]$PID -and $secrets -contains $e.ObjectName) { $reads[$e.ObjectName + '|' + $e.ProcessName + '|' + [int]$tree.ContainsKey($n)] = 1 } }
+$dns = @{}; foreach ($e in Get-WinEvent -FilterHashtable @{LogName = 'Microsoft-Windows-DNS-Client/Operational'; Id = 3006} -MaxEvents 5000) {
+  $x = [xml]$e.ToXml(); $q = ($x.Event.EventData.Data | Where-Object { $_.Name -eq 'QueryName' }).'#text'; $who = [string]$x.Event.System.Execution.ProcessID
+  if ($tree.ContainsKey($who)) { $dns[$q] = 1 } }
+
+# ---------- what has changed
+$s1 = Snap
+$d = @{}; foreach ($k in 'run', 'service', 'task', 'startup', 'guard', 'user', 'cert') { $d[$k] = New-Object Collections.ArrayList; Diff $s0[$k] $s1[$k] $d[$k] }
+$hurt = @(); foreach ($p in $docs) { if (-not (Test-Path -LiteralPath $p)) { $hurt += , @($p, 'gone') } elseif ((Hash $p) -ne $before[$p]) { $hurt += , @($p, 'changed') } }
+$born = @(); $known = @{}; foreach ($p in $docs + $secrets) { $known[$p] = 1 }
+foreach ($r in "$home_\Documents", "$home_\Desktop", "$home_\Pictures") { foreach ($f in Get-ChildItem -LiteralPath $r -File -Force -Recurse) { if (-not $known.ContainsKey($f.FullName) -and $f.LastWriteTime -ge $since -and $f.Name -ne 'desktop.ini') { $born += , @($f.FullName, $f.Length) } } }
+$drop = @()
+foreach ($r in $env:LOCALAPPDATA, $env:APPDATA, $env:ProgramData, "$env:SystemRoot\Temp", $env:PUBLIC, "$home_\Downloads", $env:ProgramFiles, ${env:ProgramFiles(x86)}, "$env:SystemRoot\System32\drivers") {
+  foreach ($f in Get-ChildItem -LiteralPath $r -File -Force -Recurse) {
+    if ($drop.Count -ge 200) { break }
+    if ($f.CreationTime -ge $since -and $f.FullName -notlike "$dir\*" -and $f.Extension -match '^\.(exe|dll|sys|scr|bat|cmd|ps1|vbs|js|jar|lnk)$') {
+      $sg = if ($drop.Count -lt 40 -and $f.Extension -match 'exe|dll|sys') { [string](Get-AuthenticodeSignature -LiteralPath $f.FullName).Status } else { '' }
+      $drop += , @($f.FullName, $f.Length, $sg) } } }
+Save 'result.json' @{version = 1; error = $err; ended = $ended; sec = [int]($clock.Elapsed.TotalSeconds - $t0); peak = $peak; jumped = $jumped; root = $root; second = $second
+  procs = $procs; reads = @($reads.Keys); dns = @($dns.Keys | Select-Object -First 60); hurt = $hurt; docs = $docs.Count; born = @($born | Select-Object -First 60); drop = $drop; windows = @($titles.Keys | Select-Object -First 12)
+  run = $d.run; service = $d.service; task = $d.task; startup = $d.startup; guard = $d.guard; user = $d.user; cert = $d.cert; hosts = [bool]($s0.hosts -ne $s1.hosts)}
+State 'done'
+if (-not $Vm) { Start-Sleep 20; Stop-Computer -Force }

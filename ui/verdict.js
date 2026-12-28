@@ -67,6 +67,7 @@ function vdCard(key, body){
     ${head(web ? `прочитал итог всех сканеров · поискал в интернете (${web})` : "прочитал итог всех сканеров")}
     <div class="vd-verdict"><span class="vd-ico" aria-hidden="true">${L.ico}</span><span class="vd-word">${L.word[scope]}</span></div>
     <div class="vd-lead">${aiMd(p.lead)}</div>
+    ${d.opinion ? `<div class="vd-own"><b>Своё мнение ИИ, до ответов сканеров: ${{"обычный": "похоже на обычный файл", "сомнительный": "файл сомнительный", "вредный": "похоже на вредный файл"}[d.opinion.v]}</b>${aiMd(d.opinion.text)}</div>` : ""}
     ${p.more ? `<details class="vd-more"><summary>${scope === "check" ? "Что нашёл в интернете и почему так" : "Что сделать и почему так"}</summary><div class="vd-more-body">${aiMd(p.more)}</div></details>` : ""}
     <form class="vd-ask" data-vd-ask="${esc(key)}"><input type="text" placeholder="${esc(VD_ASK_HINT[scope])}" aria-label="Вопрос агенту про эту проверку" autocomplete="off">
       <button class="primary small" type="submit">Спросить</button></form>
@@ -96,7 +97,7 @@ async function vdRun(key){
     let j;
     try { j = await api("/api/ai/job?id=" + d.job) }
     catch { if (++fails > 8) { Object.assign(d, {status: "error", error: "ScanHub перезапустился посреди ответа"}); break } continue }
-    d.steps = j.steps || [];
+    d.steps = j.steps || []; d.opinion = j.opinion || null;
     if (j.status !== "running") { Object.assign(d, {status: j.status === "done" ? "done" : "error", answer: j.answer, error: j.error}); break }
     vdPaint(key);
   }

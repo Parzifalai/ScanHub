@@ -468,6 +468,13 @@ function adviceOf(rows, b){
     if (d.level === "threat" && !sg && top.some(a => a.kind === "decisive")) strong.push(txt);
     else (sg ? weak : medium).push(sg ? `${txt} — но файл подписан «${sg}»` : txt);
   }
+  for (const d of by("sandbox")?.details || []) {
+    if (!["threat", "suspicious"].includes(d.level)) continue;
+    const top = (d.acts || []).filter(a => a.kind === "decisive" || a.kind === "core"), sg = signer(d.file);
+    const txt = `${d.name}: в Песочнице Windows программа ${top.slice(0, 2).map(a => a.text).join("; ")}`;
+    if (d.level === "threat" && !sg && top.some(a => a.kind === "decisive")) strong.push(txt);
+    else (sg ? weak : medium).push(sg ? `${txt} — но файл подписан «${sg}»` : txt);
+  }
   // CIRCL: доверие выше 50 — файл есть в нескольких обычных источниках, ниже 50 — сервис в файле не уверен. Одна отметка — не приговор
   for (const d of circl?.details || []) if (d.malicious) {
     if ((d.trust ?? 50) >= 50) weak.push(`${d.name}: в базе известных файлов CIRCL есть отметка «вредоносный», но сам файл известен и встречается в обычных программах`);
@@ -558,6 +565,9 @@ function detailsHtml(r){
   if (r.tool === "signature" && D.length)
     return `<p class="det-lead">Цифровая подпись показывает, кто выпустил файл и что его не меняли после этого. Подделать действующую подпись вирус не может.</p>
       <table class="eng">${D.map(d => `<tr><td>${esc(d.name)}</td><td class="${d.status === "Valid" ? "ok" : d.status === "HashMismatch" ? "bad" : "sub"}">${d.status === "Valid" ? "✓ " + esc(d.signer) : d.status === "HashMismatch" ? "✕ подпись повреждена" : d.status === "NotSigned" ? "без подписи" : esc(d.status)}</td></tr>`).join("")}</table>`;
+  if (r.tool === "sandbox" && D.length) return D.map(d => { const f = d.facts || {}, bad = (d.acts || []).filter(a => a.kind !== "neg" && a.code !== "UNSIGNED"), li = (t, L) => L?.length ? `<dt>${t}</dt><dd data-noi18n>${L.map(x => esc(x)).join("<br>")}</dd>` : "";
+    return `${bad.length ? `<ul class="why">${bad.map(a => `<li>${esc(a.text)}${a.why?.length ? `<div class="sub mono" data-noi18n>${a.why.slice(0, 3).map(esc).join("<br>")}</div>` : ""}</li>`).join("")}</ul>` : d.level === "clean" ? `<p class="det-lead">Документы целы, пароли-приманки никто не читал, защиту Windows файл не трогал. Это не обещание, что он безопасен: хитрый вирус может узнать Песочницу, а интернета внутри нет.</p>` : ""}
+      <dl class="hf-facts">${f.sec ? `<dt>Работал</dt><dd>${f.sec} с, процессов: ${f.processes}</dd>` : ""}${li("Показал окна", f.windows)}${li("Автозагрузка", f.autorun)}${li("Службы", f.service)}${li("Положил программы", (f.drop || []).slice(0, 12).map(x => x[0]))}${li("Искал в интернете", d.net)}</dl>` }).join("");
   if (r.tool === "atomscan") {
     const f = atomFindings(r.text);
     return `<p class="det-lead">Процент — уверенность модели; у установщиков и упакованных программ он часто ошибается.</p>` +
@@ -596,6 +606,20 @@ function uploadOffer(rows){
     <div class="row-tools" style="margin-top:8px"><button class="small primary" data-upload="virustotal" data-file="${esc(d[0].file)}">Загрузить в VirusTotal</button>
     ${fs ? `<button class="small" data-upload="filescan" data-file="${esc(d[0].file)}">Загрузить в Filescan (приватно)</button>` : ""}
     ${CFG?.send_missing ? "" : `<button class="small" data-send-always>Всегда отправлять такие файлы</button>`}</div></div>`;
+}
+
+// Песочница Windows: предлагаем сами, когда обычных сканеров мало, иначе оставляем тихую кнопку
+function sandboxOffer(rows, b){
+  const t = tool("sandbox"), f = b.target || "";
+  if (!t || b.dropped && !f || !/\.(exe|scr|com|msi|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta)$/i.test(f) || rows.some(r => r.tool === "sandbox")) return "";
+  const by = id => rows.find(r => r.tool === id), v = r => r?.verdict?.[0], p = by("polygon"), vt = (by("virustotal")?.details || [])[0];
+  if (rows.some(r => v(r) === "threat")) return "";
+  const why = rows.some(r => v(r) === "suspicious") ? "Один из сканеров насторожился." : p && (["unknown", "error"].includes(v(p)) || (p.details || []).some(d => d.missed?.length)) ? "«Полигон» посмотрел в этом файле не всё." :
+    (by("signature")?.details || []).every(d => d.status !== "Valid") && (!vt || vt.missing || vt.whole_missing) ? "Файл незнакомый: подписи издателя нет, и целиком его никто не проверял." : "";
+  if (!t.ready) return why && !/Home/.test(t.missing?.[0]?.label || "") ? `<div class="note info">${why} Его можно запустить в отдельной чистой Windows. ${esc(t.missing?.[0]?.label || "")}</div>` : "";
+  const btn = `<button class="small${why ? " primary" : ""}" data-sandbox="${esc(f)}">Запустить в Песочнице</button>`;
+  return why ? `<div class="note info"><b>${why}</b> Запусти его в Песочнице: это отдельная чистая Windows, твоих файлов и интернета в ней нет. Займёт около двух минут.<div class="row-tools" style="margin-top:8px">${btn}</div></div>`
+    : `<div class="row-tools">${btn}<span class="sub">откроется отдельная чистая Windows, после проверки она сотрётся</span></div>`;
 }
 
 function renderSimpleResult(){
@@ -637,14 +661,14 @@ function renderSimpleResult(){
     r.tool === "circl" ? ((r.details || []).some(d => d.malicious) ? "файл есть в базе известных, там стоит отметка «вредоносный» — одна она ничего не доказывает" :
       (r.details || []).some(d => d.known) ? ((r.details || []).length > 1 ? `известных оригинальных файлов: ${r.details.filter(d => d.known).length} из ${r.details.length}` : "известный оригинальный файл, не подменён")
       : r.verdict?.[0] === "error" ? "не смог проверить" : "нет в базе известных файлов — это нормально для новых версий и небольших программ") :
-    (r.tool === "signature" || r.tool === "polygon") && r.verdict?.[0] === "clean" ? r.verdict[1] :
-    r.tool === "polygon" && polyWhy(r) ? polyWhy(r) :
+    (r.tool === "signature" || r.tool === "polygon" || r.tool === "sandbox") && r.verdict?.[0] === "clean" ? r.verdict[1] :
+    (r.tool === "polygon" || r.tool === "sandbox") && polyWhy(r) ? polyWhy(r) :
     r.tool === "filescan" && (r.details || [])[0]?.part ? "отправил код программы: " + ({clean: "всё чисто", threat: "нашёл угрозу", suspicious: "подозревает"}[r.verdict?.[0]] || "сервис его разобрал, но вывода не сделал") :
     (r.details || []).some(d => d.no_answer) ? "файл отправлен, но " + r.details.find(d => d.no_answer).send_error :
     (r.details || []).some(d => d.send_error) ? "файла нет в базе, сам файл не отправлен: " + r.details.find(d => d.send_error).send_error :
     r.verdict?.[0] === "unknown" && tool(r.tool) && !isService(tool(r.tool)) ? (r.verdict[1] || "").replace(/^./, c => c.toLowerCase()) + (r.tool === "signature" && /^Без подписи/.test(r.verdict[1] || "") ? " — у небольших программ это нормально" : "") : ({clean: "всё чисто", threat: "нашёл угрозу", suspicious: "подозревает", unknown: "файла нет в базе — это нормально для редких файлов",
     error: "не смог проверить", launched: "открыт"}[r.verdict?.[0]] || r.verdict?.[1]);
-  const blank = r => r.status !== "running" && r.verdict?.[0] === "unknown" && r.tool !== "polygon" && (r.tool !== "signature");
+  const blank = r => r.status !== "running" && r.verdict?.[0] === "unknown" && r.tool !== "polygon" && r.tool !== "sandbox" && (r.tool !== "signature");
   const probs = running ? [] : rows.filter(r => r.verdict?.[0] === "error").map(r => ({step: r.tool_name, text: `не смог проверить: ${r.verdict?.[1] || "ошибка"}` + (r.code != null ? ` (код ${r.code})` : ""),
     fix: tool(r.tool)?.needs_data ? {run: [r.tool, tool(r.tool).needs_data.mode]} : null}))
     .concat((b.excluded || []).map(t => ({step: t.name, text: t.reason, fix: t.fix})));
@@ -678,6 +702,7 @@ function renderSimpleResult(){
     ${aiDone ? `<details class="vd-more"><summary>Что нашли сканеры (предварительный итог)</summary><div class="vd-more-body">${preHtml}</div></details>` : ""}
     ${qButtons(found)}
     ${running ? "" : uploadOffer(rows)}
+    ${running || b.quick ? "" : sandboxOffer(rows, b)}
     ${[[rows.filter(r => !blank(r)), "Что сказал каждый сканер — нажми на строку, чтобы увидеть подробности:"],
         [rows.filter(blank), "Эти сервисы о файле ничего не знают. Это не ошибка и не угроза:"]].filter(g => g[0].length).map(([list, head]) => `<div class="sub" style="margin-bottom:-4px">${head}</div>
     <ul class="scanrows">${list.map(r => `<li class="det" data-det="${esc(r.id)}" tabindex="0" role="button"><span class="dot ${r.status === "running" ? "run" : (r.verdict?.[0] || "")}"></span><b>${esc(r.tool_name)}</b> — ${esc(plain(r))}<span class="more">Подробнее ›</span></li>`).join("")}</ul>`).join("")}

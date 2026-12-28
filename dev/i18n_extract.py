@@ -95,6 +95,8 @@ add(html, "index.html")
 for a in re.findall(r'(?:title|placeholder|aria-label|data-confirm)="([^"]*)"', html):
     add(a, "index.html")
 for f in glob.glob(os.path.join(ROOT, "*.py")):
+    if os.path.basename(f) == "aiview.py":                  # целиком для ИИ: в окне этого текста нет
+        continue
     if os.path.basename(f) in ("assistant.py",):          # промпты и поля для ИИ — человек их не видит
         tree = ast.parse(open(f, encoding="utf-8").read())
         # но из assistant.py в окно попадают ошибки (AIError) и подписи провайдеров/доступа к файлам
