@@ -1596,8 +1596,8 @@ class DeepScan:
             return self.fail(s, "нет баз", "у ClamAV не скачаны базы — файлы этим движком не проверены", {"run": ["clamav", "update"]})
         listfile, files = self._targets_file()
         self.emit(f"  проверяю {len(files)} файлов: программы, скрипты, архивы и документы из Загрузок, Рабочего стола, TEMP, автозагрузки и AppData…")
-        code, lines = self.run_tool([exe, f"--database={db}", "--infected", "--max-filesize=100M", "--max-scansize=200M",
-                                     "--max-recursion=10", "--max-files=2000", "--max-scantime=30000", "--alert-encrypted=yes", "--alert-exceeds-max=yes",
+        code, lines = self.run_tool([exe, f"--database={db}", "--infected", "--max-filesize=50M", "--max-scansize=60M",
+                                     "--max-recursion=6", "--max-files=300", "--max-scantime=30000", "--alert-encrypted=yes", "--alert-exceeds-max=yes",
                                      f"--file-list={listfile}"], cwd=ts["path"], timeout=1500)
         os.unlink(listfile)
         found = {}
