@@ -28,6 +28,11 @@ def stage(name, /, **kw):
     if box is not None and box.get("stage") != name:
         box["stage_at"] = time.time()
         box["been"] = (box.get("been") or [])[-40:] + [name]
+        if box.get("stage") == "turn":                      # ожидание очереди — не работа сканера
+            box["paused"] = box.get("paused", 0) + time.time() - box.get("turn_at", time.time())
+        if name == "turn":
+            box["turn_at"] = time.time()
+        kw = {"until": None, "after": 0, **kw}              # прогноз прошлого этапа к новому не относится
     tell(stage=name, **kw)
 
 
@@ -42,18 +47,18 @@ def portrait(path):
     n = COLS * ROWS
     size = os.path.getsize(path)
     out = []
-    with open(path, "rb") as f:
+    with open(path, "rb", buffering=0) as f:
         for i in range(n):
-            f.seek(size * i // n)
-            b = f.read(max(1, min(256, size // n or 1)))
+            f.seek(max(0, min(size * i // n, size - 256)))      # кусок всегда 256 байт: по нескольким байтам код не отличить от сжатого
+            b = f.read(256)
             if not b or not any(b):
                 out.append("00")
                 continue
             seen = [0] * 256
             for x in b:
                 seen[x] += 1
-            ent = -sum(c / len(b) * math.log2(c / len(b)) for c in seen if c) / max(1.0, min(8.0, math.log2(len(b)))) if len(b) > 1 else 0.5
-            text = sum(seen[32:127]) + seen[9] + seen[10] + seen[13]
+            ent = -sum(c / len(b) * math.log2(c / len(b)) for c in seen if c) / 8
+            text = sum(len(c.encode()) for c in b.decode("utf-8", "ignore") if c.isprintable() or c in "\t\r\n")      # и русский текст тоже
             kind = 1 if text > len(b) * 0.88 else 3 if ent > 0.86 else 2
             out.append(f"{kind}{min(9, int(ent * 9.99))}")
     return "".join(out)
@@ -95,8 +100,10 @@ def left(job, now=None):
         return max(0, box["until"] - now) + box.get("after", 0)
     if not job.get("expect"):
         return None
-    gone = now - job.get("t0", now)
+    gone = max(0, now - job.get("t0", now) - box.get("paused", 0))
     rest = job["expect"] - gone
-    if rest > job["expect"] * 0.08:
+    if rest > max(2.0, job["expect"] * 0.08):
         return rest
+    if gone > job["expect"] * 2 + 10:                       # прогноз не сбылся: честнее показать, сколько уже идёт
+        return None
     return max(2.0, job["expect"] * 0.08 / (1 + max(0, gone / job["expect"] - 0.92) * 4))      # дольше обычного: показываем «почти готово», а не ноль

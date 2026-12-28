@@ -299,7 +299,8 @@ def _peek(out, decoys, stopped):
                     for k, n in list(r["kinds"].items())[:80]:
                         if PLACE.get(k):
                             count[PLACE[k]] = count.get(PLACE[k], 0) + num(n)
-                    live.tell(sec=num(r["sec"]), calls=num(r["calls"]), inside=num(r["inside"]), zones=count, acts=[a for a in acts if a[1]])
+                    clean = lambda x: "".join(c for c in x if c.isprintable())      # noqa: E731 — без невидимых знаков, которые переворачивают имя
+                    live.tell(sec=num(r["sec"]), calls=num(r["calls"]), inside=num(r["inside"]), zones=count, acts=[[*a[:3], clean(a[3])] for a in acts if a[1] and a[2] in PLACE])
             except (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError):
                 pass
         return stopped()

@@ -784,6 +784,8 @@ def run(service, action, key, target, emit, stopped, limit=None, details=None, s
             return CODES[v], [v, "Известный файл"]
         if service == "circl" and v == "unknown" and any(d.get("malicious") for d in s.details):
             return CODES[v], [v, "Известный файл, есть отметка"]
+        if v == "clean" and s.details and s.details[-1].get("whole_missing"):      # сам файл антивирусы не видели
+            return CODES[v], [v, "Код программы чист"]
         return CODES[v], [v, LABELS[v]]
     except ServiceError as e:
         emit(f"[{service}] {e}")

@@ -638,7 +638,8 @@ def t_live_view():
     check("время: пока файл уходит, считаем по отправке", live.left({"live": {"stage": "send", "until": 1030, "after": 80}, "expect": 5, "t0": 0}, now) == 110)
     check("время: в очереди не выдумываем", live.left({"live": {"stage": "turn"}, "expect": 50, "t0": 990}, now) is None)
     check("время: неизвестно — так и говорим", live.left({"live": {}}, now) is None)
-    check("время: дольше обычного — не ноль и не минус", live.left({"live": {}, "expect": 10, "t0": 0}, now) == 2.0)
+    check("время: дольше обычного — не ноль и не минус", live.left({"live": {}, "expect": 10, "t0": 989}, now) == 2.0)
+    check("время: прогноз совсем не сбылся — не обещаем", live.left({"live": {}, "expect": 10, "t0": 0}, now) is None)
     box = {}
     live.use(box)
     live.stage("passport", name="a.exe")
@@ -669,6 +670,24 @@ def t_live_view():
         first = open(z, "rb").read()
         appcode.pack(a, z)
         check("код программы: тот же код даёт тот же отпечаток", open(z, "rb").read() == first)
+        exe = os.path.join(d, "app", "fake.exe")
+        os.makedirs(os.path.join(d, "app", "resources"))
+        shutil.copyfile(a, os.path.join(d, "app", "resources", "app.asar"))
+        open(os.path.join(d, "app", "resources", "app.asar"), "ab").write(bytes(2000))
+        open(exe, "wb").write(b"MZ" + bytes(5000))
+        check("код программы: чужой код рядом не выдаст вирус за Electron", appcode.find(exe) is None)
+        open(exe, "ab").write(b"Chrome/140 Electron/38 resources/app.asar")
+        check("код программы: настоящий Electron узнаём", appcode.find(exe) is not None)
+        for bad_head in (b'{"files":{"a.js":{"size":Infinity,"offset":"0"}}}', b'{"files":{"\\ud800.js":{"size":4,"offset":"0"}}}'):
+            open(a, "wb").write(struct.pack("<4I", 4, len(bad_head) + 8, len(bad_head) + 4, len(bad_head)) + bad_head + b"go()")
+            try:
+                appcode.pack(a, z)
+                bad = ""
+            except ValueError:
+                bad = ""
+            except Exception as e:
+                bad = repr(e)
+            check("код программы: хитрое оглавление не роняет", not bad, bad)
         open(a, "wb").write(b"\x04\0\0\0" + b"\xff" * 40)
         try:
             appcode.pack(a, z)

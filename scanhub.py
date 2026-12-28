@@ -3319,7 +3319,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except OSError as e:
                 return self.send(404, {"error": str(e)[:100]})
         if u.path == "/api/jobs":
-            return self.send(200, {"jobs": [{k: v for k, v in j.copy().items() if k not in ("lines", "files", "portrait")}
+            return self.send(200, {"jobs": [{k: v for k, v in {**j, "live": dict(j.get("live") or {})}.items() if k not in ("lines", "files", "portrait")}
                                             for j in list(jobs.values()) if j["status"] == "running"]})
         if u.path == "/api/metrics":
             if not metrics:

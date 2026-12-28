@@ -603,14 +603,14 @@ function renderSimpleResult(){
   const b = batches[simpleBatch];
   const rows = b.jobs.map(id => openJobs.find(j => j.id === id)).filter(Boolean);
   const running = rows.filter(r => r.status === "running" && !isBg(r)).length;
-  const all = leftAll(rows);
+  const all = leftAll(rows), more = rows.some(r => r.status === "running" && !isBg(r) && leftOf(r) == null);
   let icon, cls, title, text;
   const w = verdictOf(rows);
   const okRows = rows.filter(r => ["clean", "unknown"].includes(r.verdict?.[0]));
   const looked = rows.filter(r => r.verdict?.[0] === "clean").length;
   if (running) { cls = "i-run"; icon = '<div class="spin"></div>'; title = b.quick ? "Идёт проверка…" : `Проверяю… ${rows.length - running} из ${rows.length}`;
                  text = b.quick ? "Обычно занимает 2–5 минут. Можно свернуть окно." : "Несколько антивирусов смотрят на файл одновременно. Нажми на любой, чтобы увидеть его работу.";
-                 if (all != null) title += ` <span class="res-left">${leftText(all, true)}</span>` }
+                 if (all != null) title += ` <span class="res-left">${leftText(all, true, more)}</span>` }
   else if (w === "threat") { cls = "i-bad"; icon = "!"; title = "Найдена угроза"; text = "Не открывай и не запускай это. Убери файл в карантин или удали. Если это важная программа — скачай её заново с официального сайта." }
   else if (w === "suspicious") { cls = "i-warn"; icon = "?"; title = "Есть подозрения"; text = "Один из сканеров насторожился. Если не уверен, откуда этот файл, — не запускай его. Подробности — в режиме «Разработчик»." }
   else if (w === "error" && !okRows.length) { cls = "i-warn"; icon = "!"; title = "Не удалось проверить"; text = "Ни один сканер не смог выполнить проверку — смотри причины ниже." }

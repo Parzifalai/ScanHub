@@ -18,12 +18,12 @@ function leftOf(j){
   if (!j || j.status !== "running" || j.left == null) return null;
   return Math.max(0, j.left - (Date.now() - (j.left_at || Date.now())) / 1000);
 }
-function leftText(sec, long){
-  if (sec == null) return "";
+function leftText(sec, long, more){
+  if (sec == null || more && sec < 3) return "";
   if (sec < 3) return "вот-вот закончит";
   const s = sec < 20 ? Math.ceil(sec) : sec <= 55 ? Math.ceil(sec / 5) * 5 : 0;
-  const t = s ? `${s} с` : sec < 5400 ? `${Math.max(1, Math.round(sec / 60))} мин` : `${Math.floor(sec / 3600)} ч ${Math.round(sec % 3600 / 60)} мин`;
-  return (long ? "осталось примерно " : "осталось ~") + t;
+  const t = s ? `${s} с` : sec < 5400 ? `${Math.max(1, Math.round(sec / 60))} мин` : `${Math.floor(Math.round(sec / 60) / 60)} ч ${Math.round(sec / 60) % 60} мин`;
+  return (more ? "осталось не меньше " : long ? "осталось примерно " : "осталось ~") + t;
 }
 const isBg = r => !!r.bg && r.status === "running";
 function leftAll(rows){                                  // сканеры идут одновременно: общее время — у самого долгого
@@ -32,7 +32,7 @@ function leftAll(rows){                                  // сканеры ид�
 }
 
 // ---------- что происходит, словами: этапы сканера по порядку и фраза для текущего
-const mb = b => b > 1048576 ? `${(b / 1048576).toFixed(b > 104857600 ? 0 : 1)} МБ` : `${Math.max(1, Math.round(b / 1024))} КБ`;
+const mb = b => !(b > 0) ? "0 КБ" : b > 1048576 ? `${(b / 1048576).toFixed(b > 104857600 ? 0 : 1)} МБ` : `${Math.max(1, Math.round(b / 1024))} КБ`;
 const CLOUD = [["hash", "Снять отпечаток"], ["ask", "Спросить базу"]];
 const SEND = [["pack", "Собрать код программы"], ["send", "Отправить"], ["wait", "Дождаться ответов"]];
 const STEPS = {
@@ -49,7 +49,7 @@ function stepsOf(j){
   const opt = new Set(["pack", "send", "wait", "unpack", "code", "run", "judge"]);        // эти бывают не всегда: показываем, если дошло
   const run = j.status === "running", cur = j.live?.stage;
   return all.filter(([k]) => been.includes(k) || !opt.has(k) || run && j.tool === "polygon" && (k === "run" || k === "judge"))
-    .map(([k, t]) => ({k, t, on: run && k === cur, was: been.includes(k) && !(run && k === cur)}));
+    .map(([k, t]) => ({k, t, on: run && k === cur, was: been.includes(k) && !(k === cur && (run || j.verdict?.[0] === "error"))}));
 }
 const NOW = {
   start: () => "Готовлюсь к проверке",
@@ -419,22 +419,27 @@ Scenes.other = (g, W, H, t, S) => {
 // ============================================================ окно
 let STAGE = null;
 async function loadPortrait(j){
-  const key = j.target || j.id;
-  if (!PORTRAIT[key]) {
-    PORTRAIT[key] = Array.from({length: PCOLS * PROWS}, () => ({k: 2, d: 3}));      // папка или файл уже удалён: ровная сетка
-    try { const r = await api("/api/portrait?id=" + j.id); if (r.cells?.length === PCOLS * PROWS * 2) PORTRAIT[key] = Array.from({length: PCOLS * PROWS}, (_, i) => ({k: +r.cells[i * 2], d: +r.cells[i * 2 + 1]})) } catch {}
-  }
-  if (STAGE?.key === key) STAGE.S.P = PORTRAIT[key];
+  const key = j.batch || j.id;
+  if (!PORTRAIT[key]) try {
+    const r = await api("/api/portrait?id=" + encodeURIComponent(j.id));
+    if (/^([0-3]\d){1536}$/.test(r.cells || "")) {
+      const old = Object.keys(PORTRAIT); if (old.length > 20) delete PORTRAIT[old[0]];
+      PORTRAIT[key] = Array.from({length: PCOLS * PROWS}, (_, i) => ({k: +r.cells[i * 2], d: +r.cells[i * 2 + 1]}));
+    }
+  } catch {}                                             // папка или файл уже удалён: ровная сетка, и подписи «так устроен файл» нет
+  if (STAGE?.key === key) { STAGE.S.P = PORTRAIT[key] || Array.from({length: PCOLS * PROWS}, () => ({k: 2, d: 3})); stageUpdate() }
 }
 function openStage(id){
-  const j = openJobs.find(x => x.id === id); if (!j) return;
+  const j = openJobs.find(x => x.id === id); if (!j || STAGE?.id === id) return;
   if (!STAGE) {
+    document.querySelectorAll(".stg-back.out").forEach(x => x.remove());
     const w = document.createElement("div"); w.className = "stg-back";
     w.innerHTML = `<div class="stg" role="dialog" aria-modal="true" aria-labelledby="stgName"><div class="stg-scene"><canvas aria-hidden="true"></canvas>
       <div class="stg-head"><h3 id="stgName"></h3><p class="stg-now" aria-live="polite"></p></div><div class="stg-time" id="stgTime"></div><div class="stg-tip" hidden></div>
       <button class="stg-x" data-stg-x aria-label="Закрыть">✕</button></div><ol class="stg-steps"></ol><div class="stg-body"></div><div class="stg-rail" role="tablist"></div></div>`;
     STAGE = {w, prev: document.activeElement, cv: w.querySelector("canvas"), html: {}};
     w.addEventListener("click", e => {
+      if (STAGE?.w !== w) return;
       const r = e.target.closest("[data-stg-go]");
       if (r) return openStage(r.dataset.stgGo);
       if (e.target === w || e.target.closest("[data-stg-x]")) closeStage();
@@ -453,7 +458,7 @@ function openStage(id){
     document.body.appendChild(w);
     w.querySelector("[data-stg-x]").focus();
   }
-  STAGE.id = id; STAGE.key = j.target || j.id; STAGE.html = {};
+  STAGE.id = id; STAGE.key = j.batch || j.id; STAGE.html = {};
   STAGE.S = {P: PORTRAIT[STAGE.key] || Array.from({length: PCOLS * PROWS}, () => ({k: 2, d: 0})), j, l: j.live || {}, m: {}, t0: performance.now(), k: j.status === "running" ? 0 : 1, c: "ice", hits: [],
     ease(n, to, sp){ this.m[n] ??= to; return this.m[n] = Math.abs(to - this.m[n]) < .002 ? to : lerp(this.m[n], to, Math.min(1, this.dt * sp)) },
     pop(n, to){ this.m[n] ??= this.k ? to : 0; return this.m[n] = Math.min(to, this.m[n] + this.dt * 2.6) },
@@ -505,7 +510,7 @@ function stageUpdate(){
   }
   else body = det + (log ? `<details class="log"${det ? "" : " open"}><summary>Журнал проверки</summary><pre>${esc(log)}</pre></details>` : "");
   const ab = TOOLS.find(t => t.id === j.tool)?.description;
-  put(".stg-body", "body", (body || (ab ? `<p class="det-lead">${esc(ab)}</p>` : "")) + `<p class="stg-legend"><i class="l0"></i>пусто<i class="l1"></i>текст<i class="l2"></i>код и данные<i class="l3"></i>сжатое — так устроен этот файл внутри</p>`);
+  put(".stg-body", "body", (body || (ab ? `<p class="det-lead">${esc(ab)}</p>` : "")) + (!PORTRAIT[STAGE.key] ? "" : `<p class="stg-legend"><i class="l0"></i>пусто<i class="l1"></i>текст<i class="l2"></i>код и данные<i class="l3"></i>сжатое — так устроен этот файл внутри</p>`));
   put(".stg-rail", "rail", railHtml());
   stageTime(); stageWake(run ? 2 : 3);
 }
@@ -515,7 +520,8 @@ function stageFrame(now){
   if (!STAGE) return;
   STAGE.raf = 0;
   const {cv, S} = STAGE, run = S.j.status === "running", still = calm();
-  if (now - (STAGE.drawn || 0) > 31) {
+  const draw = now - (STAGE.drawn || 0) > 31;
+  if (draw) {
     const W = cv.clientWidth, H = cv.clientHeight, dpr = Math.min(1.5, devicePixelRatio || 1);
     if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr) }
     S.dt = Math.min(.1, (now - (STAGE.drawn || now)) / 1000) || .033; STAGE.drawn = now;
@@ -528,6 +534,6 @@ function stageFrame(now){
     const tip = STAGE.w.querySelector(".stg-tip"), m = STAGE.mouse, h = m && S.hits.find(([x, y, r]) => Math.hypot(x - m[0], y - m[1]) < r);
     tip.hidden = !h; if (h) { tip.textContent = h[3]; tip.style.transform = `translate(${Math.round(h[0])}px,${Math.round(h[1] - 30)}px) translateX(-50%)` }
   }
-  if (!document.hidden && !still && (run || now < STAGE.till)) STAGE.raf = requestAnimationFrame(stageFrame);
+  if (!document.hidden && (!draw || !still && (run || now < STAGE.till))) STAGE.raf = requestAnimationFrame(stageFrame);
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) stageWake(1) });
