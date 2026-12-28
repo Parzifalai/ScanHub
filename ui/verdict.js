@@ -57,7 +57,7 @@ function vdCard(key, body){
   }
   const head = sub => `<div class="vd-head"><span class="vd-mark" aria-hidden="true">✦</span><b>Финальный вывод</b>${sub ? `<span class="sub">${sub}</span>` : ""}</div>`;
   if (d.status === "running") return `<section class="vd vd-run" data-vd="${esc(key)}" aria-live="polite">
-      ${head("агент читает итог и ищет в интернете — обычно 20–60 секунд")}${vdTrace(d.steps, true, d.t0 ||= Date.now())}</section>`;
+      ${head("агент читает итог и ищет в интернете, обычно от 20 секунд до полутора минут")}${vdTrace(d.steps, true, d.t0 ||= Date.now())}</section>`;
   if (d.status === "error") return `<section class="vd vd-err" data-vd="${esc(key)}">${head()}
       <p class="vd-lead">Агент не смог сделать вывод: ${esc(d.error || "ошибка")}.</p>
       <div class="vd-actions"><button class="small" data-vd-redo="${esc(key)}">Попробовать ещё раз</button><button class="small" data-vd-gear>Настройки агента</button></div></section>`;

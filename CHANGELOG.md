@@ -24,7 +24,7 @@ The text of the newest version's section goes into the GitHub release descriptio
 - If the connection drops while a service is analyzing the file, ScanHub asks again instead of saying “not in the database”.
 - Test Range says exactly what it could not look at and why.
 - If MetaDefender only has an old answer from a couple of antiviruses, ScanHub sends the program for a new check; if sending is off, it says how many antiviruses looked at the file.
-- The AI final verdict comes faster: with no alarms the agent answers right away, otherwise it makes at most four requests.
+- The AI final verdict comes faster: for a known file with no alarms the agent answers right away, otherwise it makes at most four requests.
 - Fixed the misaligned list of AI steps under the check result.
 - Test Range shows the fake computer: whatever the program touches lights up, next to a list of what it did last. In VirusTotal the file leaves in pieces by the real percentage, and seats light up as antiviruses answer.
 - You see roughly how much time each scanner and the whole check have left. Where that is unknown, no number is made up.

@@ -658,7 +658,13 @@ def t_verdict_speed():
         for i, v in enumerate(("clean", "clean", "unknown")):
             scanhub.jobs[str(i)] = {"id": str(i), "tool": "yara", "tool_name": "YARA", "status": "done", "verdict": [v, v], "batch": "b", "target": "", "lines": [], "mode_label": ""}
         ask = lambda: scanhub._verdict_payload({"scope": "check", "jobs": ["0", "1", "2"], "target": ""})["calm"]
-        check("чистая проверка — спокойная", ask() is True)
+        check("незнакомый файл без подписи — агент разбирается подробно", ask() is False)
+        scanhub.jobs["0"].update(tool="virustotal", details=[{"name": "a", "missing": True}])
+        check("файла нет в VirusTotal — тоже подробно", ask() is False)
+        scanhub.jobs["0"]["details"] = [{"name": "a", "total": 60, "part": "code"}]
+        check("антивирусы видели только код — тоже подробно", ask() is False)
+        scanhub.jobs["0"]["details"] = [{"name": "a", "total": 70, "positives": 0}]
+        check("чистая проверка знакомого файла — спокойная", ask() is True)
         scanhub.jobs["2"]["details"] = [{"positives": 1}]
         check("одна тревога антивируса — уже не спокойная", ask() is False)
         del scanhub.jobs["2"]["details"]

@@ -2000,6 +2000,9 @@ def _verdict_payload(body):
         (r.get("verdict") or [""])[0] in ("threat", "suspicious")
         or any(isinstance(d, dict) and (d.get("verdict") in ("threat", "suspicious") or d.get("positives") or d.get("suspicious") or d.get("malicious"))
                for d in r.get("details") or []) for r in rows)
+    # короткий путь — только для знакомого файла: его целиком смотрели антивирусы VirusTotal или у него действительная подпись
+    calm = calm and any((r.get("verdict") or [""])[0] == "clean" and (r.get("tool") == "signature" or r.get("tool") == "virustotal" and any(
+        isinstance(d, dict) and not d.get("missing") and not d.get("part") and (d.get("total") or 0) >= 40 for d in r.get("details") or [])) for r in rows)
     seen, q = set(), []
     for x in queries:
         if x and x.lower() not in seen:
