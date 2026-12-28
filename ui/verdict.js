@@ -85,13 +85,14 @@ function vdPaint(key){
   });
 }
 
-async function vdRun(key){
+async function vdRun(key, resume){                          // resume: окно перезагрузили, а ИИ ещё отвечает
   const d = VD[key];
   if (!d?.body) return;
-  Object.assign(d, {status: "running", steps: [], answer: "", error: null, job: null, t0: Date.now()});
+  if (!resume) Object.assign(d, {status: "running", steps: [], answer: "", error: null, job: null, t0: Date.now()});
   vdPaint(key);
-  try { d.job = (await api("/api/ai/ask", {kind: "verdict", ...d.body})).id }
+  if (!resume) try { d.job = (await api("/api/ai/ask", {kind: "verdict", ...d.body})).id }
   catch (e) { Object.assign(d, {status: "error", error: e.message}); return vdPaint(key) }
+  if (d.scope === "check") keepCheck();
   for (let fails = 0; ;) {
     await new Promise(r => setTimeout(r, 1000));
     let j;

@@ -31,6 +31,7 @@ The text of the newest version's section goes into the GitHub release descriptio
 - Sandbox takes part in a file check together with the other scanners. You can turn this off in ⚙ Settings and keep just the button.
 - Sandbox no longer moves your mouse, and its window goes to the background by itself.
 - The Sandbox live window is redrawn: you can see the clean Windows start, the bait appear and your file open inside.
+- Changing the language during a check no longer removes it from the screen. An earlier check can be opened in full from the recent ones.
 - Hybrid Analysis: you can see how many runs really found a threat and in which year. A single old alarm that neither newer runs nor antivirus engines confirm is no longer red.
 - If the AI says a file is fine to open while a scanner said “dangerous”, it names that scanner and explains why.
 - **The AI has its own opinion.** While the scanners work, the agent studies the file itself without knowing their answers, then says whether the two agree. Pieces of the program's code go to the AI only if you allowed it to read files or allowed ScanHub to send programs for checking; anything that looks like a password or key is cut out.

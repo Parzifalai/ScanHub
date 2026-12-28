@@ -120,3 +120,6 @@ Windows открылась. Раскладываю приманки: ненас�
 Запустить файл в Песочнице? Окно с чистой Windows откроется на заднем плане. Около двух минут ничего в нём не нажимай: ScanHub сам всё сделает и закроет его. Твоих файлов и интернета внутри нет.	Run the file in Sandbox? A window with a clean Windows opens in the background. Don't click anything in it for about two minutes: ScanHub does everything and closes it by itself. There are no files of yours and no internet inside.
 Было	Before
 Стало	After
+Не получилось открыть	Could not open it
+Показать итог всей проверки	Show the result of the whole check
+результаты этой проверки уже удалены	the results of this check are already deleted

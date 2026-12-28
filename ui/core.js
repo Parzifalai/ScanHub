@@ -281,7 +281,7 @@ function renderSimple(){
   const items = HISTORY.slice(0, 6);
   $("#sRecent").innerHTML = items.length ? items.map(h => `<div><span class="dot ${h.verdict?.[0]||""}"></span>
       <span class="t">${esc(h.tool_name)} — ${esc(h.target ? h.target.split("\\").pop() || h.target : h.mode_label)}</span>
-      <span>${esc(h.verdict?.[1]||"")}</span><span class="sub">${ago(h.started)}</span></div>`).join("")
+      <span>${esc(h.verdict?.[1]||"")}</span><span class="sub">${ago(h.started)}</span>${h.batch && HISTORY.find(x => x.batch === h.batch) === h ? `<button class="small ghost" data-open-check="${esc(h.batch)}" title="Показать итог всей проверки">Открыть</button>` : ""}</div>`).join("")
     : `<div><span class="sub">Пока ни одной проверки</span></div>`;
   renderSimpleResult();
 }
@@ -661,8 +661,51 @@ async function scanBatch(target, tools, meta = {}){
   return batch;
 }
 
+// ---------- проверка на экране переживает перезагрузку окна (смена языка, обновление): помним её до закрытия окна
+const KEPT = (() => { try { return JSON.parse(sessionStorage.getItem("scanhub.check") || "null") } catch { return null } })();
+function keepCheck(){
+  try {
+    const b = batches[simpleBatch], v = VD["check:" + simpleBatch];
+    if (!b) return sessionStorage.removeItem("scanhub.check");
+    sessionStorage.setItem("scanhub.check", JSON.stringify({key: simpleBatch, b, vd: v?.job && ["running", "done"].includes(v.status) ? v : null}));
+  } catch {}
+}
+// вернуть проверку на экран: запомненную, а если её нет — собрать по истории и тому, что ещё работает
+async function openCheck(key, b, vd, running = []){
+  if (!b) {
+    const old = ((await api("/api/history")).history || []).filter(h => h.batch === key).reverse(), now = running.filter(j => j.batch === key);
+    const ids = [...new Set([...old, ...now].map(x => x.id))], one = [...old, ...now][0];
+    if (!one) return false;
+    b = {target: one.target || "", jobs: ids, excluded: [], quick: !one.target};
+  }
+  b.jobs.forEach(id => follow(id, true, true));
+  const row = id => openJobs.find(j => j.id === id), ready = () => b.jobs.every(id => row(id)?.tool || row(id)?.status === "lost");
+  for (let i = 0; i < 100 && !ready(); i++) await new Promise(r => setTimeout(r, 100));
+  b.jobs = b.jobs.filter(id => row(id)?.tool);            // о чём сервер уже ничего не знает, не показываем
+  if (!b.jobs.length) return false;
+  b.notified = !b.jobs.some(id => row(id).status === "running");
+  batches[key] = b; renderSummary(key);
+  if (vd) { VD["check:" + key] = vd; if (vd.status === "running") vdRun("check:" + key, true) }
+  return true;
+}
+async function restoreCheck(running){
+  const last = running.filter(j => j.batch).at(-1), key = KEPT?.key || last?.batch;
+  if (!key || !await openCheck(key, KEPT?.b, KEPT?.vd, running) || simpleBatch) return;      // пока открывали, человек мог начать новую
+  simpleBatch = key; renderSimpleResult();
+}
+
 // ---------- клики
 document.addEventListener("click", async e => {
+  const past = e.target.closest("[data-open-check]");
+  if (past) {
+    const key = past.dataset.openCheck;
+    past.disabled = true;
+    try { if (!batches[key] && !await openCheck(key)) return toast("Не получилось открыть", "результаты этой проверки уже удалены", "warn") }
+    catch (err) { return toast("Не получилось открыть", err.message, "err") }
+    finally { past.disabled = false }
+    simpleBatch = key; go("scan", "check"); renderSimpleResult();
+    return $("#sResult")?.scrollIntoView({block: "start", behavior: "smooth"});
+  }
   if (e.target.id === "sResClose") { simpleBatch = null; renderSimpleResult(); return }
   if (e.target.id === "openSettings2" || e.target.closest("[data-settings]")) return openSettings();
   if (e.target.closest("[data-send-always]")) {
@@ -803,7 +846,7 @@ async function loadHistory(){
     ${history.map(h => `<tr><td>${esc(h.started.replace("T"," "))}</td><td>${esc(h.tool_name)}</td><td>${esc(h.mode_label)}</td>
       <td class="p" title="${esc(h.target||"")}">${esc(h.target||"—")}</td>
       <td><span class="dot ${h.verdict?.[0]||""}"></span> ${esc(h.verdict?.[1]||"")}</td><td>${h.code ?? ""}</td>
-      <td><a data-log="${h.id}">лог</a></td></tr>`).join("")}</table>` : `<div class="empty">Проверок ещё не было</div>`;
+      <td><a data-log="${h.id}">лог</a>${h.batch && history.find(x => x.batch === h.batch) === h ? ` <button class="small ghost" data-open-check="${esc(h.batch)}" title="Показать итог всей проверки">Открыть</button>` : ""}</td></tr>`).join("")}</table>` : `<div class="empty">Проверок ещё не было</div>`;
 }
 async function openLog(id){
   const {text} = await api(`/api/log?id=${id}`);

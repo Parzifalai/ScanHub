@@ -627,6 +627,7 @@ function sandboxOffer(rows, b, bad){      // bad: общий итог «нель
 
 function renderSimpleResult(){
   const box = $("#sResult");
+  keepCheck();
   if (!simpleBatch || !batches[simpleBatch]) { box.hidden = true; return }
   const b = batches[simpleBatch];
   const rows = b.jobs.map(id => openJobs.find(j => j.id === id)).filter(Boolean);
@@ -2338,7 +2339,8 @@ api("/api/jobs").then(r => {
   const u = r.jobs.find(j => j.tool === "updates");
   if (u) { UPD.id = u.id; store.set("upd", u.id) }
   if (UPD.id) pollUpd();
-});
+  return restoreCheck(r.jobs);
+}).catch(() => {});
 loadUltra();
 api("/api/config").then(c => { CFG = c; const ev = $("#every"); if (ev) ev.textContent = c.check_every_hours });
 
