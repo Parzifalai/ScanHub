@@ -582,7 +582,7 @@ def t_slow_auto():
         size, auto, said = 200 << 20, True, []
         progress = said.append
     keep, s = dict(services._speed), S()
-    go = services.sending(s)
+    go = services.sending(s, s.size)
     go.t0 = time.time() - 60
     try:
         go(0.01)
@@ -627,6 +627,55 @@ def t_atom():
             a.STAMP, a.local = keep
     man = {"latest": "new", "stable": {"3.3.0": "old"}, "artifacts": {"new": {}, "old": {}}}
     check("Atomdrift 3: правила берутся свежие, а не от чужого номера", a.pick_rules(man, v % "3.4.2")[0] == "new")
+
+
+def t_live_view():
+    """Живое окно: время честное, портрет настоящий, код программы собирается без чужих ключей."""
+    import live
+    import appcode
+    import struct
+    now = 1000.0
+    check("время: пока файл уходит, считаем по отправке", live.left({"live": {"stage": "send", "until": 1030, "after": 80}, "expect": 5, "t0": 0}, now) == 110)
+    check("время: в очереди не выдумываем", live.left({"live": {"stage": "turn"}, "expect": 50, "t0": 990}, now) is None)
+    check("время: неизвестно — так и говорим", live.left({"live": {}}, now) is None)
+    check("время: дольше обычного — не ноль и не минус", live.left({"live": {}, "expect": 10, "t0": 0}, now) == 2.0)
+    box = {}
+    live.use(box)
+    live.stage("passport", name="a.exe")
+    live.use(None)
+    check("этап помнит имя файла", box.get("stage") == "passport" and box.get("name") == "a.exe" and box["been"] == ["passport"], box)
+    d = tempfile.mkdtemp()
+    try:
+        f = os.path.join(d, "x.bin")
+        open(f, "wb").write(bytes(200000) + b"hello world, text\n" * 12000 + os.urandom(200000))
+        p = live.portrait(f)
+        check("портрет: 1536 клеток", len(p) == live.COLS * live.ROWS * 2, len(p))
+        kinds = p[::2]
+        check("портрет: пустое, текст и сжатое различаются", kinds[0] == "0" and kinds[len(kinds) // 2] == "1" and kinds[-2] == "3", kinds[0] + kinds[len(kinds) // 2] + kinds[-2])
+        body, files = b"", {}
+        for n, b in {"main.js": b"go()", ".env": b"KEY=1", "pic.png": b"x" * 50}.items():
+            files[n] = {"size": len(b), "offset": str(len(body))}
+            body += b
+        h = json.dumps({"files": files}).encode()
+        pad = (4 - len(h) % 4) % 4
+        a, z = os.path.join(d, "app.asar"), os.path.join(d, "c.zip")
+        open(a, "wb").write(struct.pack("<4I", 4, len(h) + pad + 8, len(h) + pad + 4, len(h)) + h + bytes(pad) + body)
+        appcode.pack(a, z)
+        import zipfile
+        names = [os.path.basename(x) for x in zipfile.ZipFile(z).namelist()]
+        check("код программы: только код, без ключей и картинок", names == ["main.js"], names)
+        first = open(z, "rb").read()
+        appcode.pack(a, z)
+        check("код программы: тот же код даёт тот же отпечаток", open(z, "rb").read() == first)
+        open(a, "wb").write(b"\x04\0\0\0" + b"\xff" * 40)
+        try:
+            appcode.pack(a, z)
+            bad = "собрал"
+        except (ValueError, OSError):
+            bad = ""
+        check("код программы: повреждённый файл не роняет проверку", not bad)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 if __name__ == "__main__":

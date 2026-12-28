@@ -1,0 +1,133 @@
+Антивирусы проверили код программы, но не сам файл.	The antiviruses checked the program's code, but not the file itself.
+Готовлюсь к проверке	Getting ready to check
+Дождаться ответов	Wait for answers
+Достать содержимое	Unpack the contents
+Если хочешь проверить файл целиком, отправь его в фоне	To check the whole file, send it in the background
+Ждать не нужно, в конце придёт уведомление.	No need to wait: you'll get a notification at the end.
+Жду своей очереди: сначала файл уходит в другой сервис	Waiting in line: the file goes to another service first
+Загружаю базы вирусов	Loading virus databases
+Загружаю правила	Loading rules
+Загрузить базы вирусов	Load virus databases
+Загрузить правила	Load rules
+Запускаю программу на поддельном компьютере	Starting the program on a fake computer
+Запустить на поддельном компьютере	Run on a fake computer
+Интернет отдаёт файлы медленно	Your upload speed is slow
+МБ вместо	MB instead of
+МБ.	MB.
+Можно закрыть этот итог и свернуть ScanHub: когда антивирусы ответят, придёт уведомление Windows. Если выйти из ScanHub, отправка оборвётся.	You can close this result and minimize ScanHub: a Windows notification will arrive when the antiviruses answer. Quitting ScanHub stops the upload.
+Несколько антивирусов смотрят на файл одновременно. Нажми на любой, чтобы увидеть его работу.	Several antiviruses are looking at the file at once. Click any of them to watch it work.
+Освежить правила	Refresh the rules
+Осматриваю файл: подпись, устройство, знакомые куски кода	Looking the file over: signature, structure, familiar pieces of code
+Осмотреть файл	Look the file over
+Ответили антивирусы:	Antiviruses that answered:
+Открываю и смотрю, что внутри	Opening it to see what's inside
+Отправить файл в фоне	Send the file in the background
+Отправлено	Sent
+Последние поступки программы	What the program did last
+Почти весь файл — это готовый браузер Electron, а код автора лежит рядом, его и отправил ScanHub.	Almost the whole file is a ready-made Electron browser; the author's code sits next to it, and that is what ScanHub sent.
+Примерить к файлу	Try them on the file
+Примеряю к файлу приметы известных вирусов	Trying the marks of known viruses on the file
+Проверка подписи	Checking the signature
+Проверяю, кто выпустил файл и не меняли ли его после этого	Checking who released the file and whether it was changed afterwards
+Проверяю, свежие ли правила	Checking that the rules are up to date
+Программа закончила, разбираю её поступки	The program has finished, going through what it did
+Программа на Electron: сам файл — это браузер, её код лежит рядом. Отправляю только код: файлов	An Electron program: the file itself is a browser, its code sits next to it. Sending only the code, files:
+Программа работает: обращений к Windows	The program is running, calls to Windows:
+Прочитать код программы	Read the program's code
+Разбираю устройство файла: ИИ решает, похож ли он на вирус	Taking the file apart: AI decides whether it looks like a virus
+Разобрать поступки	Go through what it did
+Разобрать файл и дать оценку	Take the file apart and score it
+Сверить файл с базами	Compare the file with the databases
+Сверяю файл с базами Microsoft	Comparing the file with Microsoft's databases
+Сверяю файл с базами вирусов. ClamAV разбирает его целиком, поэтому долго	Comparing the file with virus databases. ClamAV takes all of it apart, so this is slow
+Скачиваю эмулятор, это нужно один раз	Downloading the emulator, needed only once
+Снимаю отпечаток файла	Taking the file's fingerprint
+Снять отпечаток	Take a fingerprint
+Собираю код программы в небольшой архив	Packing the program's code into a small archive
+Собрать код программы	Pack the program's code
+Спрашиваю, видел ли кто-нибудь такой файл	Asking whether anyone has seen this file
+Спросить базу	Ask the database
+Файл можно отправить в фоне: проверка его не ждёт, в конце придёт уведомление.	The file can be sent in the background: the check doesn't wait for it, and you'll get a notification at the end.
+Файл на месте, антивирусы начинают проверку	The file has arrived, antiviruses are starting to check it
+Файл уходит в VirusTotal в фоне	The file is going to VirusTotal in the background
+Читаю код самой программы	Reading the program's own code
+в секунду	per second
+вот-вот закончит	almost done
+выносит данные	carries data out
+выходит в сеть	goes online
+документы	documents
+ждёт очереди на отправку	waiting in line to send
+забивает диск	fills up the disk
+загружает драйвер	loads a driver
+закрывает программу	closes a program
+занимает память чужой программы	takes memory in another program
+запускает код в чужой программе	runs code in another program
+запускает программу	starts a program
+запускает службу	starts a service
+защищает себя от закрытия	protects itself from being closed
+интернет медленный, код программы отправил только в VirusTotal	slow connection, sent the program's code only to VirusTotal
+интернет медленный, сюда файл не отправляю	slow connection, not sending the file here
+ищет адрес сайта	looks up a site address
+код и данные	code and data
+код программы собрать не вышло:	couldn't pack the program's code:
+кода внутри нет	no code inside
+копирует картинку экрана	copies the screen image
+лезет на диск напрямую	accesses the disk directly
+меняет буфер обмена	changes the clipboard
+меняет системную библиотеку	changes a system library
+меняет службу	changes a service
+нажимает кнопку	presses a button
+нет файла	no file
+обращается к сайту	contacts a site
+осталось примерно	time left: about
+ответил	answered
+открывает на запись	opens for writing
+открывает соединение	opens a connection
+открывает файл	opens a file
+открывает чужую программу	opens another program
+отправил код программы:	sent the program's code:
+отправка займёт	sending will take
+отправляет данные	sends data
+отправляется в фоне	sending in the background
+отправляю код программы	sending the program's code
+пароли	passwords
+перезагружает компьютер	restarts the computer
+переименовывает файл	renames a file
+пишет в реестр	writes to the registry
+пишет в файл	writes to a file
+пишет в чужую программу	writes into another program
+подменяет ход чужой программы	hijacks another program
+показывает окно	shows a window
+поэтому сам ScanHub этот файл не отправил:	so ScanHub didn't send this file on its own:
+просит права администратора	asks for administrator rights
+пусто	empty
+расшифровывает пароли	decrypts passwords
+реестр	registry
+связь прервалась, через 20 секунд отправлю заново	connection lost, will send again in 20 seconds
+сжатое — так устроен этот файл внутри	compressed: this is how the file is built inside
+скачивает файл	downloads a file
+следит за клавишами	watches the keys
+смотрит реестр	looks at the registry
+смотрит службу	looks at a service
+смотрит, что запущено	looks at what is running
+снимает экран	takes a screenshot
+собираю код программы	packing the program's code
+создаёт папку	creates a folder
+создаёт службу	creates a service
+ставит перехват	sets a hook
+сцена	-
+текст	text
+удаляет из реестра	deletes from the registry
+удаляет файл	deletes a file
+управляет службой	controls a service
+файл с кодом повреждён	the file with the code is damaged
+часы	clock
+читает набранное	reads what is typed
+читает файл	reads a file
+шифрует данные	encrypts data
+экран и клавиши	screen and keys
+Отправлен только код самой программы. Готовый браузер Electron, в котором она работает, не проверялся.	Only the program's own code was sent. The ready-made Electron browser it runs in was not checked.
+Загрузить	Upload
+Ни один антивирус не считает	No antivirus considers
+код программы	the program's code
+опасным	dangerous

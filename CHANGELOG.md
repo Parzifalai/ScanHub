@@ -13,6 +13,16 @@ The text of the newest version's section goes into the GitHub release descriptio
 - Fixed the description: PowerShell scripts are only read, in the detailed check too.
 - The list of deep check steps shown before it starts now has all 16. It used to show 11, although all of them ran.
 
+**Live scanner window**
+- Click any scanner during a file check to open a large window that shows it at work. Each of the 11 scanners has its own scene, drawn from the file itself: you see where it is empty and where it holds text, code or compressed data.
+- Test Range shows the fake computer: whatever the program touches lights up, next to a list of what it did last. In VirusTotal the file leaves in pieces by the real percentage, and seats light up as antiviruses answer.
+- You see roughly how much time each scanner and the whole check have left. Where that is unknown, no number is made up.
+- If animations are turned off in Windows, still pictures are shown instead.
+
+**Large files and slow connections**
+- For Electron programs only their own code goes to VirusTotal right away: a few megabytes instead of hundreds. Files with keys and passwords are left out.
+- The whole file can be sent in the background with a button: the check doesn't wait for it, and you get a notification when the antiviruses answer. ScanHub has to stay running.
+
 **File check**
 - Test Range no longer silently drops out of a check: if the emulator hasn't been downloaded yet, it downloads it (~8 MB) during the first check.
 - New setting “Send a program for scanning if it isn't in the databases”: the file goes to VirusTotal, Filescan and MetaDefender. Off by default. Documents and archives are never sent automatically.

@@ -78,6 +78,7 @@ from email.utils import parsedate_to_datetime
 
 import atomtraits
 import hwcheck
+import live
 import services
 import chats
 
@@ -823,6 +824,34 @@ def verdict(m, mode, code, lines=()):
     return ["clean", "Готово"] if code == 0 else ["error", f"Код выхода {code}"]
 
 
+def _watch_clam(p, job, cmd):
+    """ClamAV во время работы молчит. Но видно, сколько он прочитал с диска: пока читает — загружает базы, замолчал — проверяет файл."""
+    db = next((x.split("=", 1)[1] for x in cmd if x.startswith("--database=")), "")
+    try:
+        # каждую базу он читает дважды: сначала сверяет подпись, потом загружает
+        total = sum(os.path.getsize(os.path.join(db, f)) for f in os.listdir(db) if f.endswith((".cvd", ".cld"))) * 1.9 or 1
+        proc = metrics.psutil.Process(p.pid)
+    except Exception:
+        return lambda: job.get("stop")
+    seen = [0, time.time()]
+
+    def look():
+        box = job["live"]
+        if box.get("stage") == "base":
+            try:
+                n = proc.io_counters().read_bytes
+                if n > seen[0]:
+                    seen[:] = [n, time.time()]
+                elif n > total * 0.5 and time.time() - seen[1] > 7:      # прочитал и ещё несколько секунд раскладывает в памяти
+                    box.update(stage="look", stage_at=time.time(), pct=None)
+                    return job.get("stop")
+                box["pct"] = min(1, n / total)
+            except Exception:
+                pass
+        return job.get("stop")
+    return look
+
+
 def start_job(tid, mode_id, target, batch=None):
     m = manifest(tid)
     mode = next(x for x in m["modes"] if x["id"] == mode_id)
@@ -866,7 +895,14 @@ def start_job(tid, mode_id, target, batch=None):
     job = {"id": jid, "tool": tid, "tool_name": m["name"], "mode": mode_id, "mode_label": mode["label"],
            "target": target, "cmd": cmd, "started": now(), "finished": None, "status": "running",
            "code": None, "verdict": None, "lines": [], "batch": batch, "gui": bool(mode.get("gui")),
-           "log": os.path.join(LOGS, f"{jid}.log"), "progress": None, "listfile": listfile}
+           "log": os.path.join(LOGS, f"{jid}.log"), "progress": None, "listfile": listfile,
+           "live": {"stage": "start"}, "t0": time.time(), "size": None, "expect": None}
+    if target and kind != "url" and os.path.isfile(target):
+        job["size"] = os.path.getsize(target)
+        if mode.get("multi"):
+            job["expect"] = live.expect(tid, job["size"], load_json(HISTORY_FILE, []))
+        if is_service and mode["action"] == "upload":      # долгая отправка идёт сама по себе: итог проверки её не ждёт, а в конце придёт уведомление
+            job["bg"] = job["size"] / services.speed() > 180 if services.speed() else job["size"] > services.MAX_UPLOAD
     jobs[jid] = job
     if smart_note:
         job["files"] = files                                   # для сводки: какие именно файлы проверены
@@ -881,6 +917,7 @@ def start_job(tid, mode_id, target, batch=None):
     if m["source"]["type"] == "builtin":
         def work_builtin():
             emit = job["lines"].append
+            live.use(job["live"])
             try:
                 if m["source"]["builtin"] == "yara" and mode_id == "update":
                     meta = yarascan.update_rules(emit, token=config().get("github_token") or None)
@@ -909,6 +946,8 @@ def start_job(tid, mode_id, target, batch=None):
 
     if is_service:
         def work_service():
+            live.use(job["live"])
+
             def emit(line):
                 job["lines"].append(line)
                 mm = re.match(r"^\[(\d+)/(\d+)\]", line)
@@ -925,6 +964,11 @@ def start_job(tid, mode_id, target, batch=None):
                 code, v = 3, ["error", "Ошибка"]
             job.update(code=code, verdict=v, status="stopped" if job.get("stop") else "done", finished=now())
             finish_job(job)
+            if job.get("bg") and not job.get("stop"):
+                d = (job.get("details") or [{}])[-1]
+                hits = (d.get("positives") or 0) + (d.get("suspicious") or 0)
+                _notify(f"{m['name']} ответил", f"{os.path.basename(target)}: " + (v[1] if code == 3 else
+                        f"тревогу подняли {hits} из {d['total']}" if d.get("total") and hits else f"чисто у всех {d['total']}" if d.get("total") else v[1]))
         threading.Thread(target=work_service, daemon=True).start()
         return job
 
@@ -1061,7 +1105,7 @@ def start_job(tid, mode_id, target, batch=None):
         # дочерний процесс, тоже не подвешивает задачу
         on_raw = lambda raw: job["lines"].append(ANSI.sub("", decode(raw).rstrip("\r\n")))
         if deepscan:
-            deepscan.pump(p, on_raw, lambda: job.get("stop"))
+            deepscan.pump(p, on_raw, _watch_clam(p, job, c) if tid == "clamav" and mode.get("multi") else lambda: job.get("stop"))
         else:                                  # без psutil модуль не загрузился — по-старому
             for raw in p.stdout:
                 on_raw(raw)
@@ -1071,13 +1115,16 @@ def start_job(tid, mode_id, target, batch=None):
             return -1
 
     def work():
+        live.use(job["live"])
         try:
             if tid == "atomscan" and mode_id != "version":
+                live.stage("rules")
                 try:
                     atomtraits.update(job["lines"].append, exe)
                 except Exception as e:
                     job["lines"].append(f"[ScanHub] правила Atomdrift не обновились ({e}) — проверяю с уже скачанными")
             start = len(job["lines"])
+            live.stage("base" if tid == "clamav" and mode.get("multi") else "look")
             code = run_once(cmd)
             if tid == "atomscan":
                 atomtraits.purge_testdata()
@@ -1418,8 +1465,10 @@ def finish_job(job):
         f.write("\n".join(job["lines"]))
     with lock:
         h = load_json(HISTORY_FILE, [])
-        h.insert(0, {k: job[k] for k in ("id", "tool", "tool_name", "mode_label", "target", "started",
-                                          "finished", "code", "verdict", "batch", "log")})
+        h.insert(0, {**{k: job[k] for k in ("id", "tool", "tool_name", "mode_label", "target", "started",
+                                            "finished", "code", "verdict", "batch", "log")},
+                     **({"sec": round(time.time() - job["t0"], 1), "size": job["size"],          # по ним считаем «сколько осталось» в следующий раз
+                         "sent": "send" in job["live"].get("been", ())} if job.get("expect") and job["status"] == "done" else {})})
         save_json(HISTORY_FILE, h[:300])
 
 
@@ -3255,10 +3304,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not j:
                 return self.send(404, {"error": "нет задачи"})
             since = int(q.get("since", 0))
-            view = _alive_files(json.loads(json.dumps({k: v for k, v in j.copy().items() if k not in ("lines", "files")}, default=str)))
+            view = _alive_files(json.loads(json.dumps({k: v for k, v in {**j, "live": dict(j.get("live") or {})}.items() if k not in ("lines", "files", "portrait")}, default=str)))
+            if j["status"] == "running":
+                view["left"] = live.left(j)
             return self.send(200, {**view, "lines": j["lines"][since:], "total": len(j["lines"])})
+        if u.path == "/api/portrait":                      # из чего состоит проверяемый файл: рисунок в живом окне сканера
+            j = jobs.get(q.get("id"))
+            if not j or not j.get("target") or not os.path.isfile(j["target"]):
+                return self.send(404, {"error": "нет файла"})
+            try:
+                if "portrait" not in j:
+                    j["portrait"] = live.portrait(j["target"])
+                return self.send(200, {"cells": j["portrait"], "cols": live.COLS})
+            except OSError as e:
+                return self.send(404, {"error": str(e)[:100]})
         if u.path == "/api/jobs":
-            return self.send(200, {"jobs": [{k: v for k, v in j.copy().items() if k not in ("lines", "files")}
+            return self.send(200, {"jobs": [{k: v for k, v in j.copy().items() if k not in ("lines", "files", "portrait")}
                                             for j in list(jobs.values()) if j["status"] == "running"]})
         if u.path == "/api/metrics":
             if not metrics:
@@ -3784,7 +3845,7 @@ STATIC = {"/logo.svg": "image/svg+xml", "/logo-small.svg": "image/svg+xml", "/ic
           "/app.css": "text/css; charset=utf-8", "/core.js": "text/javascript; charset=utf-8",
           "/res.js": "text/javascript; charset=utf-8", "/panels.js": "text/javascript; charset=utf-8",
           "/pages.js": "text/javascript; charset=utf-8", "/ultra.js": "text/javascript; charset=utf-8", "/fix.js": "text/javascript; charset=utf-8",
-          "/ai.js": "text/javascript; charset=utf-8", "/chats.js": "text/javascript; charset=utf-8", "/scenes.js": "text/javascript; charset=utf-8", "/bug.js": "text/javascript; charset=utf-8",
+          "/ai.js": "text/javascript; charset=utf-8", "/chats.js": "text/javascript; charset=utf-8", "/scenes.js": "text/javascript; charset=utf-8", "/stage.js": "text/javascript; charset=utf-8", "/bug.js": "text/javascript; charset=utf-8",
           "/history.js": "text/javascript; charset=utf-8", "/i18n.js": "text/javascript; charset=utf-8",
           "/devices.js": "text/javascript; charset=utf-8", "/phone.js": "text/javascript; charset=utf-8", "/setup.js": "text/javascript; charset=utf-8", "/game.js": "text/javascript; charset=utf-8", "/hero.js": "text/javascript; charset=utf-8", "/summary.js": "text/javascript; charset=utf-8", "/verdict.js": "text/javascript; charset=utf-8",
           "/motion.js": "text/javascript; charset=utf-8",

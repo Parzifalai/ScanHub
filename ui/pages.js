@@ -526,7 +526,8 @@ function vtBlock(d, site = "VirusTotal"){
     ${hits.length ? `<table class="eng"><tr><th>Антивирус</th><th>Что нашёл</th><th></th></tr>${hits.map(e => `<tr><td>${esc(e.e)}</td>
         <td class="${e.c === "malicious" ? "bad" : "warn"}">${esc(e.r || (e.c === "malicious" ? "вредонос" : "подозрительно"))}</td>
         <td class="sub">${ML_NAME.test(e.r) ? "эвристика / ИИ — часто ошибается" : e.c === "suspicious" ? "только подозрение" : ""}</td></tr>`).join("")}</table>`
-      : `<div class="okline">✓ Ни один антивирус не считает файл опасным</div>`}
+      : `<div class="okline">✓ Ни один антивирус не считает ${d.part ? "код программы" : "файл"} опасным</div>`}
+      ${d.part ? `<div class="det-note">Отправлен только код самой программы. Готовый браузер Electron, в котором она работает, не проверялся.</div>` : ""}
     <details${hits.length ? "" : " open"}><summary>Не нашли ничего: ${clean.length}</summary><div class="chips">${clean.map(e => `<span>${esc(e.e)}</span>`).join("")}</div></details>
     ${skip.length ? `<details><summary>Не проверяли: ${skip.length}</summary><div class="chips">${skip.map(e => `<span>${esc(e.e)} · ${esc(VT_CAT[e.c] || e.c)}</span>`).join("")}</div></details>` : ""}
     ${extA(d.link, "Полный отчёт на " + site)}</div>`;
@@ -567,6 +568,7 @@ function showDetails(id){
   const r = openJobs.find(j => j.id === id);
   if (!r) return;
   const html = detailsHtml(r), log = cleanLog(r.text);
+  if (typeof openStage === "function") return openStage(id);       // 2.6.1: живое окно сканера
   modal({title: r.tool_name, icon: "i", ok: "Закрыть", cancel: null, wide: true,
     body: r.status === "running" ? "Проверка ещё идёт — ниже то, что уже сделано." : `Итог: ${r.verdict?.[1] || "—"}`,
     html: html + (log ? `<details class="log"${html ? "" : " open"}><summary>Журнал проверки</summary><pre>${esc(log)}</pre></details>` : "")});
@@ -575,9 +577,17 @@ function showDetails(id){
 // файл никто в мире ещё не проверял (свой билд, свежая версия) — онлайн-сервисы по хэшу отвечают «нет в базе».
 // Предлагаем загрузить сам файл: VirusTotal прогонит его через ~70 антивирусов, Filescan — в приватной песочнице.
 function uploadOffer(rows){
-  const vt = rows.find(r => r.tool === "virustotal" && r.status !== "running");
-  const d = vt?.details || [];
-  if (d.length !== 1 || !d[0].missing || !d[0].file) return "";        // одна проверка по хэшу и файла нет в базе
+  const vt = rows.find(r => r.tool === "virustotal");
+  if (vt && isBg(vt)) return `<div class="note info upload-offer"><b>Файл уходит в VirusTotal в фоне</b>${vt.live?.stage === "send" ? ` · ${Math.round((vt.live.pct || 0) * 100)}%` : ""}${leftOf(vt) != null ? `, ${leftText(leftOf(vt), true)}` : ""}.
+    Можно закрыть этот итог и свернуть ScanHub: когда антивирусы ответят, придёт уведомление Windows. Если выйти из ScanHub, отправка оборвётся.</div>`;
+  const d = vt?.status !== "running" && vt?.details || [];
+  if (d.length !== 1 || !(d[0].missing || d[0].whole_missing) || !d[0].file) return "";        // одна проверка по хэшу и файла нет в базе
+  const sec = d[0].whole_sec, slow = sec > 180, time = sec ? `отправка займёт ${sec < 5400 ? `около ${Math.max(1, Math.round(sec / 60))} мин` : `около ${Math.round(sec / 3600)} ч`}` : "";
+  const btn = `<button class="small primary" data-upload="virustotal" data-file="${esc(d[0].file)}">${slow ? "Отправить файл в фоне" : "Загрузить в VirusTotal"}</button>`;
+  if (d[0].whole_missing) return `<div class="note info upload-offer"><b>Антивирусы проверили код программы, но не сам файл.</b> Почти весь файл — это готовый браузер Electron, а код автора лежит рядом, его и отправил ScanHub.
+    Если хочешь проверить файл целиком, отправь его в фоне${time ? `: ${time}` : ""}. Ждать не нужно, в конце придёт уведомление.<div class="row-tools" style="margin-top:8px">${btn}</div></div>`;
+  if (slow) return `<div class="note info upload-offer"><b>Интернет отдаёт файлы медленно</b>, поэтому сам ScanHub этот файл не отправил: ${time}. Файл можно отправить в фоне: проверка его не ждёт, в конце придёт уведомление.
+    <div class="row-tools" style="margin-top:8px">${btn}</div></div>`;
   const fs = tool("filescan")?.ready;
   return `<div class="note info upload-offer"><b>Этот файл ещё никто не проверял</b> — поэтому онлайн-сервисы ответили «нет в базе»: они ищут файл по отпечатку, сам файл ScanHub без спроса не отправляет.
     Чтобы VirusTotal реально прогнал его через ~70 антивирусов, загрузи файл (обычно 1–3 минуты).
@@ -591,13 +601,15 @@ function renderSimpleResult(){
   if (!simpleBatch || !batches[simpleBatch]) { box.hidden = true; return }
   const b = batches[simpleBatch];
   const rows = b.jobs.map(id => openJobs.find(j => j.id === id)).filter(Boolean);
-  const running = rows.filter(r => r.status === "running").length;
+  const running = rows.filter(r => r.status === "running" && !isBg(r)).length;
+  const all = leftAll(rows);
   let icon, cls, title, text;
   const w = verdictOf(rows);
   const okRows = rows.filter(r => ["clean", "unknown"].includes(r.verdict?.[0]));
   const looked = rows.filter(r => r.verdict?.[0] === "clean").length;
   if (running) { cls = "i-run"; icon = '<div class="spin"></div>'; title = b.quick ? "Идёт проверка…" : `Проверяю… ${rows.length - running} из ${rows.length}`;
-                 text = b.quick ? "Обычно занимает 2–5 минут. Можно свернуть окно." : "Несколько антивирусов смотрят на файл одновременно." }
+                 text = b.quick ? "Обычно занимает 2–5 минут. Можно свернуть окно." : "Несколько антивирусов смотрят на файл одновременно. Нажми на любой, чтобы увидеть его работу.";
+                 if (all != null) title += ` <span class="res-left">${leftText(all, true)}</span>` }
   else if (w === "threat") { cls = "i-bad"; icon = "!"; title = "Найдена угроза"; text = "Не открывай и не запускай это. Убери файл в карантин или удали. Если это важная программа — скачай её заново с официального сайта." }
   else if (w === "suspicious") { cls = "i-warn"; icon = "?"; title = "Есть подозрения"; text = "Один из сканеров насторожился. Если не уверен, откуда этот файл, — не запускай его. Подробности — в режиме «Разработчик»." }
   else if (w === "error" && !okRows.length) { cls = "i-warn"; icon = "!"; title = "Не удалось проверить"; text = "Ни один сканер не смог выполнить проверку — смотри причины ниже." }
@@ -610,12 +622,14 @@ function renderSimpleResult(){
   const adv = running || b.quick ? null : adviceOf(rows, b);
   if (adv) ({cls, icon, title, text} = adv);
   const el = r => { const s = Math.max(0, Math.round((Date.now() - new Date(r.started)) / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` };
+  const plainRun = r => { const s = leftOf(r), p = progOf(r.progress), L = r.live || {};
+    return (isBg(r) ? "отправляется в фоне" : L.stage === "turn" ? "ждёт очереди на отправку" : p.t || "проверяет…") + (p.f != null ? ` · ${Math.round(p.f * 100)}%` : "") + (s != null ? ` · ${leftText(s)}` : r.started ? ` · ${el(r)}` : "") };
   const vtSum = r => { const d = (r.details || []).filter(x => !x.missing); if (!d.length) return null;
     const hits = d.reduce((n, x) => n + (x.engines || []).filter(e => e.c === "malicious" || e.c === "suspicious").length, 0);
-    return (d[0].sent ? "в базе не было, отправил файл: " : "") + (d.length === 1 ? (hits ? `тревогу подняли ${hits} из ${d[0].total}` : `чисто у всех ${d[0].total}`) : (hits ? `тревоги в ${d.filter(x => x.positives || x.suspicious).length} из ${d.length} файлов` : `чисто, файлов: ${d.length}`)) };
+    return (d[0].part ? "отправил код программы: " : d[0].sent ? "в базе не было, отправил файл: " : "") + (d.length === 1 ? (hits ? `тревогу подняли ${hits} из ${d[0].total}` : `чисто у всех ${d[0].total}`) : (hits ? `тревоги в ${d.filter(x => x.positives || x.suspicious).length} из ${d.length} файлов` : `чисто, файлов: ${d.length}`)) };
   const polyWhy = r => { const a = ["threat", "suspicious"].includes(r.verdict?.[0]) && (r.details || []).find(d => d.level === r.verdict[0])?.acts?.find(x => x.kind === "decisive" || x.kind === "core");
     return a ? (r.verdict[0] === "threat" ? "опасно: " : "подозрительно: ") + a.text : "" };
-  const plain = r => r.status === "running" ? `проверяет… ${r.started ? el(r) : ""}${r.progress ? " · " + progOf(r.progress).t : ""}${progOf(r.progress).f != null ? ` · ${Math.round(progOf(r.progress).f * 100)}%${etaText(r.started, progOf(r.progress).f) ? ", " + etaText(r.started, progOf(r.progress).f) : ""}` : ""}` :
+  const plain = r => r.status === "running" ? plainRun(r) :
     (r.tool === "virustotal" || r.tool === "metadefender") && vtSum(r) ? vtSum(r) :
     // CIRCL не ищет вирусы — он только подтверждает, что файл оригинальный из известного дистрибутива
     r.tool === "circl" ? ((r.details || []).some(d => d.malicious) ? "файл есть в базе известных, там стоит отметка «вредоносный» — одна она ничего не доказывает" :

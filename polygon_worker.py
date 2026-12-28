@@ -254,6 +254,19 @@ class Watch:
             return
         self.ev.append([round(time.time() - self.t0, 2), kind, *a])
 
+    def show(self):
+        """Коротко для живого окна: сколько чего программа тронула и последние поступки. Только показ, на вывод это не влияет."""
+        try:
+            ev, n = list(self.ev), len(self.ev)
+            row = {"sec": round(time.time() - self.t0, 1), "calls": sum(list(self.cnt.values())), "inside": round((self.ms - self.began) / 1000),
+                   "n": n, "kinds": dict(collections.Counter(e[1] for e in ev)), "last": [[n - len(ev[-14:]) + i, *[str(x)[:160] for x in e[1:4]]] for i, e in enumerate(ev[-14:])]}
+            f = os.path.join(self.job["out"], "live.json")
+            with open(f + ".tmp", "w", encoding="utf-8", errors="replace") as h:
+                json.dump(row, h, ensure_ascii=False)
+            os.replace(f + ".tmp", f)
+        except (OSError, RuntimeError, ValueError):       # журнал как раз меняется или файл читают: покажем в следующий раз
+            pass
+
     # ---- время, которое видит программа
     # Внутри эмулятора часы спешат: команда процессора = миллисекунда. Это выдаёт слежку, поэтому на вопросы программы отвечаем сами:
     # между вопросами проходят доли миллисекунды, сон прибавляется целиком, а кто крутится в ожидании, тому время ускоряем.
@@ -2315,6 +2328,7 @@ class Watch:
             while not why["stop"]:
                 time.sleep(0.5)
                 t = time.time()
+                self.show()
                 if self.busy and t - max(self.last_sys, self.busy) > 1 and (tries == 0 and self.page_hook is None or tries == 1 and self.page_hook and not self.looks):
                     tries += 1
                     self.peek, self.busy = True, 0

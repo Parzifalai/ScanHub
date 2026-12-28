@@ -1201,7 +1201,7 @@ def _online(p, cfg):
         if d.get("missing"):
             res[name] = "файла нет в базе"
         elif name == "VirusTotal":
-            res[name] = {"вредоносным_считают": f"{d.get('positives')} из {d.get('total')}", "подозрительным": d.get("suspicious"),
+            res[name] = {**({"проверяли": "только код программы (Electron), сам файл целиком не отправлялся"} if d.get("part") else {}), "вредоносным_считают": f"{d.get('positives')} из {d.get('total')}", "подозрительным": d.get("suspicious"),
                          "метка": d.get("label"), "кто_нашёл": [f"{e['e']}: {e['r']}" for e in d.get("engines", []) if e["c"] in ("malicious", "suspicious")][:15],
                          "тип": d.get("type"), "другие_имена": d.get("names"), "подпись_по_VT": d.get("signer")}
         else:

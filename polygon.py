@@ -22,6 +22,7 @@ import time
 import urllib.request
 import zipfile
 
+import live
 import polygon_box as box
 import polygon_judge as judge
 from polygon_worker import STUB
@@ -264,6 +265,47 @@ def silent_args(path):
     return ""
 
 
+ZONES = {"secret": "secrets", "user": "docs"}
+PLACE = {**dict.fromkeys(("open", "read", "write", "write_open", "delete", "rename", "mkdir", "encrypt", "disk_full", "raw_disk", "patch_dll"), "files"),
+         **dict.fromkeys(("reg_set", "reg_del", "reg_probe"), "registry"),
+         **dict.fromkeys(("net", "net_send", "socket", "http", "dns", "download", "leak"), "net"),
+         **dict.fromkeys(("run", "runas", "open_process", "kill_process", "list_processes", "remote_write", "remote_thread", "remote_alloc", "remote_context",
+                          "service_new", "service_start", "service_open", "service_cfg", "service_ctl", "service_path", "load_driver", "reboot", "critical"), "apps"),
+         **dict.fromkeys(("keys", "typed", "hook", "clip_get", "clip_set", "screenshot", "bitblt", "click", "message"), "desk"),
+         "dpapi": "secrets", "sleep": "clock"}
+
+
+def _peek(out, decoys, stopped):
+    """Пока программа работает, раз в полсекунды берём её последние поступки для живого окна. Пишет их процесс, которому мы не верим:
+    размер, вид и длину строк проверяем, а решений по ним не принимаем."""
+    groups = {k.lower(): v[0] for k, v in decoys.items()}
+    last, f = [0.0], os.path.join(out, "live.json")
+    num = lambda x: int(x) if isinstance(x, (int, float)) and 0 <= x < 1e12 else 0      # noqa: E731
+
+    def zone(kind, name):
+        g = groups.get(name.lower().replace("/", "\\"), "")
+        return ZONES.get(g.split(":")[0]) or PLACE.get(kind)
+
+    def look():
+        if time.time() - last[0] > 0.6:
+            last[0] = time.time()
+            try:
+                if not os.path.islink(f) and not os.path.isjunction(out) and os.path.getsize(f) < 64 << 10:
+                    with open(f, encoding="utf-8") as h:
+                        r = json.load(h)
+                    acts = [[num(e[0]), zone(str(e[1]), str(e[2]) if len(e) > 2 else ""), str(e[1])[:20], re.split(r"[\\/]", str(e[2]))[-1][:60] if len(e) > 2 else ""]
+                            for e in r["last"][-14:]]
+                    count = {}
+                    for k, n in list(r["kinds"].items())[:80]:
+                        if PLACE.get(k):
+                            count[PLACE[k]] = count.get(PLACE[k], 0) + num(n)
+                    live.tell(sec=num(r["sec"]), calls=num(r["calls"]), inside=num(r["inside"]), zones=count, acts=[a for a in acts if a[1]])
+            except (OSError, ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError):
+                pass
+        return stopped()
+    return look
+
+
 def _run(path, name, kind, limit, stopped, neighbours, emit, args, skip, parts=(), full=None):
     tpl = pc.template(_base(), emit)
     full = _full(stopped) if full is None else full
@@ -326,7 +368,7 @@ def _run(path, name, kind, limit, stopped, neighbours, emit, args, skip, parts=(
             json.dump(job, f, ensure_ascii=False)
         box.low_dir(d, full)
         t0 = time.time()
-        code = box.run([_python(), "-I", "-X", "utf8", os.path.join(HERE, "polygon_worker.py"), os.path.join(d, "job.json")], d, box.clean_env(d), limit + 45, stopped,
+        code = box.run([_python(), "-I", "-X", "utf8", os.path.join(HERE, "polygon_worker.py"), os.path.join(d, "job.json")], d, box.clean_env(d), limit + 45, _peek(out, decoys, stopped),
                        (os.path.join(HERE, "polygon_worker.py"), pkg_dir()), full)
         rep = read_report(os.path.join(out, "report.json"))
         if not rep and code and full is None and time.time() - t0 < 20 and not stopped():      # закрылся сразу, не начав: ПК был занят, пробуем ещё раз
@@ -488,9 +530,11 @@ def _analyze(path, emit, stopped, deep, progress):
             seen.add(sha)
             if depth:
                 emit(f"\nПроверяю и то, что было внутри: {name}")
+            live.stage("passport", name=name)
             kind, trusted = judge.passport(case, p, name, emit, main=depth == 0)
             trusted = trusted and p not in case.loose and not (kind == "exe" and depth == 0 and foreign_dll(p))
             if kind in ("zip", "link"):
+                live.stage("unpack")
                 opened += 1
                 if depth > MAX_DEPTH or opened > 12:
                     cov.append("part")
@@ -525,6 +569,7 @@ def _analyze(path, emit, stopped, deep, progress):
                 continue
             n += 1
             progress(f"прогон {n}")
+            live.stage("run", run=n, acts=[], zones={}, sec=0, calls=0, inside=0, limit=judge.LONG if deep else judge.SHORT // (2 if depth else 1))
             args = silent_args(p) if kind == "exe" else case.entry.get(name.lower(), "") if kind == "dll" else ""
             emit("Запускаю на поддельном ПК…" + (" Это установщик, прошу его поставиться без вопросов." if args and kind == "exe" else ""))
             try:
@@ -535,6 +580,7 @@ def _analyze(path, emit, stopped, deep, progress):
                 continue
             if stopped():
                 break
+            live.stage("judge")
             new = judge.assess(case, rep, decoys, disk, mem, sha, name, trusted, bool(args) and kind == "exe")
             if depth < MAX_DEPTH:                          # выложенное проверяем в любом случае, даже если сам скрипт вышел с ошибкой
                 for g, (_, _, h, data) in new.items():
@@ -575,6 +621,7 @@ def electron(case, path, signed, kids, emit, stopped, cov):
     cov_ = "static"
     try:
         if os.path.isfile(pack):
+            live.stage("code")
             emit("Программа сделана на Electron: сам файл — это браузер, а её код лежит рядом, в resources\\app.asar. Читаю и его.")
             if os.path.getsize(pack) > MAX_SAMPLE:
                 emit("Файл с кодом больше 300 МБ, такие полигон не берёт.")
@@ -634,6 +681,7 @@ def job(mode, target, emit, stopped, details, progress=lambda s: None):
         return 0, ["clean", "Эмулятор скачан"], []
     if not installed():                                    # первая проверка сама докачивает эмулятор, а не пропускает полигон молча
         progress("скачиваю эмулятор (~8 МБ, один раз)")
+        live.stage("get")
         emit("Эмулятор ещё не скачан, скачиваю (~8 МБ, один раз).")
         try:
             install(emit)

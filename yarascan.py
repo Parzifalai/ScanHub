@@ -9,6 +9,7 @@ import hashlib
 import io
 import quiet
 import json
+import live
 import os
 import re
 import time
@@ -157,7 +158,9 @@ def iter_files(target, max_depth=12):
 def scan(files, emit=print, stopped=lambda: False, progress=None, time_limit=None, max_size=MAX_FILE):
     """Проверить файлы. Возвращает (найдено {путь: [правила]}, проверено, ошибок)."""
     import yara_x
+    live.stage("load")
     rules = load()
+    live.stage("look")
     sc = yara_x.Scanner(rules)
     sc.set_timeout(8)
     found, n, errs, t0 = {}, 0, 0, time.time()
@@ -197,6 +200,7 @@ def scan_target(target, emit, stopped, cfg, smart=None, progress=None):
         emit("Правила YARA не скачаны — нажми «Скачать правила».")
         return 3, ["error", "Нет правил"], []
     m = meta()
+    live.tell(rules=m["rules"])
     emit(f"Правила: YARA Forge {m['version']} + Elastic · всего {m['rules']}")
     if smart and os.path.isdir(target):
         files, n_ok, n_all = smart(target)

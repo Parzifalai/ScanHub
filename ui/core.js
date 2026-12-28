@@ -544,7 +544,8 @@ async function follow(id, quiet, silent){
       break;
     }
     Object.assign(j, {tool_name:r.tool_name, mode_label:r.mode_label, status:r.status, verdict:r.verdict, code:r.code, target:r.target, batch:r.batch,
-                      tool:r.tool, found:r.found, problems:r.problems, started:r.started, progress:r.progress, details:r.details, finished:r.finished});
+                      tool:r.tool, found:r.found, problems:r.problems, started:r.started, progress:r.progress, details:r.details, finished:r.finished,
+                      live:r.live, left:r.left, left_at:Date.now(), bg:r.bg});
     if (!j.text) j.text = `$ ${r.cmd.join(" ")}\n\n`;
     if (r.lines.length) { j.text += r.lines.join("\n") + "\n"; j.total = r.total }
     if (r.status !== "running") j.text += `\n── ${r.verdict?.[1] || "готово"} (код ${r.code}) ──\n`;
@@ -554,13 +555,14 @@ async function follow(id, quiet, silent){
     }
     renderTabs();
     if (j.batch) { renderSummary(j.batch); if (j.batch === simpleBatch) renderSimpleResult() }
+    if (STAGE && (STAGE.id === id || r.status !== "running")) stageUpdate();
     if (r.status !== "running") {
       if (j.batch) {
         refresh();
         const b = batches[j.batch];
         if (b && !b.notified) {
           const rows = b.jobs.map(x => openJobs.find(o => o.id === x)).filter(Boolean);
-          if (rows.length === b.jobs.length && rows.every(o => o.status !== "running")) {
+          if (rows.length === b.jobs.length && rows.every(o => o.status !== "running" || isBg(o))) {
             b.notified = true;
             const w = verdictOf(rows);
             const what = b.quick ? (rows[0]?.mode_label || "Проверка") : b.label || (b.target ? nm(b.target.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || b.target) : "Проверка");

@@ -8,12 +8,17 @@ import hashlib
 import io
 import json
 import os
+import shutil
+import tempfile
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+
+import appcode
+import live
 
 RISKY = {".exe", ".dll", ".scr", ".msi", ".com", ".sys", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse",
          ".wsf", ".hta", ".jar", ".lnk", ".zip", ".rar", ".7z", ".iso", ".img", ".docm", ".xlsm", ".pptm", ".apk",
@@ -30,6 +35,10 @@ class ServiceError(Exception):
     pass
 
 
+class LostError(ServiceError):
+    """Интернет пропал посреди отправки: можно попробовать ещё раз."""
+
+
 def nap(seconds, stopped):
     """Пауза (лимит ключа, ожидание анализа), которую прерывает кнопка «Остановить»."""
     end = time.time() + max(0, seconds)
@@ -40,10 +49,14 @@ def nap(seconds, stopped):
 
 
 def sha256(path):
-    h = hashlib.sha256()
+    h, size, n = hashlib.sha256(), os.path.getsize(path) or 1, 0
+    live.stage("hash", pct=0)
     with open(path, "rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
+            n += len(chunk)
+            live.tell(pct=min(1, n / size))
+    live.stage("ask", sha=h.hexdigest(), pct=None)
     return h.hexdigest()
 
 
@@ -100,7 +113,7 @@ class Body:
             b = self.parts[0].read(n)
             if b:
                 self.sent += len(b)
-                if self.progress and time.time() - self.shown > 3:
+                if self.progress and time.time() - self.shown > 1:
                     self.shown = time.time()
                     self.progress(self.sent / self.size)
                 return b
@@ -116,8 +129,8 @@ def request(url, headers, data=None, method=None, timeout=120):
             return _request(url, headers, data, method or "POST", timeout)
         except urllib.error.URLError as e:
             if isinstance(e.reason, TimeoutError) or "timed out" in str(e.reason):
-                raise ServiceError("интернет оборвался во время отправки") from e
-            raise ServiceError(f"связь прервалась во время отправки ({e.reason})") from e
+                raise LostError("интернет оборвался во время отправки") from e
+            raise LostError(f"связь прервалась во время отправки ({e.reason})") from e
         finally:
             data.close()
     return _request(url, headers, data, method, timeout)
@@ -153,13 +166,24 @@ _first = {}                                                # файл → ско
 SLOW = 6 * 60                                              # остальным сервисам не шлём, если каждый займёт дольше
 TOO_LONG = 45 * 60                                         # и в VirusTotal сам ScanHub не шлёт, если ждать дольше: пусть решает человек
 _speed = {"bps": 0.0, "at": 0.0}
+ANALYSIS = 80                                              # столько обычно идёт сам разбор на сервере, секунды
+
+
+def speed():
+    """Скорость отправки, байт в секунду, если её недавно измерили."""
+    return _speed["bps"] if time.time() - _speed["at"] < 1800 else 0
+
+
+def answers(engines):
+    """Кто из антивирусов уже ответил — для живого окна."""
+    live.tell(answers=[[str(n)[:40], str(c)[:24]] for n, c in list(engines)[:120]])
 
 
 class sending:
     """Очередь на отправку: with sending(s) as progress: …"""
 
-    def __init__(self, s):
-        self.s, self.t0 = s, 0.0
+    def __init__(self, s, size=0):
+        self.s, self.size, self.t0 = s, size, 0.0
 
     def __enter__(self):
         told = False
@@ -169,6 +193,9 @@ class sending:
             if not told:
                 told = True
                 self.s.progress("жду очереди: сначала файл уходит в другой сервис")
+                live.stage("turn")
+        bps = speed()
+        live.stage("send", pct=0, size=self.size, bps=0, **({"until": time.time() + self.size / bps, "after": ANALYSIS} if bps else {}))
         return self
 
     def __call__(self, share):
@@ -176,15 +203,19 @@ class sending:
         sec = time.time() - self.t0
         left = sec / share * (1 - share) if share and sec > 40 else 0      # первые секунды скорость ещё скачет
         if left > TOO_LONG and getattr(self.s, "auto", False):
-            _speed.update(bps=self.s.size * share / sec, at=time.time())
+            _speed.update(bps=self.size * share / sec, at=time.time())
             raise ServiceError(f"интернет медленный, отправка заняла бы {ago(left)}. Файл можно отправить кнопкой")
-        self.s.progress(f"{int(share * 100)}% · в базе нет, отправляю файл")
+        if share and sec > 6:
+            live.tell(bps=self.size * share / sec, until=time.time() + sec / share * (1 - share), after=ANALYSIS)
+        live.tell(pct=share)
+        self.s.progress(f"{int(share * 100)}% · " + ("отправляю код программы" if getattr(self.s, "part", "") else "в базе нет, отправляю файл"))
 
     def done(self, body):
         sec = time.time() - body.t0
         if body.size > 2 << 20 and sec > 1:
             _speed.update(bps=body.size / sec, at=time.time())
         self.s.progress("файл отправлен, жду ответа")
+        live.stage("wait", pct=None, until=time.time() + ANALYSIS, after=0, answers=[])
 
     def __exit__(self, *a):
         _send.release()
@@ -283,6 +314,7 @@ class VirusTotal:
         for _ in range(60):
             code, body = self.call(f"/analyses/{aid}")
             attrs = body.get("data", {}).get("attributes", {})
+            answers((n, r.get("category") or "") for n, r in (attrs.get("results") or {}).items())
             if attrs.get("status") == "completed":
                 return attrs, body.get("meta", {})
             self.emit(f"  анализ: {attrs.get('status', '…')}")
@@ -294,18 +326,27 @@ class VirusTotal:
         if size > VT_UPLOAD:
             raise ServiceError("файл больше 650 МБ, такие VirusTotal не принимает")
         self.emit(f"Загружаю {os.path.basename(path)} ({size // 1024} КБ) в VirusTotal…")
-        where = "/files"
-        if size > MAX_UPLOAD:                              # большим файлам VirusTotal выдаёт отдельный одноразовый адрес
-            code, body = self.call("/files/upload_url")
-            where = body.get("data") if code == 200 else None
-            u = urllib.parse.urlparse(str(where))              # для больших файлов это другой сервер: bigfiles.virustotal.com
-            if u.scheme != "https" or not (u.hostname or "").endswith(".virustotal.com"):
-                raise ServiceError("VirusTotal не принял файл больше 32 МБ")
-        with sending(self) as go:
-            data, ctype = multipart({}, "file", path, self.stopped, go)
-            code, body = self.call(where, data, ctype)
-            go.done(data)
-        _vt_done(path)
+        for again in range(3):
+            where = "/files"
+            if size > MAX_UPLOAD:                          # большим файлам VirusTotal выдаёт отдельный одноразовый адрес
+                code, body = self.call("/files/upload_url")
+                where = body.get("data") if code == 200 else None
+                u = urllib.parse.urlparse(str(where))          # для больших файлов это другой сервер: bigfiles.virustotal.com
+                if u.scheme != "https" or not (u.hostname or "").endswith(".virustotal.com"):
+                    raise ServiceError("VirusTotal не принял файл больше 32 МБ")
+            try:
+                with sending(self, size) as go:
+                    data, ctype = multipart({}, "file", path, self.stopped, go)
+                    code, body = self.call(where, data, ctype)
+                    go.done(data)
+                break
+            except LostError:                              # долгую отправку по кнопке начинаем заново сами, продолжить с места сервис не умеет
+                if again == 2 or getattr(self, "auto", False) or self.stopped():
+                    raise
+                self.emit("  связь прервалась, через 20 секунд отправлю заново")
+                live.stage("turn", until=None)
+                nap(20, self.stopped)
+        _vt_done(getattr(self, "main", None) or path)
         if code != 200:
             raise ServiceError(f"загрузка не удалась ({code}): {body.get('error', {}).get('message', '')}")
         attrs, meta = self.wait_analysis(body["data"]["id"])
@@ -401,7 +442,7 @@ class Filescan:
             raise ServiceError("для этого сервиса файл слишком большой, предел 100 МБ")
         self.emit(f"Загружаю {os.path.basename(path)} ({size // 1024} КБ) в Filescan (приватно)…")
         self._path = path
-        with sending(self) as go:
+        with sending(self, size) as go:
             data, ctype = multipart({"is_private": "true"}, "file", path, self.stopped, go)
             code, body = self.call("/scan/file", data, ctype)
             go.done(data)
@@ -461,7 +502,7 @@ class MetaDefender:
         if size > BIG_UPLOAD:
             raise ServiceError("для этого сервиса файл слишком большой, предел 200 МБ")
         self.emit(f"Загружаю {os.path.basename(path)} ({size // 1024} КБ) в MetaDefender…")
-        with sending(self) as go:
+        with sending(self, size) as go:
             data, ctype = multipart({}, "file", path, self.stopped, go)
             code, body = self.call("/file", data, ctype)
             go.done(data)
@@ -471,6 +512,7 @@ class MetaDefender:
             nap(10, self.stopped)
             code, rep = self.call(f"/file/{body['data_id']}")
             pct = (rep.get("scan_results") or {}).get("progress_percentage")
+            answers((n, MD_CAT.get(d.get("scan_result_i"), "")) for n, d in ((rep.get("scan_results") or {}).get("scan_details") or {}).items())
             if code == 200 and pct == 100:
                 return self.describe(rep, sha256(path), path)
             self.emit(f"  анализ: {pct or 0}%")
@@ -613,13 +655,58 @@ def _turn(service, path, stopped):
     остальным не шлём: проверка растянулась бы на часы ради тех же антивирусов."""
     if service == "virustotal":
         return
+    live.stage("turn")
     nap(2, stopped)                                        # VirusTotal из той же проверки успевает заявить о себе
     end = time.time() + 3 * 3600
-    while os.path.normcase(path) in _first and time.time() < end:
+    slow = lambda: speed() and os.path.getsize(path) / speed() > SLOW
+    while os.path.normcase(path) in _first and time.time() < end and not slow():      # уже ясно, что не отправим, — не ждём зря
         nap(1, stopped)
-    bps = _speed["bps"] if time.time() - _speed["at"] < 1800 else 0
+    bps = speed()
     if bps and os.path.getsize(path) / bps > SLOW:
-        raise ServiceError(f"интернет медленный, отправка заняла бы {ago(os.path.getsize(path) / bps)}. Файл можно отправить кнопкой")
+        raise ServiceError("интернет медленный, сюда файл не отправляю")
+
+
+CODE_SLOW = 2 * 60                                         # второй и третий раз код через медленный интернет не шлём
+
+
+def _code(s, service, target, asar, stopped):
+    """Отправить не всю программу, а её собственный код: 238 МБ превращаются в 9. → вердикт или None, если кода не вышло."""
+    s.main, s.part = target, "code"
+    if service != "virustotal":
+        live.stage("turn")
+        nap(2, stopped)
+        vt = os.path.normcase(target) in _first            # без VirusTotal код отправляем сюда даже через медленный интернет
+        slow = lambda: vt and speed() and os.path.getsize(asar) * 0.4 / speed() > CODE_SLOW
+        end = time.time() + 3 * 3600
+        while os.path.normcase(target) in _first and time.time() < end and not slow():
+            nap(1, stopped)
+        if slow():
+            raise ServiceError("интернет медленный, код программы отправил только в VirusTotal")
+    d = tempfile.mkdtemp(prefix="scanhub_code_")
+    try:
+        live.stage("pack")
+        s.progress("собираю код программы")
+        f = os.path.join(d, os.path.splitext(os.path.basename(target))[0][:80] + "-code.zip")
+        try:
+            n = appcode.pack(asar, f, stopped)
+        except (ValueError, OSError) as e:
+            s.emit(f"  код программы собрать не вышло: {e}")
+            return None
+        s.emit(f"  Программа на Electron: сам файл — это браузер, её код лежит рядом. Отправляю только код: файлов {n}, {os.path.getsize(f) / 2 ** 20:.1f} МБ вместо "
+               f"{os.path.getsize(target) / 2 ** 20:.0f} МБ.")
+        had = len(s.details)
+        v = s.lookup(f)                                    # этот же код могли проверить раньше
+        if s.details[-1].get("missing"):
+            del s.details[had:]
+            s.auto = True
+            v = s.upload(f)
+        s.details[-1].update(file=target, name=os.path.basename(target), part="code", part_size=os.path.getsize(f))
+        return v
+    except InterruptedError as e:
+        raise ServiceError("остановлено") from e
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+        s.part = ""
 
 
 def run(service, action, key, target, emit, stopped, limit=None, details=None, send_missing=False, progress=None):
@@ -658,14 +745,27 @@ def run(service, action, key, target, emit, stopped, limit=None, details=None, s
                 else:
                     try:
                         s.progress("в базе нет, отправлю файл")
-                        _turn(service, target, stopped)
-                        s.auto, s.size = True, os.path.getsize(target)
-                        v = s.upload(target)
-                        s.details.remove(miss)
-                        s.details[-1]["sent"] = True
+                        size, asar = os.path.getsize(target), appcode.find(target)
+                        got = _code(s, service, target, asar, stopped) if asar and size > MAX_UPLOAD else None
+                        if got:
+                            v = got
+                            s.details.remove(miss)
+                            s.details[-1]["whole_missing"] = True
+                        if not got or service == "virustotal" and speed() and size / speed() < SLOW and size <= VT_UPLOAD:
+                            _turn(service, target, stopped)
+                            s.auto = True
+                            v2 = s.upload(target)
+                            v = worst([v, v2]) if got else v2
+                            if miss in s.details:
+                                s.details.remove(miss)
+                            for d in s.details:
+                                d.pop("whole_missing", None)
+                            s.details[-1]["sent"] = True
                     except (ServiceError, OSError) as e:      # отправить не вышло — это по-прежнему «нет в базе», а не сбой сверки
                         emit(f"  отправить файл не получилось: {e}")
                         miss["send_error"] = str(e)[:200]
+                    if speed():                            # честное время для кнопки «отправить целиком»
+                        s.details[-1]["whole_sec"] = round(os.path.getsize(target) / speed())
             if len(verdicts) > 1:
                 emit(f"\nИтог по {len(verdicts)} файлам: " + ", ".join(
                     f"{LABELS[k].lower()} — {verdicts.count(k)}" for k in LABELS if verdicts.count(k)))
