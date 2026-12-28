@@ -675,7 +675,7 @@ document.addEventListener("click", async e => {
   const sb = e.target.closest("[data-sandbox]");
   if (sb) {
     const key = simpleBatch, b = batches[key];
-    if (!await ask("Запустить файл в Песочнице? Откроется окно с чистой Windows. Около двух минут ничего в нём не нажимай: ScanHub сам всё сделает и закроет его. Твоих файлов и интернета внутри нет.", {ok: "Запустить"})) return;
+    if (!await ask("Запустить файл в Песочнице? Окно с чистой Windows откроется на заднем плане. Около двух минут ничего в нём не нажимай: ScanHub сам всё сделает и закроет его. Твоих файлов и интернета внутри нет.", {ok: "Запустить"})) return;
     const id = await run("sandbox", "path", sb.dataset.sandbox, key, true);
     if (id && b) { b.jobs.push(id); b.notified = false; delete VD["check:" + key] }        // вывод ИИ составим заново, уже с этим запуском
     return renderSimpleResult();

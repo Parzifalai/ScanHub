@@ -429,29 +429,118 @@ Scenes.polygon = (g, W, H, t, S) => {
   if (S.say && !S.k) { const [x, y] = ZONE[S.say.z] || [0, 0], a = Math.max(0, 1 - (t - S.say.t0) / 2.2), q = iso(x, y, 1.55), w = tr(ACT[S.say.a[2]] || S.say.a[2]), nm = S.say.a[3] || "";
     if (a > 0) { g.font = '600 13.5px Bahnschrift,"Segoe UI",sans-serif'; const wide = Math.max(g.measureText(w).width, g.measureText(nm.slice(0, 34)).width) + 22, X = Math.max(8, Math.min(W - wide - 8, q[0] - wide / 2)), Y = Math.max(92, q[1] - 34); g.globalAlpha = Math.min(1, a * 2.5); g.beginPath(); g.roundRect(X, Y, wide, nm ? 38 : 24, 7); g.fillStyle = "rgba(20,34,78,.96)"; g.fill(); g.strokeStyle = rgba(RISK[S.say.z] ? "warn" : "ice", .5); g.lineWidth = 1; g.stroke(); text(g, w, X + 11, Y + 12.5, 1, 13.5, "ice", "left", 600); if (nm) text(g, nm.slice(0, 34), X + 11, Y + 27, .65, 12); g.globalAlpha = 1 } }
 };
-// ---------- Песочница: настоящее окно чистой Windows. Файл клетка за клеткой переходит внутрь, дальше виден настоящий снимок её экрана,
-// в конце черта проходит по экрану: до и после
+// ---------- Песочница: рабочий стол чистой Windows. Экран включается, на столе появляются приманки, файл клетка за клеткой переходит внутрь
+// и открывается там окном, дальше виден настоящий снимок экрана. В конце шторка сравнивает: слева как было, справа как стало
+function sbWall(w, h){                                    // обои рисуем один раз на размер: лепестки света из нижнего края
+  const k = Math.min(2, window.devicePixelRatio || 1), c = document.createElement("canvas"); c.width = Math.max(1, w * k); c.height = Math.max(1, h * k);
+  const g = c.getContext("2d"); g.scale(k, k);
+  const sky = g.createLinearGradient(0, 0, w * .3, h); sky.addColorStop(0, "#0E1C4A"); sky.addColorStop(.55, "#16337F"); sky.addColorStop(1, "#0B1740"); g.fillStyle = sky; g.fillRect(0, 0, w, h);
+  const cx = w * .60, cy = h * 1.02, R = h * .84;
+  const halo = g.createRadialGradient(cx, cy, 0, cx, cy, R * 1.25); halo.addColorStop(0, "rgba(96,150,255,.42)"); halo.addColorStop(1, "rgba(60,110,240,0)"); g.fillStyle = halo; g.fillRect(0, 0, w, h);
+  for (const [u, len, wide] of [[-1.42, .80, .30], [1.42, .80, .30], [-1.06, .95, .32], [1.06, .95, .32], [-.70, 1.02, .32], [.70, 1.02, .32], [-.34, 1.04, .30], [.34, 1.04, .30], [0, 1, .27]]) {
+    const L = R * len, B = R * wide;
+    g.save(); g.translate(cx, cy); g.rotate(u);
+    const f = g.createLinearGradient(-B, 0, B, -L); f.addColorStop(0, "rgba(18,42,134,.94)"); f.addColorStop(.55, "rgba(42,90,206,.90)"); f.addColorStop(1, "rgba(132,178,250,.92)");
+    g.shadowColor = "rgba(4,10,40,.55)"; g.shadowBlur = h * .06; g.fillStyle = f;
+    g.beginPath(); g.moveTo(0, 0); g.bezierCurveTo(-B * 1.25, -L * .35, -B * .95, -L * .95, 0, -L); g.bezierCurveTo(B * .55, -L * .80, B * .80, -L * .35, 0, 0); g.fill();
+    g.shadowBlur = 0; g.strokeStyle = "rgba(190,214,255,.34)"; g.lineWidth = 1; g.beginPath(); g.moveTo(0, -L); g.bezierCurveTo(B * .55, -L * .80, B * .80, -L * .35, 0, 0); g.stroke();
+    g.restore();
+  }
+  return c;
+}
+const rr = (g, x, y, w, h, r) => { g.beginPath(); g.roundRect(x, y, w, h, r) };
+function sbLogo(g, x, y, q, a, wave){                     // четыре квадрата; wave — волна света при загрузке
+  [[0, 0], [1, 0], [1, 1], [0, 1]].forEach(([i, j], n) => { g.globalAlpha = a * (wave == null ? 1 : .45 + .55 * Math.max(0, Math.cos(wave - n * Math.PI / 2)));
+    const f = g.createLinearGradient(x - q, y - q, x + q, y + q); f.addColorStop(0, "#A9DBFF"); f.addColorStop(1, "#3C86FF"); g.fillStyle = f;
+    rr(g, x + (i ? q * .06 : -q * 1.0), y + (j ? q * .06 : -q * 1.0), q * .94, q * .94, q * .1); g.fill() });
+  g.globalAlpha = 1;
+}
+function sbIcon(g, kind, x, y, u, p){                     // приманка на столе: значок и подпись; p — появление 0…1
+  if (p <= 0) return;
+  const k = .6 + .4 * smooth(p) + Math.sin(clamp01(p) * Math.PI) * .10;
+  g.save(); g.globalAlpha = clamp01(p * 1.6); g.translate(x, y); g.scale(k, k); g.shadowColor = "rgba(3,8,30,.45)"; g.shadowBlur = u * .25; g.shadowOffsetY = u * .06;
+  if (kind === 0) { g.fillStyle = "#E3A63A"; rr(g, -u * .5, -u * .40, u * .46, u * .3, u * .06); g.fill(); g.fillStyle = "#F7CF6B"; rr(g, -u * .5, -u * .28, u, u * .68, u * .07); g.fill() }
+  if (kind === 1) { g.fillStyle = "#F2F6FF"; rr(g, -u * .48, -u * .38, u * .96, u * .76, u * .07); g.fill(); g.shadowBlur = 0; g.fillStyle = "#8EC3FF"; g.fillRect(-u * .40, -u * .30, u * .80, u * .60);
+    g.fillStyle = "#2F7A5B"; g.beginPath(); g.moveTo(-u * .40, u * .30); g.lineTo(-u * .12, -u * .08); g.lineTo(u * .10, u * .16); g.lineTo(u * .22, u * .04); g.lineTo(u * .40, u * .30); g.fill(); g.fillStyle = "#FFE08A"; g.beginPath(); g.arc(u * .22, -u * .14, u * .08, 0, 7); g.fill() }
+  if (kind === 2) { g.strokeStyle = "#FFD57A"; g.lineWidth = u * .13; g.beginPath(); g.arc(-u * .22, -u * .02, u * .19, 0, 7); g.stroke(); g.beginPath(); g.moveTo(-u * .03, -u * .02); g.lineTo(u * .46, -u * .02); g.moveTo(u * .26, -u * .02); g.lineTo(u * .26, u * .20); g.moveTo(u * .42, -u * .02); g.lineTo(u * .42, u * .16); g.stroke() }
+  if (kind === 3) { g.fillStyle = "#8A5A3C"; rr(g, -u * .5, -u * .34, u, u * .72, u * .12); g.fill(); g.shadowBlur = 0; g.fillStyle = "#B47A52"; rr(g, -u * .5, -u * .22, u, u * .60, u * .12); g.fill(); g.fillStyle = "#6E4329"; rr(g, u * .16, -u * .04, u * .36, u * .24, u * .08); g.fill(); g.fillStyle = "#FFD57A"; g.beginPath(); g.arc(u * .29, u * .08, u * .055, 0, 7); g.fill() }
+  g.restore();
+  g.save(); g.shadowColor = "rgba(3,8,30,.9)"; g.shadowBlur = 4; text(g, tr(["Документы", "Фото", "Пароли", "Кошелёк"][kind]), x, y + u * .74, clamp01(p * 2 - .8) * .95, Math.max(9.5, u * .30), "ice", "center"); g.restore();
+}
 Scenes.sandbox = (g, W, H, t, S) => {
-  const L = S.l, been = L.been || [], st = S.k ? "" : L.stage, run = L.run, inn = S.ease("inn", S.k || ["prepare", "run", "judge", "close"].includes(st) ? 1 : st === "open" ? .5 : 0, .7);
+  const L = S.l, been = L.been || [], st = S.k ? "" : L.stage, run = L.run, past = k => S.k ? been.includes(k) : been.includes(k) || st === k;
   if (run && been.includes("run") && (!S.ask || t - S.ask > 4 && !S.k || S.k && !S.fin)) {
     S.ask = t; if (S.k) S.fin = 1;
-    api("/api/sandbox_shot?run=" + encodeURIComponent(run)).then(r => { if (!r.jpg) return; const i = new Image(); i.onload = () => { S.img = i; stageWake(.5) }; i.src = "data:image/jpeg;base64," + r.jpg }).catch(() => {});
+    api("/api/sandbox_shot?run=" + encodeURIComponent(run)).then(r => { if (!r.jpg) return; const i = new Image(); i.onload = () => { S.img = i; stageWake(1.4) }; i.src = "data:image/jpeg;base64," + r.jpg }).catch(() => {});
   }
-  const w = Math.min(W * .56, (H - 150) * 1.78), h = w / 1.78, x = W / 2 - w / 2 + W * .09, y = 92, bar = 20, tone = S.k ? S.c : "ice";
-  glow(g, x + w / 2, y + h / 2, w * .72, S.k ? S.c : "steel", .13 + .06 * S.k);
-  g.fillStyle = rgba("9,16,38", .96); g.fillRect(x, y - bar, w, h + bar);
-  g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
-  if (S.img) { g.globalAlpha = S.ease("pic", 1, 2); g.drawImage(S.img, x, y, w, h); g.globalAlpha = 1 }
-  else { const a = been.includes("open") ? S.ease("logo", 1, 1) : 0, q = Math.min(w, h) * .13, cx = x + w / 2, cy = y + h / 2; for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { g.fillStyle = rgba("ice", a * (.28 + .12 * Math.sin(t * 2 - i - j))); g.fillRect(cx + (i ? 2 : -q - 2), cy + (j ? 2 : -q - 2), q, q) } }
-  if (st === "judge") { const p = (t * .35) % 1, X = x + w * p; g.fillStyle = rgba("9,16,38", .45); g.fillRect(X, y, w - (X - x), h); line(g, [[X, y], [X, y + h]], "ice", .9, 1.6); text(g, tr("до"), X + 10, y + 16, .7, 12.5); text(g, tr("после"), X - 10, y + 16, .95, 12.5, "ice", "right") }
+  const small = W < 640, top = small ? 78 : 96, foot = small ? 26 : 40, w = Math.min(W * (small ? .66 : .60), (H - top - foot) * 1.68), h = w / 1.68, x = small ? W - w - 16 : W * .58 - w / 2 + 20, y = top + Math.max(0, (H - top - foot - h) / 2), R = Math.min(12, w * .02);
+  const on = S.ease("on", past("prepare") || past("run") || S.k && been.includes("open") ? 1 : 0, 1.5), boot = st === "open" ? S.ease("boot", 1, 2) : 0, dec = S.ease("dec", past("prepare") || past("run") ? 1 : 0, .55), go = S.ease("go", past("run") ? 1 : 0, .62), pic = S.img ? S.ease("pic", 1, 1.6) : 0;
+  const name = String(S.j?.target || "").split(/[\\/]/).pop(), short = (s, n) => s.length > n ? s.slice(0, n - 1) + "…" : s, tone = S.k ? S.c : "ice";
+  if (!S.wall || S.wallW !== Math.round(w)) { S.wall = sbWall(w, h); S.wallW = Math.round(w) }
+
+  // свет экрана на стене и сам экран
+  glow(g, x + w / 2, y + h / 2, w * .86, S.k ? S.c : "steel", .05 + .19 * Math.max(on, boot * .4) + .05 * S.k);
+  g.save(); g.shadowColor = "rgba(0,2,14,.8)"; g.shadowBlur = 34; g.shadowOffsetY = 14; g.fillStyle = "#050A1A"; rr(g, x - 7, y - 7, w + 14, h + 14, R + 6); g.fill(); g.restore();
+  g.strokeStyle = rgba(tone, .16 + .16 * on + .55 * S.k); g.lineWidth = 1 + S.k; rr(g, x - 7, y - 7, w + 14, h + 14, R + 6); g.stroke();
+  const u = Math.max(17, h * .098), tb = Math.max(17, h * .078), aw = w * .46, ah = h * .52, ax = x + w * .36, ay = y + h * .17, wt = Math.max(13, h * .055);
+  const desk = app => {
+    g.drawImage(S.wall, x, y, w, h);
+    for (let i = 0; i < 4; i++) sbIcon(g, i, x + u * 1.15 + (i > 2 ? 0 : 0), y + u * .95 + i * u * 1.78 * Math.min(1, (h - tb) / (u * 7.6)), u, clamp01(dec * 4.6 - i));
+    if (app > 0) {                                       // окно запущенного файла: его же клетки
+      g.save(); g.globalAlpha = app; g.shadowColor = "rgba(2,6,26,.65)"; g.shadowBlur = 22; g.shadowOffsetY = 8; g.fillStyle = "#0C1636"; rr(g, ax, ay, aw, ah, 7); g.fill(); g.restore();
+      g.fillStyle = `rgba(28,44,96,${app})`; rr(g, ax, ay, aw, wt, [7, 7, 0, 0]); g.fill();
+      text(g, short(name, Math.floor(aw / 9)), ax + 9, ay + wt / 2 + .5, .9 * app, Math.max(9.5, wt * .55));
+      for (let i = 0; i < 3; i++) { g.fillStyle = rgba("ice", .45 * app); g.beginPath(); g.arc(ax + aw - 10 - i * 11, ay + wt / 2, 2.4, 0, 7); g.fill() }
+    }
+    g.fillStyle = "rgba(10,18,48,.78)"; g.fillRect(x, y + h - tb, w, tb); g.fillStyle = "rgba(207,224,255,.12)"; g.fillRect(x, y + h - tb, w, 1);
+    const ic = tb * .54, my = y + h - tb / 2, mx = x + w / 2 - ic * 2.4;
+    sbLogo(g, mx, my, ic * .46, 1);
+    ["#F7CF6B", "#5BB8FF", "#58D6A4"].forEach((c, i) => { g.fillStyle = c; g.globalAlpha = .9; rr(g, mx + ic * (1.55 * (i + 1) - .42), my - ic * .42, ic * .84, ic * .84, ic * .2); g.fill() }); g.globalAlpha = 1;
+    if (app > .5) { g.fillStyle = rgba("ice", app); rr(g, mx + ic * 1.55 * 4 - ic * .42, my - ic * .42, ic * .84, ic * .84, ic * .2); g.fill(); g.fillStyle = "#5BA8FF"; rr(g, mx + ic * 1.55 * 4 - ic * .2, y + h - 3, ic * .4, 2, 1); g.fill() }
+    text(g, new Date().toTimeString().slice(0, 5), x + w - 10, my + .5, .85, Math.max(9.5, tb * .42), "ice", "right");
+  };
+  const shot = () => { const i = S.img, z = Math.min(w / i.width, h / i.height), iw = i.width * z, ih = i.height * z; g.fillStyle = "#060C20"; g.fillRect(x, y, w, h); g.drawImage(i, x + (w - iw) / 2, y + (h - ih) / 2, iw, ih) };
+  const land = smooth(go * 2.2 - 1.1);
+  g.save(); rr(g, x, y, w, h, R); g.clip(); g.fillStyle = "#060C20"; g.fillRect(x, y, w, h);
+  if (on < 1) {                                          // загрузка: логотип и бегущие точки
+    const a = (1 - on) * Math.max(boot, st === "prepare" ? 1 : 0), q = h * .085; sbLogo(g, x + w / 2, y + h * .44, q, a || .10 * (1 - on), a ? t * 2.4 : null);
+    if (a) for (let i = 0; i < 5; i++) { const v = (t * .55 + i * .085) % 1, p = v < .5 ? 2 * v * v * 1.0 : 1 - Math.pow(2 - 2 * v, 2) / 2, n = p * Math.PI * 2 - Math.PI / 2; g.fillStyle = rgba("ice", a * .9 * Math.sin(v * Math.PI)); g.beginPath(); g.arc(x + w / 2 + Math.cos(n) * q * .42, y + h * .70 + Math.sin(n) * q * .42, Math.max(1.3, q * .055), 0, 7); g.fill() }
+  }
+  if (on > 0) {
+    g.globalAlpha = 1; g.save(); if (on < 1) { const r = Math.hypot(w, h) * smooth(on); g.beginPath(); g.arc(x + w / 2, y + h * .44, Math.max(1, r), 0, 7); g.clip() }
+    desk(land);
+    g.restore();
+    if (pic) { g.globalAlpha = pic; shot(); g.globalAlpha = 1 }
+  }
+  if (st === "judge") {                                  // шторка: слева стол, каким он был до запуска, справа — каким стал
+    const X = x + w * (.5 + .36 * Math.sin(t * .9));
+    g.save(); g.beginPath(); g.rect(x, y, X - x, h); g.clip(); desk(0); g.restore();
+    g.fillStyle = "#EAF2FF"; g.fillRect(X - 1, y, 2, h); g.save(); g.shadowColor = "rgba(3,8,30,.6)"; g.shadowBlur = 10; g.beginPath(); g.arc(X, y + h * .5, 13, 0, 7); g.fill(); g.restore();
+    g.fillStyle = "#16337F"; for (const d of [-1, 1]) { g.beginPath(); g.moveTo(X + d * 8, y + h * .5); g.lineTo(X + d * 3, y + h * .5 - 4.5); g.lineTo(X + d * 3, y + h * .5 + 4.5); g.fill() }
+    for (const [s, al, d] of [[tr("Было"), "right", -1], [tr("Стало"), "left", 1]]) { g.font = '600 13px Bahnschrift,"Segoe UI",sans-serif'; const m = g.measureText(s).width + 18, bx = d < 0 ? X - 12 - m : X + 12; g.fillStyle = "rgba(6,12,32,.82)"; rr(g, bx, y + 10, m, 24, 7); g.fill(); text(g, s, bx + 9, y + 22.5, 1, 13, "ice", "left", 600) }
+  }
   g.restore();
-  g.strokeStyle = rgba(tone, .55 + .3 * S.k); g.lineWidth = 1.4; g.strokeRect(x, y - bar, w, h + bar); line(g, [[x, y], [x + w, y]], tone, .35);
-  text(g, tr("Чистая Windows"), x + 10, y - bar / 2, .75, 12);
-  // сам файл: слева, уходит внутрь
-  const s = Math.min(5.2, W * .20 / 24), fx = Math.max(16, x - 24 * s - W * .05), fy = y + h / 2 - 12 * s, tx = x + w * .5, ty = y + h * .5;
-  sheet(g, S, fx, fy, s, (i, c, q, r) => { const p = smooth(inn * 1.7 - rnd(i) * .7); if (p >= 1) return {a: .22}; const k = p; return {a: 1 - k * k, dx: (tx - fx - q * s) * k * k, dy: (ty - fy - r * s) * k * k} }, 24, 24);
+
+  // сам файл: стоит слева целиком и ждёт, после запуска клетки дугой уходят в окно на столе
+  const s = Math.min(small ? 3.4 : 7, (x - (small ? 20 : 70)) / 24), fw = 24 * s, fx = Math.max(small ? 10 : 26, (x - 7 - fw) / 2), fy = y + h / 2 - fw / 2, cw = (aw - 16) / 24, ch = (ah - wt - 14) / 24, wait = Math.sin(t * 1.6) * .10;
+  const cover = Math.max(pic, st === "judge" ? 1 : 0);
+  if (go < 1) glow(g, fx + fw / 2, fy + fw / 2, fw * .95, "steel", .16 * (1 - go));
+  sheet(g, S, fx, fy, s, (i, c, q, r) => {
+    const p = smooth(go * 1.75 - rnd(i) * .55 - (1 - q / 24) * .20);
+    if (p >= 1) return {a: .16};
+    if (p <= 0) return {a: 1.35 + wait};
+    const tx = ax + 8 + q * cw - fx - q * s, ty = ay + wt + 7 + r * ch - fy - r * s;
+    return {a: 1.5 - .3 * p, dx: tx * p, dy: ty * p - Math.sin(p * Math.PI) * h * (.10 + rnd(i + 5) * .16)};
+  }, 24, 24);
+  if (land > 0 && cover < 1) {                           // дошедшие клетки собираются в окне
+    const z = Math.min(cw, ch);
+    g.save(); rr(g, ax, ay + wt, aw, ah - wt, 7); g.clip();
+    for (let r = 0; r < 24; r++) for (let q = 0; q < 24; q++) { const i = r * 24 + q, p = smooth(go * 1.75 - rnd(i) * .55 - (1 - q / 24) * .20); if (p >= .98) cell(g, S.P[r * PCOLS + Math.floor(q * PCOLS / 24)], ax + 8 + q * cw + (cw - z) / 2, ay + wt + 7 + r * ch + (ch - z) / 2, z, (1.6 + .5 * Math.sin(t * 3 - r * .4)) * (1 - cover)) }
+    g.restore();
+  }
+  if (name) text(g, short(name, small ? 14 : 26), fx + fw / 2, fy + fw + 18, .45 + .4 * (1 - go), small ? 11 : 13, "ice", "center");
   const names = L.names || [];
-  if (st === "run" && names.length) text(g, names.slice(0, 4).join("  "), x, y + h + 18, .7, 12.5);
+  if (st === "run" && names.length && !small) text(g, short(names.join("   "), Math.floor(w / 7.5)), x + w / 2, y + h + 25, .72, 13, "ice", "center");
 };
 // всё остальное (сканеры, которых нет в списке): портрет и луч
 Scenes.other = (g, W, H, t, S) => {

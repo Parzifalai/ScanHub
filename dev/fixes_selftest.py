@@ -911,6 +911,7 @@ ConvertTo-Json @{a=$a; b=$b; c=$c; bad=$bad} -Depth 6 -Compress""" % ",".join(na
     check("наблюдатель: имена функций свободны", r["bad"] == [], str(r["bad"]))
     check("наблюдатель: видит новое и изменённое", sorted(r["a"]) == [["y", "3", "changed"], ["z", "4", "new"]], str(r["a"]))
     check("наблюдатель: одно изменение не теряется, ничего — пусто", r["b"] == [["q", "7", "new"]] and r["c"] == [])
+    check("наблюдатель: настоящую мышь не трогает", not re.search(r"(?i)mouse_event|SetCursorPos|SendInput", src))
     check("наблюдатель: есть защита от запуска на настоящем компьютере", "WDAGUtilityAccount" in src and "exit 9" in src)
 
 

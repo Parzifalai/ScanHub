@@ -117,6 +117,41 @@ def busy():
     return False
 
 
+def aside(done, again=False):
+    """Окно Песочницы уводим назад и возвращаем человеку его окно: пока Песочница впереди, программа внутри может дёргать настоящую мышь.
+    Пока Windows внутри загружается, окно само выскакивает вперёд, поэтому уводим его снова (again). Потом не трогаем: человек мог открыть его сам."""
+    import ctypes
+    from ctypes import wintypes as w
+    u, k = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+    u.GetWindowThreadProcessId.argtypes = [w.HWND, ctypes.POINTER(w.DWORD)]
+    u.IsWindowVisible.argtypes, u.ShowWindow.argtypes = [w.HWND], [w.HWND, ctypes.c_int]
+    u.SetWindowPos.argtypes = [w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.UINT]
+    k.OpenProcess.restype, k.OpenProcess.argtypes = w.HANDLE, [w.DWORD, w.BOOL, w.DWORD]
+    k.QueryFullProcessImageNameW.argtypes, k.CloseHandle.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD)], [w.HANDLE]
+    kind, found = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM), []
+    u.EnumWindows.argtypes = [kind, w.LPARAM]
+    u.GetForegroundWindow.restype = w.HWND
+    front = u.GetForegroundWindow()
+
+    def each(h, _):
+        if h in done and not (again and h == front) or not u.IsWindowVisible(h):
+            return True
+        pid, size, name = w.DWORD(), w.DWORD(600), ctypes.create_unicode_buffer(600)
+        u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        p = k.OpenProcess(0x1000, False, pid.value)
+        if p:
+            if k.QueryFullProcessImageNameW(p, 0, name, ctypes.byref(size)) and os.path.basename(name.value).lower() in ("windowssandboxremotesession.exe", "windowssandboxclient.exe"):
+                found.append(h)
+            k.CloseHandle(p)
+        return True
+    u.EnumWindows(kind(each), 0)
+    for h in found:
+        done.add(h)
+        u.ShowWindow(h, 6)                                 # свернуть: Windows сама вернёт вперёд прежнее окно
+        u.ShowWindow(h, 4)                                 # и развернуть, не делая активным: свёрнутая Песочница перестаёт рисовать экран
+        u.SetWindowPos(h, 1, 0, 0, 0, 0, 0x13)             # позади остальных окон, размер и место прежние
+
+
 class Box:
     """Одна Песочница: открыть и закрыть. Чужую, открытую человеком, не трогаем."""
 
@@ -341,7 +376,7 @@ def job(target, emit, stopped, details, long=False):
         with open(os.path.join(d, "in", "job.json"), "w", encoding="utf-8") as f:
             json.dump({"name": name, "args": args, "seconds": LONG if long else SECONDS, "link": big, "stores": list(STORES)}, f, ensure_ascii=False)
         live.stage("open", run=os.path.basename(d))
-        emit("Открываю чистую Windows. Появится её окно: ничего в нём не нажимай, ScanHub закроет его сам.")
+        emit("Открываю чистую Windows. Её окно уйдёт на задний план: ничего в нём не нажимай, ScanHub закроет его сам.")
         box = Box(config(d, app), d)
         r = _follow(d, box, emit, stopped, LONG if long else SECONDS)
         if isinstance(r, tuple):
@@ -367,10 +402,15 @@ def job(target, emit, stopped, details, long=False):
 
 
 def _follow(d, box, emit, stopped, limit):
-    t0, last, seen, told = time.time(), "", 0, False
+    t0, last, seen, told, moved = time.time(), "", 0, False, set()
     while True:
         if stopped():
             return 4, ["unknown", "Остановлено"], []
+        if time.time() - t0 < 90 and last not in ("run", "judge", "done"):
+            try:
+                aside(moved, True)
+            except (OSError, AttributeError):
+                pass
         st = _json(d, "state.json", 1 << 20) or {}
         stage = st.get("stage") if isinstance(st.get("stage"), str) else None
         if stage != last and stage in ("prepare", "copy", "run", "judge", "done"):

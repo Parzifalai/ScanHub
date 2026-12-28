@@ -637,7 +637,7 @@ function renderSimpleResult(){
   const okRows = rows.filter(r => ["clean", "unknown"].includes(r.verdict?.[0]));
   const looked = rows.filter(r => r.verdict?.[0] === "clean").length;
   if (running) { cls = "i-run"; icon = '<div class="spin"></div>'; title = b.quick ? "Идёт проверка…" : `Проверяю… ${rows.length - running} из ${rows.length}`;
-                 text = b.quick ? "Обычно занимает 2–5 минут. Можно свернуть окно." : "Несколько антивирусов смотрят на файл одновременно. Нажми на любой, чтобы увидеть его работу." + (rows.some(r => r.tool === "sandbox" && r.status === "running") ? " Откроется окно с чистой Windows: ничего в нём не нажимай, ScanHub закроет его сам." : "");
+                 text = b.quick ? "Обычно занимает 2–5 минут. Можно свернуть окно." : "Несколько антивирусов смотрят на файл одновременно. Нажми на любой, чтобы увидеть его работу." + (rows.some(r => r.tool === "sandbox" && r.status === "running") ? " Песочница откроет окно с чистой Windows на заднем плане: ничего в нём не нажимай, ScanHub закроет его сам." : "");
                  if (all != null) title += ` <span class="res-left">${leftText(all, true, more)}</span>` }
   else if (w === "threat") { cls = "i-bad"; icon = "!"; title = "Найдена угроза"; text = "Не открывай и не запускай это. Убери файл в карантин или удали. Если это важная программа — скачай её заново с официального сайта." }
   else if (w === "suspicious") { cls = "i-warn"; icon = "?"; title = "Есть подозрения"; text = "Один из сканеров насторожился. Если не уверен, откуда этот файл, — не запускай его. Подробности — в режиме «Разработчик»." }

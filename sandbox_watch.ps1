@@ -24,8 +24,9 @@ public class SH {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
-  [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
-  public static void Move(int x, int y) { mouse_event(1, x, y, 0, IntPtr.Zero); }
+  [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
+  // a sign of a person at the keyboard: F15 does nothing. Never move the mouse here: Windows hands that motion to the real cursor of the owner
+  public static void Alive() { keybd_event(0x7E, 0, 0, IntPtr.Zero); keybd_event(0x7E, 0, 2, IntPtr.Zero); }
   public static string[] Windows() {
     var r = new List<string>();
     EnumWindows((h, l) => { if (IsWindowVisible(h)) { var s = new StringBuilder(200); GetWindowText(h, s, 200); uint p; GetWindowThreadProcessId(h, out p); if (s.Length > 0) r.Add(p + "|" + s); } return true; }, IntPtr.Zero);
@@ -140,7 +141,7 @@ while (-not $err) {
   $names = @(); foreach ($q in $all) { if ($tree.ContainsKey([string]$q.ProcessId)) { $alive++; $names += $q.Name } }
   if ($alive -gt $peak) { $peak = $alive }
   foreach ($w in [SH]::Windows()) { $a = $w.Split('|', 2); if ($tree.ContainsKey($a[0])) { $titles[$a[1]] = 1 } }
-  [SH]::Move($rnd.Next(-60, 60), $rnd.Next(-40, 40))
+  [SH]::Alive()
   if ($i % 4 -eq 2) { Shot 'screen.jpg' }
   State 'run' @{sec = [int]$sec; limit = $limit; alive = $alive; names = @($names | Select-Object -Unique -First 8); windows = @($titles.Keys | Select-Object -First 4)}
   if (-not $jumped -and -not $Vm -and $sec -gt $limit * 0.6) { $jumped = $true; Set-Date (Get-Date).AddDays(9) | Out-Null }       # a virus that waits for its day
