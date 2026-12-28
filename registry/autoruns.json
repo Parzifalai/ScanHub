@@ -4,6 +4,7 @@
   "section": "research",
   "category": "Автозагрузка · Sysinternals (Microsoft)",
   "description": "Полный список того, что запускается вместе с Windows: программы, службы, задачи, драйверы, расширения проводника и браузеров. Можно сверить с VirusTotal (Options → Scan Options). Майнеры закрепляются именно здесь.",
+  "how": "Собирает всё, что стартует вместе с Windows, из реестра, папок автозагрузки, служб и задач и показывает, кто это подписал. Решаешь, что лишнее, ты сам.",
   "homepage": "https://learn.microsoft.com/sysinternals/downloads/autoruns",
   "source": {
     "type": "direct",

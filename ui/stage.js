@@ -509,8 +509,8 @@ function stageUpdate(){
     if (j.tool === "polygon" && acts.length) body = `<div class="stg-feed"><b>Последние поступки программы</b><ul>${acts.map(a => `<li><span>${esc(ACT[a[2]] || a[2])}</span>${a[3] ? `<code>${esc(a[3])}</code>` : ""}</li>`).join("")}</ul></div>`;
   }
   else body = det + (log ? `<details class="log"${det ? "" : " open"}><summary>Журнал проверки</summary><pre>${esc(log)}</pre></details>` : "");
-  const ab = TOOLS.find(t => t.id === j.tool)?.description;
-  put(".stg-body", "body", (body || (ab ? `<p class="det-lead">${esc(ab)}</p>` : "")) + (!PORTRAIT[STAGE.key] ? "" : `<p class="stg-legend"><i class="l0"></i>пусто<i class="l1"></i>текст<i class="l2"></i>код и данные<i class="l3"></i>сжатое — так устроен этот файл внутри</p>`));
+  const tl = TOOLS.find(t => t.id === j.tool), ab = howHtml(tl) || (tl?.description ? `<p class="det-lead">${esc(tl.description)}</p>` : "");
+  put(".stg-body", "body", ab + body + (!PORTRAIT[STAGE.key] ? "" : `<p class="stg-legend"><i class="l0"></i>пусто<i class="l1"></i>текст<i class="l2"></i>код и данные<i class="l3"></i>сжатое — так устроен этот файл внутри</p>`));
   put(".stg-rail", "rail", railHtml());
   stageTime(); stageWake(run ? 2 : 3);
 }

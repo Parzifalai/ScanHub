@@ -4,6 +4,7 @@
   "section": "research",
   "category": "Охота по журналам Windows · WithSecure",
   "description": "Ищет следы атак в журналах событий Windows по правилам Sigma: подозрительные запуски PowerShell, создание служб, очистку журналов, вход по RDP. Для журнала безопасности нужны права администратора.",
+  "how": "Читает журналы событий Windows и ищет в них записи, которые обычно оставляют атаки.",
   "repo": "WithSecureLabs/chainsaw",
   "source": {
     "type": "github-release",

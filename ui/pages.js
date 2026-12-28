@@ -536,9 +536,9 @@ function vtBlock(d, site = "VirusTotal"){
 function detailsHtml(r){
   const D = r.details || [];
   if (r.tool === "virustotal" && D.length)
-    return `<p class="det-lead">VirusTotal сверяет отпечаток файла с базами ~70 антивирусов. Одно-два срабатывания эвристики почти всегда ложные; опасно, когда файл узнают многие.</p>` + D.map(vtBlock).join("");
+    return `<p class="det-lead">Одно-два срабатывания эвристики почти всегда ложные; опасно, когда файл узнают многие.</p>` + D.map(vtBlock).join("");
   if (r.tool === "metadefender" && D.length)
-    return `<p class="det-lead">MetaDefender сверяет отпечаток файла с базами 20+ антивирусных движков OPSWAT. Как и на VirusTotal, одно срабатывание — обычно ложная тревога.</p>` + D.map(d => vtBlock(d, "MetaDefender")).join("");
+    return `<p class="det-lead">Одно срабатывание здесь — обычно ложная тревога.</p>` + D.map(d => vtBlock(d, "MetaDefender")).join("");
   if (r.tool === "circl" && D.length)
     return `<p class="det-lead">CIRCL hashlookup — база известных файлов (NIST NSRL: файлы из дистрибутивов программ, сборки Windows и Linux). Он не ищет вирусы, а подтверждает, что файл оригинальный.</p>` +
       D.map(d => `<div class="det-file"><div class="det-h"><b>${esc(d.name)}</b><span class="pill ${d.malicious ? "warn" : d.known ? "ok" : ""}">${d.malicious ? "есть отметка" : d.known ? "известный файл" : "нет в базе"}</span></div>
@@ -551,7 +551,7 @@ function detailsHtml(r){
         ${[d.score != null ? `оценка угрозы ${d.score}/100` : "", d.family ? `семейство: ${d.family}` : "", d.multiscan ? `антивирусы: ${d.multiscan}%` : ""].filter(Boolean).map(x => `<div class="sub">${esc(x)}</div>`).join("")}
         ${extA(d.link, "Отчёт на Hybrid Analysis")}</div>`).join("");
   if (r.tool === "filescan" && D.length)
-    return `<p class="det-lead">Filescan.io разбирает файл в песочнице и по репутации. На установщиках и старых библиотеках он часто осторожничает.</p>` +
+    return `<p class="det-lead">На установщиках и старых библиотеках он часто осторожничает.</p>` +
       D.map(d => `<div class="det-file"><div class="det-h"><b>${esc(d.name)}</b><span class="pill ${{threat: "bad", suspicious: "warn", clean: "ok"}[d.verdict] || ""}">${esc(FS_RAW[d.raw] || d.raw || (d.missing ? "нет в базе" : d.verdict))}</span></div>
         ${d.reports ? `<div class="sub">отчётов о файле: ${d.reports}</div>` : ""}${extA(d.link, "Отчёт на Filescan")}</div>`).join("");
   if (r.tool === "signature" && D.length)
@@ -559,7 +559,7 @@ function detailsHtml(r){
       <table class="eng">${D.map(d => `<tr><td>${esc(d.name)}</td><td class="${d.status === "Valid" ? "ok" : d.status === "HashMismatch" ? "bad" : "sub"}">${d.status === "Valid" ? "✓ " + esc(d.signer) : d.status === "HashMismatch" ? "✕ подпись повреждена" : d.status === "NotSigned" ? "без подписи" : esc(d.status)}</td></tr>`).join("")}</table>`;
   if (r.tool === "atomscan") {
     const f = atomFindings(r.text);
-    return `<p class="det-lead">Atomdrift — ИИ-сканер: ищет новые вирусы по устройству файла, без баз. Процент — уверенность модели; у установщиков и упакованных программ он часто ошибается.</p>` +
+    return `<p class="det-lead">Процент — уверенность модели; у установщиков и упакованных программ он часто ошибается.</p>` +
       (f.length ? f.map(x => `<div class="det-file"><div class="det-h"><b>${esc(x.path.split("\\").pop())}</b><span class="pill ${x.kind === "HOSTILE" ? "bad" : "warn"}">${x.kind === "HOSTILE" ? "вредонос" : "подозрение"} · ${x.pct}%</span></div>
         <div class="sub mono">${esc(x.path)}</div><div class="sub">${esc(x.what)}</div>${x.notes.map(n => `<div class="sub">• ${esc(n)}</div>`).join("")}</div>`).join("") : "");
   }

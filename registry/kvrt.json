@@ -4,6 +4,7 @@
   "section": "downloadable",
   "category": "Антивирус-сканер · Kaspersky",
   "description": "Бесплатный сканер от Kaspersky, работает без установки. Базы встроены в сам файл, поэтому перед проверкой лучше скачать свежую версию. Открывается своим окном.",
+  "how": "Сравнивает память, автозагрузку и файлы с базами Kaspersky, которые лежат внутри самой программы.",
   "simple": "Глубокая проверка компьютера от Kaspersky. Бесплатно, без установки.",
   "homepage": "https://www.kaspersky.ru/downloads/free-virus-removal-tool",
   "source": {

@@ -2127,3 +2127,9 @@ body.ai-full.in-host .ai-head{padding-right:158px}
 @media (max-width:760px){.stg-head{left:16px;right:130px;top:14px}.stg-head h3,.stg-time b{font-size:20px}.stg-time{right:62px;top:14px}.stg-x{right:12px;top:10px}.stg-steps{padding:0 16px}.stg-steps li:not(.on){font-size:0;padding:6px 0}.stg-body{padding:14px 16px}}
 @media (max-height:640px){.stg-scene{flex-basis:300px}}
 @media (prefers-reduced-motion:reduce){.stg-back,.stg,.stg-steps li.on::before{animation:none}}
+
+/* «Как проверяет»: в карточке сканера и в живом окне */
+.how{margin:0;font-size:13px;line-height:1.5;color:var(--text)}
+.how b{display:block;font-weight:600;color:var(--muted);font-size:12.5px}
+.tile .how,.card .how{padding-top:9px;border-top:1px solid var(--line)}
+.stg-body .how{max-width:84ch;font-size:13.5px}

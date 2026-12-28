@@ -225,18 +225,19 @@ function hjtTile(){
   const t = tool("hijackthis");
   if (!t) return "";
   const last = HISTORY.find(h => h.tool === "hijackthis" && h.mode_label && /отч/i.test(h.mode_label) && h.verdict?.[0] === "launched");
-  return `<div class="tile"><b>${esc(t.name)} — отчёт о системе</b><p>Показывает всё нестандартное в автозагрузке, браузерах, службах и сетевых настройках — там, где прячутся вирусы и рекламное ПО. Сам ничего не удаляет; отчёт разберёт агент.</p>
+  return `<div class="tile"><b>${esc(t.name)} — отчёт о системе</b><p>Показывает всё нестандартное в автозагрузке, браузерах, службах и сетевых настройках — там, где прячутся вирусы и рекламное ПО. Сам ничего не удаляет; отчёт разберёт агент.</p>${howHtml(t)}
     <div class="row">${t.ready ? `<button class="${last ? "" : "primary "}small" data-run="hijackthis" data-mode="log" title="Попросит права администратора — в окне будет «Python», это ScanHub">Создать отчёт</button>` : simpleTileButtons(t)}
       ${last ? `<button class="primary small" data-ai-ask="Разбери мой последний отчёт HiJackThis+: что в нём подозрительного и что с этим делать?">✦ Разобрать отчёт</button>` : ""}</div>
     ${last ? `<span class="sub">последний отчёт: ${esc(ago(last.started))}</span>` : ""}</div>`;
 }
 
+const howHtml = t => t?.how ? `<p class="how"><b>Как проверяет</b> <span>${esc(t.how)}</span></p>` : "";      // одна-две фразы из registry: чем именно ищет
 const IN_DEEP = new Set(["minersearch"]);
 function renderSimple(){
   renderHero();
   // MinerSearch и так запускается внутри глубокой и ультра проверки — второй раз вручную его не предлагаем
   $("#sTiles").innerHTML = TOOLS.filter(t => t.section === "downloadable" && !IN_DEEP.has(t.id)).map(t => `
-    <div class="tile"><b>${esc(t.name)}</b><p>${esc(t.simple || t.description)}</p>
+    <div class="tile"><b>${esc(t.name)}</b><p>${esc(t.simple || t.description)}</p>${howHtml(t)}
       <div class="row">${simpleTileButtons(t)}</div></div>`).join("") + hjtTile();
   const online = TOOLS.filter(t => t.section === "online");
   const on = online.filter(t => t.ready && !t.source.nokey);
@@ -338,7 +339,7 @@ function devCard(t){
   return `<div class="card">
     <div class="top"><div><h3>${esc(t.name)}</h3><div class="cat">${esc(t.category||"")}</div></div>
       <span class="badge ${cls}">${esc(txt)}</span></div>
-    <div class="desc">${esc(t.description||"")}</div>
+    <div class="desc">${esc(t.description||"")}</div>${howHtml(t)}
     ${meta.length ? `<div class="meta">${meta.map(x=>`<span>${x}</span>`).join("")}</div>` : ""}
     ${notes.join("")}
     ${actions || modes ? `<div class="modes">${actions}${modes}</div>` : ""}

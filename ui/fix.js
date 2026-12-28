@@ -72,7 +72,7 @@ function fixCardHtml(c){
       <div class="row-tools">${c.open ? ultraAct(c.open, true) : ""}<button data-fix-mark="done" ${busy ? "disabled" : ""}>${st.notyet ? "Проверить ещё раз" : "Я сделал"}</button>
         ${st.notyet ? `<button data-fix-mark="done" data-force="1">Всё равно отметить</button>` : ""}</div>`;
   } else if (c.kind === "scanners") {
-    body = `<div class="recs">${(c.tools || []).map(tool).filter(Boolean).map(t => `<div class="tile"><b>${esc(t.name)}</b><p>${esc(t.simple || t.description || "")}</p><div class="row">${simpleTileButtons(t)}</div></div>`).join("")}</div>
+    body = `<div class="recs">${(c.tools || []).map(tool).filter(Boolean).map(t => `<div class="tile"><b>${esc(t.name)}</b><p>${esc(t.simple || t.description || "")}</p>${howHtml(t)}<div class="row">${simpleTileButtons(t)}</div></div>`).join("")}</div>
       <div class="row-tools">${c.link ? ultraAct(c.link) : ""}<button class="primary" data-fix-mark="done">Готово — всё проверил</button></div>`;
   }
   const res = st.msg ? `<div class="note ${st.status === "error" ? "bad" : st.warn ? "warn" : "info"}">${st.status === "done" ? "✓ " : ""}${esc(st.msg)}</div>` : "";

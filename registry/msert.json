@@ -4,6 +4,7 @@
   "section": "downloadable",
   "category": "Разовый сканер · Microsoft",
   "description": "Разовый сканер от Microsoft на свежих базах Defender. Ничего не устанавливает и через 10 дней устаревает, поэтому скачивай его перед проверкой. Около 230 МБ.",
+  "how": "Сравнивает файлы и память с теми же базами, что у Defender. Базы встроены в саму программу.",
   "simple": "Разовая проверка от Microsoft. Действует 10 дней после скачивания.",
   "homepage": "https://learn.microsoft.com/defender-endpoint/safety-scanner-download",
   "source": {

@@ -5,6 +5,7 @@
   "simple": "Встроенный антивирус Windows. Всегда под рукой.",
   "category": "Антивирус",
   "description": "Встроенный антивирус Windows. Проверка файлов и папок без удаления (только отчёт), быстрая проверка системы и обновление баз. Офлайн-проверка перезагружает компьютер и проверяет диск до запуска Windows — против руткитов.",
+  "how": "Сравнивает содержимое файла с базами Microsoft: ищет в нём известные вирусы и похожий на них код.",
   "homepage": "https://learn.microsoft.com/defender-endpoint/command-line-arguments-microsoft-defender-antivirus",
   "source": {
     "type": "system",
