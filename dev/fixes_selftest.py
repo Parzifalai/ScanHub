@@ -660,7 +660,9 @@ def t_live_view():
         pad = (4 - len(h) % 4) % 4
         a, z = os.path.join(d, "app.asar"), os.path.join(d, "c.zip")
         open(a, "wb").write(struct.pack("<4I", 4, len(h) + pad + 8, len(h) + pad + 4, len(h)) + h + bytes(pad) + body)
-        appcode.pack(a, z)
+        kept = []
+        appcode.pack(a, z, kept=kept)
+        check("код программы: о пропущенных ключах говорим", kept == [".env"], kept)
         import zipfile
         names = [os.path.basename(x) for x in zipfile.ZipFile(z).namelist()]
         check("код программы: только код, без ключей и картинок", names == ["main.js"], names)

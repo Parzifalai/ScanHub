@@ -2113,6 +2113,7 @@ body.ai-full.in-host .ai-head{padding-right:158px}
 .stg-feed li{display:flex;gap:10px;align-items:baseline;color:var(--muted);min-width:0}
 .stg-feed li:first-child{color:var(--text)}
 .stg-feed code{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.det-note{font-size:13px;color:var(--muted);margin:4px 0}
 .stg-legend{margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:4px 7px;font-size:12px;color:var(--dim)}
 .stg-legend i{width:9px;height:9px;margin-left:8px;display:inline-block;background:rgba(207,224,255,.5)}.stg-legend i:first-child{margin-left:0}
 .stg-legend .l0{width:3px;height:3px}.stg-legend .l1{height:3px}.stg-legend .l2{background:rgba(207,224,255,.4)}.stg-legend .l3{background:#CFE0FF}

@@ -527,7 +527,8 @@ function vtBlock(d, site = "VirusTotal"){
         <td class="${e.c === "malicious" ? "bad" : "warn"}">${esc(e.r || (e.c === "malicious" ? "вредонос" : "подозрительно"))}</td>
         <td class="sub">${ML_NAME.test(e.r) ? "эвристика / ИИ — часто ошибается" : e.c === "suspicious" ? "только подозрение" : ""}</td></tr>`).join("")}</table>`
       : `<div class="okline">✓ Ни один антивирус не считает ${d.part ? "код программы" : "файл"} опасным</div>`}
-      ${d.part ? `<div class="det-note">Отправлен только код самой программы. Готовый браузер Electron, в котором она работает, не проверялся.</div>` : ""}
+      ${d.part ? `<div class="det-note">Отправлен только код самой программы. Сам .exe (готовый браузер Electron) и файлы рядом с ним не отправлялись.</div>` : ""}
+      ${d.kept?.length ? `<div class="det-note">Похожи на ключи и пароли, поэтому не отправлены и не проверены: <span>${esc(d.kept.join(", "))}</span></div>` : ""}
     <details${hits.length ? "" : " open"}><summary>Не нашли ничего: ${clean.length}</summary><div class="chips">${clean.map(e => `<span>${esc(e.e)}</span>`).join("")}</div></details>
     ${skip.length ? `<details><summary>Не проверяли: ${skip.length}</summary><div class="chips">${skip.map(e => `<span>${esc(e.e)} · ${esc(VT_CAT[e.c] || e.c)}</span>`).join("")}</div></details>` : ""}
     ${extA(d.link, "Полный отчёт на " + site)}</div>`;

@@ -28,8 +28,8 @@ def find(exe):
         return None
 
 
-def pack(asar, dst, stopped=lambda: False):
-    """→ сколько файлов вошло. Оглавлению не верим: размеры и места проверяем."""
+def pack(asar, dst, stopped=lambda: False, kept=None):
+    """→ сколько файлов вошло; в kept — что не отправляем, хотя это не картинки: похожее на ключи и не поместившееся. Оглавлению не верим: размеры и места проверяем."""
     with open(asar, "rb") as f:
         size = f.seek(0, 2)
         f.seek(0)
@@ -56,7 +56,11 @@ def pack(asar, dst, stopped=lambda: False):
             for p, at, n in sorted(rows, key=lambda r: ("node_modules/" in r[0], r[0])):      # свой код первым: если не влезет всё, он внутри
                 if stopped():
                     raise InterruptedError
-                if n <= 0 or at < 0 or at + n > size or n > room or p.lower().endswith(SKIP) or private(p):
+                if n <= 0 or at < 0 or at + n > size or p.lower().endswith(SKIP):
+                    continue
+                if n > room or private(p):
+                    if kept is not None:
+                        kept.append(p[:120])
                     continue
                 room -= n
                 f.seek(at)

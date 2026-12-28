@@ -688,19 +688,22 @@ def _code(s, service, target, asar, stopped):
         s.progress("собираю код программы")
         f = os.path.join(d, os.path.splitext(os.path.basename(target))[0][:80] + "-code.zip")
         try:
-            n = appcode.pack(asar, f, stopped)
+            kept = []
+            n = appcode.pack(asar, f, stopped, kept)
         except (ValueError, OSError) as e:
             s.emit(f"  код программы собрать не вышло: {e}")
             return None
         s.emit(f"  Программа на Electron: сам файл — это браузер, её код лежит рядом. Отправляю только код: файлов {n}, {os.path.getsize(f) / 2 ** 20:.1f} МБ вместо "
                f"{os.path.getsize(target) / 2 ** 20:.0f} МБ.")
+        if kept:
+            s.emit(f"  Не отправляю файлы, похожие на ключи и пароли, их никто не проверит: {', '.join(kept[:8])}" + (f" и ещё {len(kept) - 8}" if len(kept) > 8 else ""))
         had = len(s.details)
         v = s.lookup(f)                                    # этот же код могли проверить раньше
         if s.details[-1].get("missing"):
             del s.details[had:]
             s.auto = True
             v = s.upload(f)
-        s.details[-1].update(file=target, name=os.path.basename(target), part="code", part_size=os.path.getsize(f))
+        s.details[-1].update(file=target, name=os.path.basename(target), part="code", part_size=os.path.getsize(f), kept=kept[:8])
         return v
     except InterruptedError as e:
         raise ServiceError("остановлено") from e

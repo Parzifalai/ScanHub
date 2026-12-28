@@ -126,7 +126,9 @@
 читает файл	reads a file
 шифрует данные	encrypts data
 экран и клавиши	screen and keys
-Отправлен только код самой программы. Готовый браузер Electron, в котором она работает, не проверялся.	Only the program's own code was sent. The ready-made Electron browser it runs in was not checked.
+Отправлен только код самой программы. Сам .exe (готовый браузер Electron) и файлы рядом с ним не отправлялись.	Only the program's own code was sent. The .exe itself (a ready-made Electron browser) and the files next to it were not sent.
+Похожи на ключи и пароли, поэтому не отправлены и не проверены:	These look like keys and passwords, so they were not sent and not checked:
+Не отправляю файлы, похожие на ключи и пароли, их никто не проверит:	Not sending files that look like keys and passwords; nobody will check them:
 Загрузить	Upload
 Ни один антивирус не считает	No antivirus considers
 код программы	the program's code
