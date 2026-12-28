@@ -77,13 +77,13 @@ The archive contains the official Python build from python.org (signed by the Py
 
 Optional:
 - **7-Zip**: needed only for Emsisoft Emergency Kit.
-- **Free API keys** for VirusTotal, Filescan, MetaDefender, Hybrid Analysis (⚙ Settings) for online lookups against dozens of antivirus engines. Everything else works without keys.
+- **Free API keys** for VirusTotal, Filescan, MetaDefender, Hybrid Analysis, MalwareBazaar (⚙ Settings) for online lookups against dozens of antivirus engines. Everything else works without keys.
 
 ## What goes to the internet
 
 | What | Where | When |
 |---|---|---|
-| The hash (fingerprint) of the file being checked, not the file itself | VirusTotal, Filescan, MetaDefender, Hybrid Analysis, CIRCL | when you scan a file and on the “what is this?” button on the home screen (VirusTotal and CIRCL only); the first four only if you entered a key |
+| The hash (fingerprint) of the file being checked, not the file itself | VirusTotal, Filescan, MetaDefender, Hybrid Analysis, MalwareBazaar, CIRCL | when you scan a file and on the “what is this?” button on the home screen (VirusTotal and CIRCL only); the first five only if you entered a key |
 | The file itself | VirusTotal or Filescan | only with the separate “Upload the file for analysis” button, with a warning |
 | Names and versions of npm/pip packages | OSV.dev (Google) | only in the “npm and pip packages” check |
 | A found API key (to check whether it is still active) | the service that key belongs to | only in the TruffleHog “Only active keys” mode |

@@ -14,6 +14,7 @@ import time
 from xml.sax.saxutils import escape
 
 import live
+import needs
 import polygon
 import polygon_judge as judge
 import quiet
@@ -446,6 +447,12 @@ def job(target, emit, stopped, details, long=False, volume=None):
         name, case = os.path.basename(target), judge.Case()
         live.stage("passport")
         judge.passport(case, target, name, emit)
+        lost = needs.missing(target) if name.lower().endswith((".exe", ".scr", ".com")) else []
+        if lost:                                           # без библиотеки Windows не начнёт запуск: открывать Sandbox на две минуты незачем
+            emit(needs.explain(lost))
+            emit("Поэтому Sandbox не открываю. Верни файл, лучше всего переустановкой программы, и проверь ещё раз.")
+            details.append({"file": target, "name": name, "level": "unknown", "acts": [], "net": [], "facts": {}, "lost": lost})
+            return 5, ["unknown", "Не запустится: нет " + lost[0]], []
         weigh = {}
         alone = bool(UNINSTALL.match(name))
         app = None if alone else app_folder(target, weigh)

@@ -1010,6 +1010,71 @@ def t_no_link():
     check("удалятор узнаём только по точному имени", sandbox.UNINSTALL.match("unins000.exe") and not sandbox.UNINSTALL.match("unins.exe") and not sandbox.UNINSTALL.match("game_unins000.exe"))
 
 
+def t_new_scanners():
+    """MalwareBazaar, Detect It Easy и поиск недостающих библиотек."""
+    import dieinfo
+    import needs
+    import polygon
+    import sandbox
+    import services
+    d = tempfile.mkdtemp()
+    real, seen = services._request, {}
+    try:
+        f = os.path.join(d, "a.exe")
+        open(f, "wb").write(b"MZ-test")
+        import hashlib
+        sha = hashlib.sha256(b"MZ-test").hexdigest()
+
+        def go(code, body):
+            det = []
+            services._request = lambda url, h, data, m, tm: (seen.update(h=h, d=data, m=m), (code, body))[1]
+            return services.run("bazaar", "lookup", "KEY", f, lambda s: None, lambda: False, details=det), det
+        r, det = go(200, {"query_status": "ok", "data": [{"sha256_hash": sha, "signature": "Lumma", "tags": ["exe"], "first_seen": "2026-01-02 03:04"}]})
+        check("bazaar: файл из базы — угроза с именем", r[1][0] == "threat" and det[0]["family"] == "Lumma", (r, det))
+        check("bazaar: уходит только отпечаток, ключ в заголовке", seen["d"] == f"query=get_info&hash={sha}".encode() and seen["h"]["Auth-Key"] == "KEY" and seen["m"] == "POST", seen)
+        r, det = go(200, {"query_status": "hash_not_found"})
+        check("bazaar: нет в базе — не «чисто»", r[1][0] == "unknown" and det[0]["missing"], r)
+        check("bazaar: чужая запись не принимается", go(200, {"query_status": "ok", "data": [{"sha256_hash": "0" * 64}]})[0][1][0] == "error")
+        check("bazaar: неверный ключ — ошибка", go(403, {"query_status": "unknown_auth_key"})[0][1][0] == "error")
+        check("bazaar: мусор вместо ответа не роняет", go(200, [1])[0][1][0] == "error" and go(200, {"query_status": "ok", "data": [7]})[0][1][0] == "error")
+    finally:
+        services._request = real
+        shutil.rmtree(d, ignore_errors=True)
+    v = lambda *a: json.dumps({"detects": [{"filetype": "PE32", "values": [{"type": t, "name": n, "version": x} for t, n, x in a]}]})
+    r = dieinfo.read(v(("linker", "Microsoft Linker", "14"), ("Packer", "UPX", "4.2"), ("compiler", "Visual C++", "19")))
+    check("die: упаковщик виден, компоновщик при компиляторе лишний", dieinfo.label(r) == "Файл сжат упаковщиком: UPX" and [x["name"] for x in r["made"]] == ["Visual C++"], r)
+    check("die: установщик", dieinfo.label(dieinfo.read(v(("installer", "Inno Setup", "6")))) == "Упаковщика нет, это установщик: Inno Setup")
+    check("die: мусор не роняет", all(dieinfo.read(x) is None for x in ("", "{", "[]", '{"detects": 5}', '{"a": 1}')) and dieinfo.label(dieinfo.read('{"detects": []}')) == "Не узнал, чем собран файл")
+    names, bits = needs.imports(os.path.join(os.environ["SystemRoot"], "System32", "whoami.exe"))
+    check("библиотеки: читаем список у программы Windows", bits == 64 and any(n.lower() == "kernel32.dll" or n.lower().startswith("api-ms-") for n in names), names)
+    sysd = os.path.join(os.environ["SystemRoot"], "System32")
+    wrong = {n: needs.missing(os.path.join(sysd, n)) for n in ("whoami.exe", "notepad.exe", "cmd.exe", "curl.exe", "mspaint.exe", "msiexec.exe") if os.path.isfile(os.path.join(sysd, n))}
+    check("библиотеки: у программ Windows всё на месте", not any(wrong.values()), wrong)
+    d = tempfile.mkdtemp()
+    try:
+        src = open(os.path.join(sysd, "whoami.exe"), "rb").read()
+        bad = os.path.join(d, "b.exe")
+        one = next(n for n in names if not needs.ELSEWHERE.match(n))
+        fake = ("zq" + one[2:]).encode()
+        open(bad, "wb").write(src.replace(one.encode(), fake))
+        lost = needs.missing(bad)
+        check("библиотеки: пропажу видно", lost == [fake.decode()], lost)
+        det = []
+        keep = sandbox.why_not
+        sandbox.why_not = lambda: ""
+        try:
+            r = sandbox.job(bad, lambda s: None, lambda: False, det)
+        finally:
+            sandbox.why_not = keep
+        check("Sandbox: без библиотеки не открывается и говорит, какой нет", r[0] == 5 and lost[0] in r[1][1] and det[0]["lost"] == lost, r)
+        open(os.path.join(d, fake.decode()), "wb").write(b"x")
+        check("библиотеки: нашлась рядом — претензий нет", needs.missing(bad) == [])
+        open(bad, "wb").write(src[:300])
+        check("библиотеки: обрезанный файл не роняет", needs.missing(bad) == [] and needs.missing(d) == [])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def t_volume():
     """Громкость Sandbox: пределы, сохранение и возврат прежней."""
     import sandbox

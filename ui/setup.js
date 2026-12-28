@@ -9,6 +9,7 @@ const SETUP_KEYS = [
   ["metadefender_key", "MetaDefender", "metadefender", "Ещё 20+ антивирусов, частично других, чем в VirusTotal."],
   ["filescan_key", "Filescan", "filescan", "Песочница OPSWAT: как файл ведёт себя при запуске."],
   ["hybrid_key", "Hybrid Analysis", "hybrid", "Песочница CrowdStrike: что файл делал в системе."],
+  ["bazaar_key", "MalwareBazaar", "bazaar", "База настоящих вирусов: есть ли среди них такой же файл."],
 ];
 
 async function setupCheck(){

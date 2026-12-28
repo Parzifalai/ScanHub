@@ -23,6 +23,7 @@ import urllib.request
 import zipfile
 
 import live
+import needs
 import polygon_box as box
 import polygon_judge as judge
 from polygon_worker import STUB
@@ -604,6 +605,11 @@ def _analyze(path, emit, stopped, deep, progress):
             emit(f"Программа {how} ({rep.get('sec', 0):.0f} с, обращений к Windows: {rep.get('calls', 0)}).")
             if rep.get("error"):
                 emit("  причина: " + rep["error"])
+            elif c == "none" and kind == "exe" and needs.missing(p):
+                lost = needs.missing(p)
+                case.lost = lost if not depth else getattr(case, "lost", None)
+                emit("  " + needs.explain(lost))
+                cov.why[-1] = f"{name}: не хватает библиотеки {lost[0]}"
             elif c == "none":
                 emit("  код: " + " ".join(x for x in (f"{int(rep.get('exit') or 0):#x}", rep.get("reason", ""), rep.get("detail", "")) if x))
         if todo and not stopped():
@@ -616,7 +622,10 @@ def _analyze(path, emit, stopped, deep, progress):
             emit("\nВнутри оказалось больше программ, чем Mirage проверяет за раз. Остальные не проверены.")
     if stopped():
         return 4, ["unknown", "Остановлено"], None
-    return judge.conclude(case, cov, emit, time.time() - t0)
+    code, v, d = judge.conclude(case, cov, emit, time.time() - t0)
+    if getattr(case, "lost", None) and v[0] == "unknown":
+        v, d["lost"] = ["unknown", "Не запустится: нет " + case.lost[0]], case.lost
+    return code, v, d
 
 
 def electron(case, path, signed, kids, emit, stopped, cov):

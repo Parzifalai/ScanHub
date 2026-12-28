@@ -43,7 +43,7 @@ const STEPS = {
   atomscan: [["rules", "Освежить правила"], ["look", "Разобрать файл и дать оценку"]],
   polygon: [["passport", "Осмотреть файл"], ["unpack", "Достать содержимое"], ["code", "Прочитать код программы"], ["run", "Запустить на поддельном компьютере"], ["judge", "Разобрать поступки"]],
   sandbox: [["passport", "Осмотреть файл"], ["open", "Открыть чистую Windows"], ["prepare", "Разложить приманки"], ["run", "Запустить и следить"], ["judge", "Сравнить до и после"]],
-  circl: CLOUD, hybrid: CLOUD,
+  circl: CLOUD, hybrid: CLOUD, bazaar: CLOUD, die: [["look", "Узнать, из чего собран файл"]],
 };
 function stepsOf(j){
   const been = j.live?.been || [], all = STEPS[j.tool] || (["virustotal", "metadefender", "filescan"].includes(j.tool) ? [...CLOUD, ...SEND] : []);
@@ -77,6 +77,7 @@ const LOOK = {
   defender: "Сверяю файл с базами Microsoft", signature: "Проверяю, кто выпустил файл и не меняли ли его после этого",
   yara: "Примеряю к файлу приметы известных вирусов", clamav: "Сверяю файл с базами вирусов. ClamAV разбирает его целиком, поэтому долго",
   atomscan: "Разбираю устройство файла: ИИ решает, похож ли он на вирус",
+  die: "Разбираю файл по слоям: чем собран и не спрятан ли код",
 };
 function nowText(j){
   if (j.status !== "running") return "";
@@ -267,6 +268,42 @@ Scenes.circl = (g, W, H, t, S) => {
   }
   const y1 = 104 + (H - 150) / 3; glow(g, cx, y1 + (H - 150) / 6, 130, S.k ? (known ? "ok" : "mute") : "ice", .16);
   g.fillStyle = rgba("10,17,36", .86); g.fillRect(cx - 170, H - 44, 340, 30); barcode(g, sha, cx - 160, H - 39, 320, 20, .95, S.k && known ? "ok" : "ice", S.l.stage === "hash" ? S.l.pct || .05 : 1);
+};
+
+// ---------- Detect It Easy: файл расходится на слои, у каждого после проверки своя подпись. Слои — настоящие куски файла
+Scenes.die = (g, W, H, t, S) => {
+  const d = (S.j.details || [])[0], tag = d ? [...(d.hide || []).map(x => [x, "warn"]), ...(d.box || []).map(x => [x, "ice"]), ...(d.made || []).map(x => [x, "steel"])].slice(0, 5) : [];
+  const n = 5, s = Math.min(8.5, W * .5 / 48), w = 40 * s, h = 8 * s, cx = S.k && tag.length ? lerp(W / 2, W * .36, smooth(S.k)) : W / 2, open = S.k ? 1 : .55 + Math.sin(t * .9) * .25, gap = Math.min(62, (H - 210) / 5) * open, top = H / 2 + 36 - gap * 2;
+  const scan = (t * .8) % n;
+  for (let i = n - 1; i >= 0; i--) {                       // снизу вверх: верхний слой закрывает нижние
+    const y = top + i * gap, hot = S.k ? 0 : Math.max(0, 1 - Math.abs(scan - i) * 1.6), own = tag[i], c = S.k ? (own ? own[1] : "steel") : "ice";
+    g.save(); g.transform(1, 0, -.72, .5, cx - w / 2 + h * .36, y - h * .25);
+    g.fillStyle = rgba("12,21,50", .94); g.strokeStyle = rgba(c, .35 + hot * .6 + (S.k && own ? .3 : 0)); g.lineWidth = 1.2; g.beginPath(); g.roundRect(-6, -6, w + 12, h + 12, 7); g.fill(); g.stroke();
+    sheet(g, {P: S.P.slice(i * 4 * PCOLS)}, 0, 0, s, () => ({a: .75 + hot * 1.3 + (S.k && own ? .5 : 0), col: c === "steel" ? "ice" : c}), 40, 8);
+    g.restore();
+    if (S.k && own) {
+      const a = clamp01(S.k * 2 - i * .2), x = cx + w / 2 + 4, tx = Math.max(x + 34, W * .66);
+      line(g, [[x, y], [lerp(x, tx - 10, a), y]], own[1], .7 * a, 1.2);
+      text(g, own[0].name.slice(0, 34), tx, y - (own[0].version ? 7 : 0), a, 14, "ice", "left", 600);
+      if (own[0].version) text(g, own[0].version.slice(0, 34), tx, y + 10, a * .7, 12.5);
+    }
+  }
+};
+
+// ---------- MalwareBazaar: стена картотеки вирусов. Луч сверяет отпечаток файла с карточками; совпавшая загорается
+Scenes.bazaar = (g, W, H, t, S) => {
+  const hit = (S.j.details || []).find(d => d.verdict === "threat"), sha = S.l.sha || (S.j.details || [])[0]?.sha, cw = 92, ch = 54, cols = Math.ceil(W / cw) + 1, rows = Math.max(3, Math.floor((H - 176) / ch)), off = S.sum("wall", 16 * (1 - S.k)), y0 = 92;
+  const beam = (t * .32) % 1 * W, mid = [W / 2, y0 + rows * ch / 2];
+  for (let r = 0; r < rows; r++) for (let q = -1; q < cols; q++) {
+    const dir = r % 2 ? -1 : 1, o = ((off * dir) % cw + cw) % cw, id = q - Math.floor(off * dir / cw) + r * 131, x = q * cw + o, y = y0 + r * ch, near = S.k ? 0 : Math.max(0, 1 - Math.abs(x + cw / 2 - beam) / 80), dim = 1 - S.k * (hit ? .72 : .5);
+    g.fillStyle = rgba("16,27,62", .9 * dim); g.strokeStyle = rgba(near > .3 ? "ice" : "steel", (.16 + near * .6) * dim); g.lineWidth = 1; g.beginPath(); g.roundRect(x + 4, y + 4, cw - 8, ch - 8, 5); g.fill(); g.stroke();
+    for (let k = 0; k < 24; k++) { const v = rnd(id * 31 + k); g.fillStyle = rgba("ice", (.12 + v * .22 + near * .5) * dim); g.fillRect(x + 12 + k * (cw - 24) / 24, y + 14, 1 + v * 1.6, ch - 28) }
+  }
+  if (!S.k && S.l.stage !== "hash") { const l = g.createLinearGradient(beam - 70, 0, beam + 6, 0); l.addColorStop(0, rgba("ice", 0)); l.addColorStop(1, rgba("ice", .16)); g.fillStyle = l; g.fillRect(beam - 70, y0, 76, rows * ch) }
+  const c = hit ? "bad" : S.k ? "steel" : "ice", w = hit ? lerp(250, 320, S.k) : 250, h = hit ? lerp(66, 108, S.k) : 66;      // карточка нашего файла
+  glow(g, mid[0], mid[1], 190, c, .2); g.fillStyle = rgba("9,15,36", .97); g.strokeStyle = rgba(c, .95); g.lineWidth = 1.6; g.beginPath(); g.roundRect(mid[0] - w / 2, mid[1] - h / 2, w, h, 8); g.fill(); g.stroke();
+  barcode(g, sha, mid[0] - w / 2 + 16, mid[1] - h / 2 + 14, w - 32, 38, 1, c, S.l.stage === "hash" ? S.l.pct || .05 : 1);
+  if (hit && S.k > .4) text(g, (hit.family || tr("Есть в базе вирусов")).slice(0, 36), mid[0], mid[1] + h / 2 - 24, (S.k - .4) / .6, 17, "ice", "center", 600);
 };
 
 // ---------- Hybrid Analysis: кольцо капсул-песочниц, луч проверяет, был ли этот файл в одной из них

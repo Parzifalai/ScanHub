@@ -35,6 +35,9 @@ The text of the newest version's section goes into the GitHub release descriptio
 - Volume control in the Sandbox live window: it changes only the sound of Sandbox (30% by default) and is remembered.
 - Large games get into Sandbox faster: only programs and small files are copied, the rest is read from the disk. You can see how much is copied. Game uninstallers no longer need the whole folder.
 - If an online service does not answer, ScanHub tries three more times and honestly says “no connection” instead of “not in the database”. If a service checked the file but gave no verdict, you see that too.
+- **New scanner: Detect It Easy.** Shows what a file is built with and whether a packer or protector hides its code.
+- **New online service: MalwareBazaar.** Looks for the file among real viruses by its fingerprint. Needs a free key, personal use only.
+- If a program is missing a library, Mirage and Sandbox say right away which one. Before, Sandbox spent a couple of minutes on this.
 - Sandbox now has the shared Microsoft libraries (Visual C++, DirectX), and Unreal games go in with their whole folder. If a program only shows an error, the result says “Did not start” instead of “Saw nothing bad”.
 - The Sandbox live window is redrawn: you can see the clean Windows start, the bait appear and your file open inside.
 - Changing the language during a check no longer removes it from the screen. An earlier check can be opened in full from the recent ones.

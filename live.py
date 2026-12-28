@@ -68,7 +68,8 @@ def portrait(path):
 
 # пока своих замеров нет: секунды на запуск и секунды на мегабайт
 FIRST = {"defender": (2, 0.01), "signature": (8, 0.02), "yara": (6, 0.03), "circl": (6, 0.03), "hybrid": (6, 0.03), "clamav": (25, 0.5),
-         "atomscan": (8, 0.05), "polygon": (15, 0.25), "sandbox": (100, 0.05), "virustotal": (8, 0.03), "filescan": (8, 0.03), "metadefender": (8, 0.03)}
+         "atomscan": (8, 0.05), "polygon": (15, 0.25), "sandbox": (100, 0.05), "virustotal": (8, 0.03), "filescan": (8, 0.03), "metadefender": (8, 0.03),
+         "bazaar": (5, 0.03), "die": (2, 0.05)}
 MB = 1 << 20
 
 

@@ -1756,7 +1756,7 @@ class DeepScan:
         files = sorted(self.suspects)[:6]
         verdicts = []
         for key, name in (("virustotal_key", "virustotal"), ("filescan_key", "filescan"), ("metadefender_key", "metadefender"),
-                          ("hybrid_key", "hybrid")):
+                          ("hybrid_key", "hybrid"), ("bazaar_key", "bazaar")):
             if not cfg.get(key):
                 continue
             svc = services.SERVICES[name](cfg[key], self.emit, self.stopped)
@@ -1774,7 +1774,7 @@ class DeepScan:
                     if not any(x["path"] == f for x in s["files"]):     # чтобы файл можно было сразу убрать в карантин
                         s["files"].append({"path": f, "name": f"{name}: {services.LABELS[v].lower()}", "engine": name})
         if not verdicts:
-            if not any(cfg.get(k) for k in ("virustotal_key", "filescan_key", "metadefender_key", "hybrid_key")):
+            if not any(cfg.get(k) for k in ("virustotal_key", "filescan_key", "metadefender_key", "hybrid_key", "bazaar_key")):
                 return self.fail(s, "нет API-ключей", f"подозрительных файлов: {len(files)}, но онлайн-сверка не выполнена — не заданы ключи "
                                  "VirusTotal и Filescan", {"settings": True})
             return self.fail(s, "сервисы не ответили", "VirusTotal и Filescan не ответили (нет интернета или исчерпан лимит запросов)")

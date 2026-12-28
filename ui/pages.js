@@ -332,7 +332,7 @@ function renderTodo(){
 // сканеры, которые не смогли участвовать в «Проверить файл/папку», — чтобы пользователь видел, что проверка неполная
 function excludedOf(tools){
   // дополнительные онлайн-сервисы (optional) без ключа — не «неполная проверка», а просто не подключены
-  return TOOLS.filter(t => t.id !== "sandbox" && t.modes.some(m => m.multi) && !tools.includes(t) && !canScan(t) && !(t.optional && isService(t) && !t.ready)).map(t => ({
+  return TOOLS.filter(t => t.id !== "sandbox" && t.modes.some(m => m.multi) && !tools.includes(t) && !canScan(t) && !(t.optional && !t.ready)).map(t => ({
     name: t.name,
     reason: (t.data_missing ? (t.needs_data?.label || "нет баз") : isService(t) ? "нет API-ключа" : status(t)[1]) + " — в проверке не участвовал",
     fix: t.data_missing && t.needs_data ? {run: [t.id, t.needs_data.mode]} : isService(t) ? {settings: true} : t.missing ? null : {install: t.id}}));
@@ -389,6 +389,10 @@ function adviceOf(rows, b){
   const strong = [], medium = [], weak = [];
   const def = by("defender"), clam = by("clamav"), vt = by("virustotal"), fs = by("filescan"), atom = by("atomscan"), yara = by("yara"), md = by("metadefender"), ha = by("hybrid"), circl = by("circl");
   if (def?.verdict?.[0] === "threat") strong.push("Microsoft Defender нашёл угрозу");
+  for (const d of by("bazaar")?.details || []) if (d.verdict === "threat") {
+    const txt = `${d.name}: такой же файл есть в базе вирусов MalwareBazaar${d.family ? ` под именем ${d.family}` : ""}`, sg = signer(d.file);
+    sg ? medium.push(`${txt} — но файл подписан «${sg}»`) : strong.push(txt);
+  }
   if (clam?.verdict?.[0] === "threat") strong.push("ClamAV нашёл угрозу, и перепроверка её подтвердила");
   // давно известный честный файл: есть в NSRL, в белом списке Hybrid Analysis или годами на VirusTotal с хорошей репутацией
   const known = (circl?.details || []).filter(d => d.known && !d.malicious);
@@ -560,6 +564,16 @@ function detailsHtml(r){
         ${d.runs?.length ? `<div class="sub">Общая оценка здесь худшая за все запуски, даже очень старые:</div>${d.runs.map(x => `<div class="sub">${esc(x.year)}, ${esc(x.os)}: ${{threat: "увидел угрозу", suspicious: "насторожился"}[x.v] || "угрозы не увидел"}${x.score != null ? ` (${x.score}/100)` : ""}</div>`).join("")}` : ""}
         ${d.av ? `<div class="sub">антивирусы сервиса: тревог ${d.av.hits} из ${d.av.total}</div>` : ""}
         ${extA(d.link, "Отчёт на Hybrid Analysis")}</div>`).join("");
+  if (r.tool === "bazaar" && D.length)
+    return D.map(d => `<div class="det-file"><div class="det-h"><b>${esc(d.name)}</b><span class="pill ${d.missing ? "" : "bad"}">${d.missing ? "нет среди вирусов" : "есть среди вирусов"}</span></div>
+        ${d.missing ? `<div class="sub">Среди собранных вирусов такого файла нет. Это не значит, что он безопасен: новых вирусов в базе может ещё не быть.</div>` : ""}
+        ${d.family ? `<div class="sub">Имя вируса: <span data-noi18n>${esc(d.family)}</span></div>` : ""}${d.tags?.length ? `<div class="sub">Метки: <span data-noi18n>${esc(d.tags.join(", "))}</span></div>` : ""}
+        ${d.first_seen ? `<div class="sub">Впервые прислали: ${esc(d.first_seen)}</div>` : ""}${d.link ? extA(d.link, "Запись в MalwareBazaar") : ""}</div>`).join("");
+  if (r.tool === "die" && D.length) { const li = (t, L) => L?.length ? `<dt>${t}</dt><dd data-noi18n>${L.map(x => esc(`${x.name} ${x.version}`.trim())).join("<br>")}</dd>` : "";
+    return `<p class="det-lead">${D.some(d => d.hide?.length) ? "Упаковщик или защита прячут код файла от чужих глаз. Так делают и вирусы, и обычные игры, поэтому само по себе это не угроза." : "Код файла не спрятан, сканеры видят его как есть. Это не говорит, опасен он или нет."}</p>` +
+      D.map(d => `<div class="det-file"><div class="det-h"><b>${esc(d.name)}</b><span class="pill ${d.hide?.length ? "warn" : ""}">${d.hide?.length ? "код скрыт" : "код открыт"}</span></div><dl class="hf-facts">${li("Скрывает код", d.hide)}${li("Вид файла", d.box)}${li("Собран с помощью", d.made)}</dl></div>`).join("") }
+  if ((r.tool === "sandbox" || r.tool === "polygon") && D[0]?.lost) return `<p class="det-lead">Рядом с программой не хватает библиотек: <b data-noi18n>${esc(D[0].lost.join(", "))}</b>. Без них она не запустится ни здесь, ни на твоём компьютере. Обычно файл пропал из папки или его убрал антивирус.</p>
+      <p class="det-lead">Переустанови программу или проверь её целостность там, откуда ставил. Не скачивай отдельные .dll с сайтов: под ними часто прячут вирусы.</p>`;
   if (r.tool === "filescan" && D.length)
     return `<p class="det-lead">На установщиках и старых библиотеках он часто осторожничает.</p>` +
       D.map(d => `<div class="det-file"><div class="det-h"><b>${esc(d.name)}</b><span class="pill ${{threat: "bad", suspicious: "warn", clean: "ok"}[d.verdict] || ""}">${esc(FS_RAW[d.raw] || d.raw || (d.missing ? "нет в базе" : d.verdict))}</span></div>
@@ -667,6 +681,8 @@ function renderSimpleResult(){
     r.tool === "circl" ? ((r.details || []).some(d => d.malicious) ? "файл есть в базе известных, там стоит отметка «вредоносный» — одна она ничего не доказывает" :
       (r.details || []).some(d => d.known) ? ((r.details || []).length > 1 ? `известных оригинальных файлов: ${r.details.filter(d => d.known).length} из ${r.details.length}` : "известный оригинальный файл, не подменён")
       : r.verdict?.[0] === "error" ? "не смог проверить" : "нет в базе известных файлов — это нормально для новых версий и небольших программ") :
+    r.tool === "bazaar" && r.verdict?.[0] === "threat" ? "такой же файл есть в базе вирусов" + ((r.details || []).find(d => d.family) ? `: ${r.details.find(d => d.family).family}` : "") :
+    r.tool === "bazaar" && r.verdict?.[0] === "unknown" ? "среди известных вирусов такого файла нет" :
     (r.tool === "signature" || r.tool === "polygon" || r.tool === "sandbox") && r.verdict?.[0] === "clean" ? r.verdict[1] :
     r.tool === "sandbox" && (r.details || [])[0]?.facts?.stuck ? `не запустился, показал ошибку «${r.details[0].facts.stuck}»` :
     (r.tool === "polygon" || r.tool === "sandbox") && polyWhy(r) ? polyWhy(r) :
@@ -678,7 +694,7 @@ function renderSimpleResult(){
     r.verdict?.[0] === "error" && r.verdict[1] ? "не смог проверить: " + r.verdict[1].replace(/^[А-ЯЁ](?=[а-яё ])/, c => c.toLowerCase()) :
     r.verdict?.[0] === "unknown" && tool(r.tool) && !isService(tool(r.tool)) ? (r.verdict[1] || "").replace(/^./, c => c.toLowerCase()) + (r.tool === "signature" && /^Без подписи/.test(r.verdict[1] || "") ? " — у небольших программ это нормально" : "") : ({clean: "всё чисто", threat: "нашёл угрозу", suspicious: "подозревает", unknown: "файла нет в базе — это нормально для редких файлов",
     error: "не смог проверить", launched: "открыт"}[r.verdict?.[0]] || r.verdict?.[1]);
-  const blank = r => r.status !== "running" && r.verdict?.[0] === "unknown" && r.tool !== "polygon" && r.tool !== "sandbox" && r.verdict[1] !== "Вывода нет" && (r.tool !== "signature");
+  const blank = r => r.status !== "running" && r.verdict?.[0] === "unknown" && r.tool !== "polygon" && r.tool !== "sandbox" && r.tool !== "die" && r.tool !== "bazaar" && r.verdict[1] !== "Вывода нет" && (r.tool !== "signature");
   const probs = running ? [] : rows.filter(r => r.verdict?.[0] === "error").map(r => ({step: r.tool_name, text: `не смог проверить: ${r.verdict?.[1] || "ошибка"}` + (r.code != null ? ` (код ${r.code})` : ""),
     fix: tool(r.tool)?.needs_data ? {run: [r.tool, tool(r.tool).needs_data.mode]} : null}))
     .concat((b.excluded || []).map(t => ({step: t.name, text: t.reason, fix: t.fix})));

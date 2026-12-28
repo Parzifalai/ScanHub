@@ -51,7 +51,7 @@ def _block(obj):
 def _secrets_only(text):
     """Ключи сервисов и пароли скрыты всегда, даже в «полном» тексте."""
     cfg = _cfg()
-    for k in ("virustotal_key", "filescan_key", "metadefender_key", "hybrid_key", "gemini_key", "deepseek_key", "github_token",
+    for k in ("virustotal_key", "filescan_key", "metadefender_key", "hybrid_key", "bazaar_key", "gemini_key", "deepseek_key", "github_token",
               "anthropic_key", "openai_key", "openrouter_key"):
         v = cfg.get(k)
         if v and len(v) >= 8:

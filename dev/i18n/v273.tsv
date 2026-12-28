@@ -65,3 +65,69 @@ Sandbox уже открыт. Windows держит только один: зак�
 сервис так и не ответил:	the service never answered:
 файл не прочитать	the file cannot be read
 файл проверил, но вывода не дал: ни опасным, ни безопасным не назвал	checked the file but gave no verdict: called it neither dangerous nor safe
+API-ключ MalwareBazaar	MalwareBazaar API key
+MalwareBazaar ответил непонятно	MalwareBazaar gave an unclear answer
+MalwareBazaar: на сегодня запросы закончились	MalwareBazaar: no requests left for today
+База вирусов проекта abuse.ch. Если файл в ней есть, это весомая улика, и часто известно имя вируса. Если его там нет, это ещё не значит, что он безопасен. Отправляется только отпечаток (хэш), сам файл остаётся у тебя. Нужен бесплатный ключ, пользоваться можно только некоммерчески.	A virus database by the abuse.ch project. If the file is in it, that is strong evidence, and the virus name is often known. If it is not there, that does not mean the file is safe. Only the fingerprint (hash) is sent, the file stays with you. Needs a free key, non-commercial use only.
+База настоящих вирусов: есть ли среди них такой же файл.	A database of real viruses: is the same file among them.
+Без них она не запустится ни здесь, ни на твоём компьютере. Обычно файл пропал из папки или его убрал антивирус.	Without them it will not start here or on your computer. Usually the file went missing from the folder or an antivirus removed it.
+Бесплатно для личного использования:	Free for personal use:
+В папке нет программ, скриптов или архивов.	There are no programs, scripts or archives in the folder.
+Вид файла	File type
+Впервые прислали:	First submitted:
+Есть в базе вирусов	In the virus database
+Запись в MalwareBazaar	MalwareBazaar entry
+Из чего собран файл · horsicq	What the file is built with · horsicq
+Имя вируса:	Virus name:
+Ищет файл среди настоящих вирусов, которые собрали исследователи.	Looks for the file among real viruses collected by researchers.
+Код файла не спрятан, сканеры видят его как есть. Это не говорит, опасен он или нет.	The file's code is not hidden, scanners see it as it is. This does not tell whether it is dangerous.
+Метки:	Tags:
+Не запустится: нет	Will not start: missing
+Не узнал, чем собран файл	Could not tell what the file is built with
+Онлайн · база настоящих вирусов abuse.ch	Online · abuse.ch database of real viruses
+Переустанови программу или проверь её целостность там, откуда ставил. Не скачивай отдельные .dll с сайтов: под ними часто прячут вирусы.	Reinstall the program or verify its files where you got it. Do not download single .dll files from websites: viruses often hide behind them.
+Показывает, чем собран файл и не спрятан ли его код.	Shows what the file is built with and whether its code is hidden.
+Посмотреть, из чего собран	See what it is built with
+Поэтому Sandbox не открываю. Верни файл, лучше всего переустановкой программы, и проверь ещё раз.	So Sandbox is not opened. Bring the file back, preferably by reinstalling the program, and check again.
+Разбираю файл по слоям: чем собран и не спрятан ли код	Taking the file apart layer by layer: what it is built with and whether the code is hidden
+Рядом с программой не хватает библиотек:	Libraries missing next to the program:
+Скрывает код	Hides the code
+Снимает отпечаток файла и спрашивает, присылал ли кто-нибудь такой же файл как вирус. Сам файл никуда не уходит.	Takes the file's fingerprint and asks whether anyone has submitted the same file as a virus. The file itself is not sent anywhere.
+Со скрытым кодом:	With hidden code:
+Собран с помощью	Built with
+Сравнивает файл с приметами тысяч компиляторов, установщиков, упаковщиков и защит. Файл не запускает.	Compares the file with signs of thousands of compilers, installers, packers and protectors. Does not run the file.
+Среди собранных вирусов такого файла нет. Это не значит, что он безопасен: новых вирусов в базе может ещё не быть.	This file is not among the collected viruses. That does not mean it is safe: new viruses may not be in the database yet.
+Узнать, из чего собран файл	Find out what the file is built with
+Узнаёт, в чём сделана программа и сжата ли она упаковщиком или закрыта защитой. Вирусы сам не ищет: упаковщики есть и у обычных игр. Зато помогает понять, почему другие сканеры насторожились. Работает на твоём ПК, файл никуда не отправляет.	Tells what the program was made with and whether it is packed or protected. Does not look for viruses itself: ordinary games use packers too. But it helps explain why other scanners got wary. Runs on your PC and does not send the file anywhere.
+Упаковщик или защита прячут код файла от чужих глаз. Так делают и вирусы, и обычные игры, поэтому само по себе это не угроза.	A packer or protector hides the file's code from others. Both viruses and ordinary games do this, so on its own it is not a threat.
+Упаковщика нет, собран в	No packer, built with
+Упаковщика нет, это	No packer, this is an
+Файл разобрать не вышло	The file could not be analyzed
+Файлов много, смотрю	Many files, looking at
+вход на abuse.ch	sign in at abuse.ch
+главных, ещё	main ones, another
+есть среди вирусов	among the viruses
+закрыт защитой	is protected
+зашифрован	is encrypted
+имя вируса:	virus name:
+ключ называется Auth-Key.	the key is called Auth-Key.
+код открыт	code is open
+код скрыт	code is hidden
+не хватает библиотеки	missing library
+неверный ключ MalwareBazaar (Настройки)	wrong MalwareBazaar key (Settings)
+нет среди вирусов	not among the viruses
+под именем	under the name
+пропущено.	skipped.
+разбор файлов Detect It Easy	Detect It Easy file analysis
+разобрать не вышло	could not be analyzed
+самораспаковывающийся архив	self-extracting archive
+сжат упаковщиком	is packed
+склеен из нескольких файлов	is joined from several files
+собран с помощью	built with
+среди известных вирусов такого файла нет	not among the known viruses
+такой же файл есть в базе вирусов	the same file is in the virus database
+такой же файл есть в базе вирусов MalwareBazaar	the same file is in the MalwareBazaar virus database
+этот файл есть в базе вирусов	this file is in the virus database
+Не хватает библиотек:	Missing libraries:
+Их нет ни рядом с программой, ни в Windows. Без них программа не запустится нигде, и на этом компьютере тоже. Обычно файл пропал из папки или его убрал антивирус.	They are neither next to the program nor in Windows. Without them the program will not start anywhere, including this computer. Usually the file went missing from the folder or an antivirus removed it.
+вид файла	file type

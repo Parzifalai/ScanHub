@@ -79,6 +79,7 @@ from email.utils import parsedate_to_datetime
 
 import aiview
 import atomtraits
+import dieinfo
 import hwcheck
 import live
 import services
@@ -153,7 +154,7 @@ def save_json(path, value):
     os.replace(tmp, path)
 
 
-SECRET_KEYS = ("virustotal_key", "filescan_key", "metadefender_key", "hybrid_key", "github_token", "gemini_key", "deepseek_key",
+SECRET_KEYS = ("virustotal_key", "filescan_key", "metadefender_key", "hybrid_key", "bazaar_key", "github_token", "gemini_key", "deepseek_key",
                "anthropic_key", "openai_key", "openrouter_key")
 AI_KEYS = ("gemini_key", "deepseek_key", "anthropic_key", "openai_key", "openrouter_key")
 
@@ -206,7 +207,7 @@ def sandbox_volume():
 
 
 def config():
-    cfg = {"github_token": "", "check_every_hours": 6, "virustotal_key": "", "filescan_key": "", "metadefender_key": "", "hybrid_key": "",
+    cfg = {"github_token": "", "check_every_hours": 6, "virustotal_key": "", "filescan_key": "", "metadefender_key": "", "hybrid_key": "", "bazaar_key": "",
            "gemini_key": "", "deepseek_key": "", "ai_provider": "", "ai_model": "", "ai_files": "meta", "report_url": "", "lang": windows_lang(),
            "alerts_on": True,
            "vt_files": 8, "fs_files": 20, "smart_mb": 100, "folder_full": False, "send_missing": False, "sandbox_auto": True, "sandbox_volume": 30}
@@ -1136,6 +1137,10 @@ def start_job(tid, mode_id, target, batch=None):
     def work():
         live.use(job["live"])
         try:
+            if tid == "die":
+                code, v = dieinfo.scan(exe, target, job["lines"].append, lambda: job.get("stop"), job.setdefault("details", []))
+                job.update(code=code, verdict=v, status="stopped" if job.get("stop") else "done", finished=now())
+                return finish_job(job)
             if tid == "atomscan" and mode_id != "version":
                 live.stage("rules")
                 try:
@@ -3027,7 +3032,7 @@ def _deep_wait(skip):
 
 # «Подготовить ScanHub»: всё, без чего проверка файла и глубокая проверка неполные. Один раз, ~1 ГБ.
 PREPARE = [("clamav", "антивирус ClamAV"), ("atomscan", "ИИ-сканер Atomdrift"), ("hollowshunter", "проверку процессов HollowsHunter"),
-           ("rootcerts", "Sigcheck для проверки сертификатов"), ("minersearch", "поиск майнеров MinerSearch")]
+           ("die", "разбор файлов Detect It Easy"), ("rootcerts", "Sigcheck для проверки сертификатов"), ("minersearch", "поиск майнеров MinerSearch")]
 # списки угроз, которые проверки качают сами при первом запуске, — подготовка берёт их заранее
 PREPARE_INTEL = [("update_loldrivers", "база уязвимых драйверов (LOLDrivers)"), ("update_fmhy", "списки опасных сайтов (FMHY)"),
                  ("update_malext", "база вредоносных расширений браузеров")]
@@ -3377,7 +3382,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             import intel
             c = config()
             return self.send(200, {"done": bool(c.get("setup_done")), "trails": intel.trails_accepted(),
-                                   "keys": {k: bool(c.get(k)) for k in ("virustotal_key", "filescan_key", "metadefender_key", "hybrid_key")}})
+                                   "keys": {k: bool(c.get(k)) for k in ("virustotal_key", "filescan_key", "metadefender_key", "hybrid_key", "bazaar_key")}})
         if u.path == "/api/fps":
             import fps
             fps.S.setdefault("minimal", bool(config().get("fps_minimal", True)))
@@ -3498,7 +3503,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if u.path == "/api/config":
             c = config()   # сами ключи наружу не отдаём
             return self.send(200, {"virustotal_key": bool(c["virustotal_key"]), "filescan_key": bool(c["filescan_key"]),
-                                   "metadefender_key": bool(c["metadefender_key"]), "hybrid_key": bool(c["hybrid_key"]),
+                                   "metadefender_key": bool(c["metadefender_key"]), "hybrid_key": bool(c["hybrid_key"]), "bazaar_key": bool(c["bazaar_key"]),
                                    "github_token": bool(c["github_token"]), "alerts_on": bool(c.get("alerts_on", True)),
                                    "check_every_hours": c["check_every_hours"], "vt_files": c["vt_files"], "fs_files": c["fs_files"],
                                    "smart_mb": c["smart_mb"], "folder_full": bool(c["folder_full"]), "send_missing": bool(c["send_missing"]), "sandbox_auto": bool(c["sandbox_auto"]), "sandbox_volume": sandbox_volume(), "ctx_menu": ctxmenu_on(), "errors_auto": bool(c.get("errors_auto"))})
@@ -4443,6 +4448,7 @@ KEY_TESTS = {   # безопасный запрос с ключом: отпеч�
     "filescan_key": ("https://www.filescan.io/api/reputation/hash?sha256=275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f", "X-Api-Key", {}),
     "metadefender_key": ("https://api.metadefender.com/v4/apikey/", "apikey", {}),
     "hybrid_key": ("https://hybrid-analysis.com/api/v2/key/current", "api-key", {"User-Agent": "Falcon Sandbox"}),
+    "bazaar_key": (services.Bazaar.API, "Auth-Key", {"Content-Type": "application/x-www-form-urlencoded"}),
 }
 
 
@@ -4452,7 +4458,8 @@ def test_key(name, value):
         return {"ok": False, "text": "пустой ключ"}
     url, header, extra = KEY_TESTS[name]
     try:
-        code, body = services.request(url, {header: value, "accept": "application/json", **extra}, timeout=20)
+        data = b"query=get_info&hash=275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f" if name == "bazaar_key" else None      # эта база отвечает только на POST
+        code, body = services.request(url, {header: value, "accept": "application/json", **extra}, data, timeout=20)
     except Exception as e:
         return {"ok": None, "text": f"сервис не ответил: {getattr(e, 'reason', e)} — ключ сохраню, проверю позже"}
     if code in (200, 404):

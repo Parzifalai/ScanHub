@@ -722,7 +722,43 @@ class Circl:
         return v
 
 
-SERVICES = {"virustotal": VirusTotal, "filescan": Filescan, "metadefender": MetaDefender, "hybrid": HybridAnalysis, "circl": Circl}
+class Bazaar:
+    """MalwareBazaar (abuse.ch): собрание настоящих вирусов. Файл там есть — весомая улика; нет — ничего не значит."""
+    API = "https://mb-api.abuse.ch/api/v1/"
+
+    def __init__(self, key, emit, stopped, details=None):
+        self.key, self.emit, self.stopped = key, emit, stopped
+        self.details = details if details is not None else []
+
+    def lookup(self, path):
+        sha, name = sha256(path), os.path.basename(path)
+        self.emit(f"{name}  sha256 {sha}")
+        code, b = request(self.API, {"Auth-Key": self.key, "accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"},
+                          urllib.parse.urlencode({"query": "get_info", "hash": sha}).encode(), "POST", 25)
+        b = b if isinstance(b, dict) else {}
+        said = str(b.get("query_status") or "")
+        if code in (401, 403) or "auth" in said:
+            raise ServiceError("неверный ключ MalwareBazaar (Настройки)")
+        if code == 429:
+            raise ServiceError("MalwareBazaar: на сегодня запросы закончились")
+        if said in ("hash_not_found", "no_results"):
+            self.emit("  среди известных вирусов такого файла нет")
+            self.details.append({"file": path, "name": name, "sha": sha, "verdict": "unknown", "missing": True})
+            return "unknown"
+        rows = b.get("data")
+        d = rows[0] if said == "ok" and isinstance(rows, list) and rows and isinstance(rows[0], dict) else None
+        if not d or str(d.get("sha256_hash") or "").lower() != sha:
+            raise ServiceError(f"MalwareBazaar ответил непонятно ({said[:40] or code})")
+        family, tags = str(d.get("signature") or "")[:60], [str(t)[:30] for t in d.get("tags") or [] if t][:8]
+        self.emit("  этот файл есть в базе вирусов" + (f", имя вируса: {family}" if family else ""))
+        link = f"https://bazaar.abuse.ch/sample/{sha}/"
+        self.emit(f"  запись: {link}")
+        self.details.append({"file": path, "name": name, "sha": sha, "verdict": "threat", "family": family, "tags": tags,
+                             "first_seen": str(d.get("first_seen") or "")[:10], "link": link})
+        return "threat"
+
+
+SERVICES = {"virustotal": VirusTotal, "filescan": Filescan, "metadefender": MetaDefender, "hybrid": HybridAnalysis, "circl": Circl, "bazaar": Bazaar}
 
 
 def ago(sec):

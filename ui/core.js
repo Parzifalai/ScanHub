@@ -879,6 +879,7 @@ async function openSettings(){
   $("#fsState").textContent = CFG.filescan_key ? "· сохранён ✓" : "· не задан";
   $("#mdState").textContent = CFG.metadefender_key ? "· сохранён ✓" : "· не задан";
   $("#haState").textContent = CFG.hybrid_key ? "· сохранён ✓" : "· не задан";
+  $("#mbState").textContent = CFG.bazaar_key ? "· сохранён ✓" : "· не задан";
   $("#ghState").textContent = CFG.github_token ? "· сохранён ✓" : "";
   $("#settings").showModal();
 }
@@ -915,7 +916,7 @@ $("#settings").addEventListener("close", async () => {
   if ($("#settings").returnValue !== "save") return;
   const f = $("#settingsForm"), body = {check_every_hours: +f.check_every_hours.value || 6, vt_files: +f.vt_files.value || 8,
     fs_files: +f.fs_files.value || 20, smart_mb: +f.smart_mb.value || 100, folder_full: f.folder_full.checked, send_missing: f.send_missing.checked, sandbox_auto: f.sandbox_auto.checked};
-  for (const k of ["virustotal_key", "filescan_key", "metadefender_key", "hybrid_key", "github_token"]) {
+  for (const k of ["virustotal_key", "filescan_key", "metadefender_key", "hybrid_key", "bazaar_key", "github_token"]) {
     const v = f[k].value.trim();
     if (v === "-") body[k] = ""; else if (v) body[k] = v;
   }

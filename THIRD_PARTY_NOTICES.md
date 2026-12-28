@@ -19,6 +19,7 @@ Apart from the WebView2 libraries (first section), ScanHub **does not contain or
 | nanobind-backend 1.0.0 | pypi.org/project/nanobind-backend | BSD-3-Clause |
 | ClamAV | github.com/Cisco-Talos/clamav | GPL-2.0 |
 | Atomdrift Scan | github.com/atomdrift-project/scan | Apache-2.0 |
+| Detect It Easy | github.com/horsicq/DIE-engine | MIT |
 | HollowsHunter | github.com/hasherezade/hollows_hunter | BSD-2-Clause |
 | capa | github.com/mandiant/capa | Apache-2.0 |
 | Chainsaw | github.com/WithSecureLabs/chainsaw | GPL-3.0 |
@@ -54,7 +55,7 @@ Apart from the WebView2 libraries (first section), ScanHub **does not contain or
 
 ## Online services (called through APIs)
 
-VirusTotal, Filescan.io, MetaDefender Cloud (OPSWAT), Hybrid Analysis (CrowdStrike) — using the user's own free key and under each service's terms. CIRCL hashlookup (CERT Luxembourg) and OSV.dev (Google) — public APIs, no key required.
+VirusTotal, Filescan.io, MetaDefender Cloud (OPSWAT), Hybrid Analysis (CrowdStrike), MalwareBazaar (abuse.ch, non-commercial use) — using the user's own free key and under each service's terms. CIRCL hashlookup (CERT Luxembourg) and OSV.dev (Google) — public APIs, no key required.
 
 ## Acknowledgments
 
