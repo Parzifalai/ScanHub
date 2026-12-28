@@ -513,7 +513,7 @@ const cleanLog = t => String(t || "").split("\n").filter(l => !/^\s*[⠀-⣿]/.t
 const extA = (href, label) => href ? `<a class="ext" href="${esc(href)}" target="_blank" rel="noopener">${esc(label)} ↗</a>` : "";
 function vtBlock(d, site = "VirusTotal"){
   if (d.send_error) return `<div class="det-file"><div class="det-h"><b>${esc(d.name)}</b><span class="pill">нет в базе</span></div>
-    <div class="sub">Отправить файл не получилось: ${esc(d.send_error)}</div></div>`;
+    <div class="sub">${d.no_answer ? "Файл отправлен, но" : "Отправить файл не получилось:"} ${esc(d.send_error)}</div></div>`;
   if (d.missing) return `<div class="det-file"><div class="det-h"><b>${esc(d.name)}</b><span class="pill">нет в базе</span></div>
     <div class="sub">Этот файл на ${site} ещё никто не проверял. Отправлен только отпечаток (хэш), сам файл остался у тебя.</div></div>`;
   const E = d.engines || [], hits = E.filter(e => ["malicious", "suspicious"].includes(e.c));
@@ -638,6 +638,8 @@ function renderSimpleResult(){
       : r.verdict?.[0] === "error" ? "не смог проверить" : "нет в базе известных файлов — это нормально для новых версий и небольших программ") :
     (r.tool === "signature" || r.tool === "polygon") && r.verdict?.[0] === "clean" ? r.verdict[1] :
     r.tool === "polygon" && polyWhy(r) ? polyWhy(r) :
+    r.tool === "filescan" && (r.details || [])[0]?.part ? "отправил код программы: " + ({clean: "всё чисто", threat: "нашёл угрозу", suspicious: "подозревает"}[r.verdict?.[0]] || "сервис его разобрал, но вывода не сделал") :
+    (r.details || []).some(d => d.no_answer) ? "файл отправлен, но " + r.details.find(d => d.no_answer).send_error :
     (r.details || []).some(d => d.send_error) ? "файла нет в базе, сам файл не отправлен: " + r.details.find(d => d.send_error).send_error :
     r.verdict?.[0] === "unknown" && tool(r.tool) && !isService(tool(r.tool)) ? (r.verdict[1] || "").replace(/^./, c => c.toLowerCase()) + (r.tool === "signature" && /^Без подписи/.test(r.verdict[1] || "") ? " — у небольших программ это нормально" : "") : ({clean: "всё чисто", threat: "нашёл угрозу", suspicious: "подозревает", unknown: "файла нет в базе — это нормально для редких файлов",
     error: "не смог проверить", launched: "открыт"}[r.verdict?.[0]] || r.verdict?.[1]);

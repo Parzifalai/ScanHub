@@ -20,6 +20,9 @@ The text of the newest version's section goes into the GitHub release descriptio
 - “Ask the AI” in the scanner window: the agent explains what this particular scanner said and why.
 - Opened details no longer close by themselves anywhere in ScanHub. A half-typed question to the agent is kept too.
 - Fixed lines broken into columns in “What I found online” and an error when closing the scanner window.
+- The code of an Electron program now goes to Filescan and MetaDefender as well as VirusTotal, even over a slow connection.
+- If the connection drops while a service is analyzing the file, ScanHub asks again instead of saying “not in the database”.
+- Test Range says exactly what it could not look at and why.
 - Test Range shows the fake computer: whatever the program touches lights up, next to a list of what it did last. In VirusTotal the file leaves in pieces by the real percentage, and seats light up as antiviruses answer.
 - You see roughly how much time each scanner and the whole check have left. Where that is unknown, no number is made up.
 - If animations are turned off in Windows, still pictures are shown instead.

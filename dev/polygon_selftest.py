@@ -113,6 +113,14 @@ def judge_tests():
     c.add("UNSIGNED")
     L = []
     check("не заработал — «не удалось проверить», а не «чисто»", J.conclude(c, ["none"], L.append, 1)[1][0] == "unknown")
+    say, cv = [], J.Coverage()
+    cv.append("full")
+    cv.miss("static", "код самой программы прочитан, но не выполнялся")
+    J.conclude(J.Case(), cv, say.append, 1)
+    check("итог говорит, чего именно не досмотрел", any("Чего не досмотрел" in x and "не выполнялся" in x for x in say), say)
+    say = []
+    J.conclude(J.Case(), J.Coverage(["full"]), say.append, 1)
+    check("досмотрел всё — лишнего не пишет", not any("досмотрел" in x for x in say), say)
     check("слова «безопасен» в хорошем итоге нет", "Плохого не увидел" == J.conclude(c, ["full"], L.append, 1)[1][1])
 
 

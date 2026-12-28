@@ -749,8 +749,28 @@ def android(case, r, emit):
         case.add("APK_HIDDEN")
 
 
+MISSED = {"static": "скрипт только прочитан: до конца на поддельном ПК он не выполнился", "part": "часть содержимого осталась непроверенной",
+          "none": "часть программ на поддельном ПК не заработала"}
+
+
+class Coverage(list):
+    """Насколько файл просмотрен (full, part, static, none) и что именно осталось непросмотренным — словами."""
+
+    def __init__(self, *a):
+        super().__init__(*a)
+        self.why = []
+
+    def miss(self, kind, why):
+        self.append(kind)
+        if why not in self.why:
+            self.why.append(why)
+
+
 def conclude(case, cov, emit, sec):
     level, score = case.verdict()
+    missed = list(cov.why) if isinstance(cov, Coverage) else [MISSED[k] for k in MISSED if k in cov]
+    if case.android and not case.runs:
+        missed.insert(0, "приложение для Android прочитано, но не запускалось")
     order = {"decisive": 0, "core": 1, "mod": 2, "neg": 3}
     acts = sorted(case.acts, key=lambda c: (order[case.info(c)[1]], -case.info(c)[0]))
     rows = [{"code": c, "kind": case.info(c)[1], "text": case.info(c)[3], "why": case.acts[c], "attack": case.info(c)[4]} for c in acts]
@@ -771,6 +791,8 @@ def conclude(case, cov, emit, sec):
         emit("\nНа поддельном ПК файл не заработал, поэтому о нём ничего не известно. Проверь его другими сканерами.")
     else:
         out = 0, ["clean", "Плохого не увидел (не запускал)" if case.android and not case.runs else "Плохого не увидел"]
-        emit("\nПлохого не увидел, но посмотрел не всё. Это не значит, что файл безопасен." if set(cov) != {"full"} else
+        if missed:
+            emit("\nЧего не досмотрел:\n" + "\n".join("  · " + x for x in missed))
+        emit("\nВ том, что посмотрел, плохого не увидел. Это не значит, что файл безопасен." if missed else
              "\nПлохого не увидел. Это не обещание, что файл безопасен: хитрый вирус может понять, что за ним смотрят, и притихнуть.")
-    return *out, {"acts": rows, "net": case.net, "runs": case.runs[:20], "coverage": cov, "score": score, "sec": round(sec, 1), "notes": case.notes}
+    return *out, {"acts": rows, "net": case.net, "runs": case.runs[:20], "coverage": list(cov), "missed": missed, "score": score, "sec": round(sec, 1), "notes": case.notes}

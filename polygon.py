@@ -507,7 +507,7 @@ def analyze(path, emit=print, stopped=lambda: False, deep=False, progress=lambda
 
 
 def _analyze(path, emit, stopped, deep, progress):
-    case, cov, t0, boxed, opened = judge.Case(), [], time.time(), set(), 0
+    case, cov, t0, boxed, opened = judge.Case(), judge.Coverage(), time.time(), set(), 0
     _sweep()
     with tempfile.TemporaryDirectory(prefix="kids_", dir=_base(), ignore_cleanup_errors=True) as kids:
         todo, seen, n = [(path, os.path.basename(path), 0)], set(), 0
@@ -521,7 +521,7 @@ def _analyze(path, emit, stopped, deep, progress):
                 emit("Файл не открывается: " + ("его уже забрал антивирус." if virus else str(e)))
                 if not depth:
                     return (1, ["threat", "Узнал антивирус"], None) if virus else (3, ["error", "Не открывается"], None)
-                case.add("AV_TOOK", name) if virus else cov.append("none")
+                case.add("AV_TOOK", name) if virus else cov.miss("none", f"{name}: файл внутри не открылся")
                 continue
             if sha in seen:
                 continue
@@ -538,14 +538,14 @@ def _analyze(path, emit, stopped, deep, progress):
                 live.stage("unpack")
                 opened += 1
                 if depth > MAX_DEPTH or opened > 12:
-                    cov.append("part")
+                    cov.miss("part", "слишком глубоко вложенные архивы")
                     emit("Слишком глубокая вложенность, дальше не разбираю.")
                     continue
                 more, told, lost = inside(case, p, name, depth, kids, emit, stopped)
                 todo += [(q, os.path.basename(q), depth + 1) for q in more[:20]]
                 boxed.update(more)
                 if lost or len(more) > 20:
-                    cov.append("part" if more or told else "none")
+                    cov.miss("part" if more or told else "none", f"{name}: внутрь попал не целиком")
                 elif not more:
                     cov.append("static" if told or name.lower().endswith(DOCS) else "none")
                     if not told:
@@ -566,7 +566,7 @@ def _analyze(path, emit, stopped, deep, progress):
             if kind not in ("exe", "dll") and not (kind == "script" and ext in HOSTS):
                 if ext in (".ps1", ".psm1"):               # PowerShell в эмуляторе и за четыре минуты не доходит до самого скрипта
                     emit("Скрипты PowerShell полигон не запускает, а читает: раскрывает спрятанное и ищет опасные команды.")
-                cov.append("static" if kind == "script" else "none")
+                cov.miss("static", f"{name}: скрипт прочитан, но не запускался") if kind == "script" else cov.miss("none", f"{name}: такие файлы не запускаются")
                 continue
             n += 1
             progress(f"прогон {n}")
@@ -577,7 +577,7 @@ def _analyze(path, emit, stopped, deep, progress):
                 rep, decoys, disk, mem = run(p, name, kind, judge.LONG if deep else judge.SHORT // (2 if depth else 1), stopped, neighbours=depth == 0 or p in boxed, emit=emit, args=args)
             except OSError as e:
                 emit(f"Прогон не начался: {e}")
-                cov.append("none")
+                cov.miss("none", f"{name}: запустить не вышло")
                 continue
             if stopped():
                 break
@@ -592,10 +592,14 @@ def _analyze(path, emit, stopped, deep, progress):
                         todo.append((q, os.path.basename(g), depth + 1))
             c = coverage(rep, kind)
             if kind == "script" and (c == "none" or rep.get("exit")):      # обработчик не запустился или скрипт споткнулся: остаётся разбор текста
-                cov.append("static")
+                cov.miss("static", f"{name}: скрипт прочитан, но до конца на поддельном ПК не выполнился")
                 emit("Скрипт не доработал до конца, поэтому главное здесь — разбор его текста.")
                 continue
-            cov.append(c)
+            if c == "full":
+                cov.append(c)
+            else:
+                cov.miss(c, f"{name}: " + ("на поддельном ПК не заработала" if c == "none" else "библиотека запущена без программы, которой она нужна" if rep.get("stop") != "time"
+                                           else "работала дольше отведённого времени, видно только начало"))
             how = STOPS.get(rep["stop"], "остановлена") if c != "none" or rep["stop"] == "break" else "не смогла заработать на поддельном ПК"
             emit(f"Программа {how} ({rep.get('sec', 0):.0f} с, обращений к Windows: {rep.get('calls', 0)}).")
             if rep.get("error"):
@@ -608,7 +612,7 @@ def _analyze(path, emit, stopped, deep, progress):
                     judge.glance(case, p, name, False)
                 except OSError:
                     pass
-            cov.append("part")
+            cov.miss("part", "внутри больше программ, чем проверяется за раз")
             emit("\nВнутри оказалось больше программ, чем полигон проверяет за раз. Остальные не проверены.")
     if stopped():
         return 4, ["unknown", "Остановлено"], None
@@ -626,7 +630,7 @@ def electron(case, path, signed, kids, emit, stopped, cov):
             emit("Программа сделана на Electron: сам файл — это браузер, а её код лежит рядом, в resources\\app.asar. Читаю и его.")
             if os.path.getsize(pack) > MAX_SAMPLE:
                 emit("Файл с кодом больше 300 МБ, такие полигон не берёт.")
-                cov.append("part")
+                cov.miss("part", "код программы не прочитан: он больше 300 МБ")
                 return
             _, files, _, notes = unpack(pack, "app.asar", kids, stopped)
             for x in notes:
@@ -669,10 +673,15 @@ def electron(case, path, signed, kids, emit, stopped, cov):
                     case.add("PACKED", "код запутан")
                     cov_ = "part"
         emit("Код программы прочитан, знакомое вирусное в нём искал." if own else "Сам код программы достать не получилось.")
-        cov.append(cov_ if own else "part")
+        if not own:
+            cov.miss("part", "код самой программы достать не получилось")
+        else:
+            cov.miss(cov_, "код самой программы прочитан, но не выполнялся: программы на Electron на поддельном ПК до него не доходят")
+            if cov_ == "part":
+                cov.miss("part", "часть кода программы прочитать не вышло")
     except OSError as e:
         emit(f"Код программы не прочитался: {e}")
-        cov.append("part")
+        cov.miss("part", "код самой программы не прочитался")
 
 
 def job(mode, target, emit, stopped, details, progress=lambda s: None):

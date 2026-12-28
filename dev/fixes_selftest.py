@@ -555,6 +555,57 @@ def t_send_missing():
         services.request, services.nap = real, nap
 
 
+def t_code_everywhere():
+    """Код программы (Electron) уходит во все сервисы, даже через медленный интернет; обрыв связи во время ожидания не теряет ответ"""
+    real, nap, find, pack = services.request, services.nap, services.appcode.find, services.appcode.pack
+    log = []
+
+    def fake(url, headers, data=None, method=None, timeout=120):
+        if data:
+            log.append("send")
+            return 200, {"data_id": "7", "flow_id": "7"}
+        if "/file/7" in url or "/scan/7" in url:
+            log.append("ask")
+            if fake.drop:
+                fake.drop -= 1
+                raise ConnectionResetError("Remote end closed connection without response")
+            return 200, {"scan_results": {"progress_percentage": 100, "total_avs": 1, "scan_details": {"A": {"scan_result_i": 0}}},
+                         "allFinished": True, "reports": {"1": {"finalVerdict": {"verdict": fake.fs}}}}
+        return 404, {}
+    fake.drop, fake.fs = 0, "no_threat"
+    services.request, services.nap = fake, lambda *a: None
+    services.appcode.find = lambda p: p + ".asar"
+
+    def fake_pack(a, out, stopped=None, kept=None):
+        with open(out, "wb") as h:
+            h.write(b"PK" + bytes(5000))
+        return 1
+    services.appcode.pack = fake_pack
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            exe = os.path.join(d, "big.exe")
+            with open(exe, "wb") as h:
+                h.write(b"MZ")
+                h.truncate(services.MAX_UPLOAD + 10)
+            for svc in ("filescan", "metadefender"):
+                for drop in (0, 3, 99):
+                    log.clear()
+                    fake.drop, det = drop, []
+                    services._speed.update(bps=30000, at=time.time())
+                    out = services.run(svc, "lookup", "k", exe, lambda s: None, lambda: False, details=det, send_missing=True)[1]
+                    name = f"{svc}, обрывов {drop}"
+                    if drop < 99:
+                        check(f"код ушёл и ответ получен: {name}", out == ["clean", "Код программы чист"] and log.count("send") == 1 and det[0].get("part") == "code", (out, log, det))
+                    else:
+                        check(f"связь не вернулась — «отправлен, но ответа нет»: {name}", out[0] == "unknown" and det[0].get("no_answer") and log.count("send") == 1, (out, det))
+            fake.drop, fake.fs = 0, "unknown"
+            out = services.run("filescan", "lookup", "k", exe, lambda s: None, lambda: False, details=[], send_missing=True)[1]
+            check("Filescan без вывода — не «нет в базе»", out == ["unknown", "Вывода нет"], out)
+    finally:
+        services.request, services.nap, services.appcode.find, services.appcode.pack = real, nap, find, pack
+        services._speed.update(bps=0, at=0)
+
+
 def t_body():
     """Файл отправляется кусками: ничего не теряется, повтор начинается с начала, «Остановить» работает."""
     with tempfile.TemporaryDirectory() as d:

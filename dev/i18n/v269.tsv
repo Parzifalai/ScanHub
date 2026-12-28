@@ -1,0 +1,34 @@
+В том, что посмотрел, плохого не увидел. Это не значит, что файл безопасен.	Saw nothing bad in what it could look at. That does not mean the file is safe.
+Вывода нет	No verdict
+Файл отправлен, но	The file was sent, but
+файл отправлен, но	the file was sent, but
+Чего не досмотрел:	What it could not look at:
+библиотека запущена без программы, которой она нужна	the library was run without the program that needs it
+внутри больше программ, чем проверяется за раз	there are more programs inside than it checks at once
+внутрь попал не целиком	could not get at everything inside
+запустить не вышло	could not be started
+интернет занят отправкой другого файла	the connection is busy sending another file
+код программы не прочитан: он больше 300 МБ	the program's code was not read: it is over 300 MB
+код самой программы достать не получилось	could not get the program's own code out
+код самой программы не прочитался	the program's own code could not be read
+код самой программы прочитан, но не выполнялся: программы на Electron на поддельном ПК до него не доходят	the program's own code was read but not run: Electron programs do not get that far on the fake PC
+на поддельном ПК не заработала	did not work on the fake PC
+сервис ответил ошибкой	the service returned error
+ответа не дождался, пропала связь с сервисом. Проверь файл ещё раз через несколько минут	got no answer: the connection to the service was lost. Check the file again in a few minutes
+приложение для Android прочитано, но не запускалось	the Android app was read but not run
+работала дольше отведённого времени, видно только начало	ran longer than the time allowed, only the start was seen
+разбор идёт слишком долго. Проверь файл ещё раз через несколько минут	the analysis is taking too long. Check the file again in a few minutes
+связь прервалась	the connection dropped
+сервис его разобрал, но вывода не сделал	the service analyzed it but gave no verdict
+сервис закрыл связь, не ответив	the service closed the connection without answering
+скрипт прочитан, но до конца на поддельном ПК не выполнился	the script was read but did not run to the end on the fake PC
+скрипт прочитан, но не запускался	the script was read but not run
+скрипт только прочитан: до конца на поддельном ПК он не выполнился	the script was only read: it did not run to the end on the fake PC
+слишком глубоко вложенные архивы	archives nested too deep
+такие файлы не запускаются	files like this are not run
+файл внутри не открылся	a file inside did not open
+файл уже отправлен, спрашиваю ещё раз	the file is already sent, asking again
+часть кода программы прочитать не вышло	part of the program's code could not be read
+часть программ на поддельном ПК не заработала	some programs did not work on the fake PC
+часть содержимого осталась непроверенной	part of the contents was left unchecked
+через 20 секунд отправлю заново	sending again in 20 seconds
