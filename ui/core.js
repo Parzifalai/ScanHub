@@ -706,6 +706,13 @@ document.addEventListener("click", async e => {
     simpleBatch = key; go("scan", "check"); renderSimpleResult();
     return $("#sResult")?.scrollIntoView({block: "start", behavior: "smooth"});
   }
+  const again = e.target.closest("[data-rescan]");
+  if (again) {
+    const b = batches[simpleBatch];
+    if (!b?.target) return;
+    again.disabled = true;
+    try { return await simpleScanPath(b.target, b.kind) } catch (err) { return toast("Не получилось", err.message, "err") } finally { again.disabled = false }
+  }
   if (e.target.id === "sResClose") { simpleBatch = null; renderSimpleResult(); return }
   if (e.target.id === "openSettings2" || e.target.closest("[data-settings]")) return openSettings();
   if (e.target.closest("[data-send-always]")) {

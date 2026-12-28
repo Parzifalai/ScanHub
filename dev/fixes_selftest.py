@@ -937,6 +937,32 @@ def t_hybrid_runs():
     check("Hybrid: не все отчёты получены — оценку не смягчаем", go([ok, bad, ok, ok], 0, True)[0] == "threat")
 
 
+def t_recall():
+    """Прошлая проверка файла открывается и после перезапуска ScanHub."""
+    import summary
+    d = tempfile.mkdtemp()
+    old, logs = scanhub.HISTORY_FILE, scanhub.LOGS
+    scanhub.HISTORY_FILE, scanhub.LOGS = os.path.join(d, "history.json"), d
+    ids = ["aaaaaaaa01", "aaaaaaaa02", "aaaaaaaa03"]
+    try:
+        for i, batch in zip(ids, ("b1", "b1", None)):
+            j = {"id": i, "tool": "hybrid", "tool_name": "Тест", "mode": "path", "mode_label": "Проверить", "target": "C:\\нет.exe", "cmd": ["x", "y"], "started": scanhub.now(),
+                 "finished": scanhub.now(), "status": "done", "code": 0, "verdict": ["suspicious", "Подозрительно"], "batch": batch, "lines": ["первая", "вторая"],
+                 "log": os.path.join(d, i + ".log"), "details": [{"name": "нет.exe", "score": 36}], "live": {}, "t0": 0, "size": 1, "expect": None}
+            scanhub.finish_job(j)
+        os.remove(os.path.join(d, ids[1] + ".json"))       # проверка из прежней версии: есть только история и журнал
+        scanhub.recall([*ids, "..\\history", None])
+        a, b = scanhub.jobs.get(ids[0]), scanhub.jobs.get(ids[1])
+        check("прошлая проверка: подробности с диска", a and a["details"][0]["score"] == 36 and a["lines"] == ["первая", "вторая"])
+        check("прошлая проверка: без подробностей — итог и журнал", b and b["verdict"][0] == "suspicious" and b["lines"] == ["первая", "вторая"] and b["details"] == [])
+        check("прошлая проверка: чужое не поднимает", ids[2] not in scanhub.jobs and len([k for k in scanhub.jobs if k in ids]) == 2)
+        check("прошлая проверка: сводка для ИИ собирается", "Подозрительно" in summary.check_summary(scanhub.jobs, ids[:2], None, "", None, "т")["text"])
+    finally:
+        scanhub.HISTORY_FILE, scanhub.LOGS = old, logs
+        [scanhub.jobs.pop(i, None) for i in ids]
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def t_own_opinion():
     """Своё мнение ИИ: что показываем, что вырезаем и что делаем, если мнения нет."""
     import aiview

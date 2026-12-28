@@ -1309,7 +1309,7 @@ def tidy(days=30):
                     keep.update(re.findall(r"\b[0-9a-f]{10}\b", f.read()))
         now, n = time.time(), 0
         for e in list(os.scandir(LOGS)) + list(os.scandir(DATA)):
-            m, old = re.fullmatch(r"([0-9a-f]{10})\.log", e.name), now - e.stat(follow_symlinks=False).st_mtime
+            m, old = re.fullmatch(r"([0-9a-f]{10})\.(?:log|json)", e.name), now - e.stat(follow_symlinks=False).st_mtime
             if e.is_file(follow_symlinks=False) and (m and m[1] not in keep and old > days * 86400
                                                      or re.fullmatch(r"elev_[0-9a-f]{32}\.(?:out\.json|started|progress)|fps_live\.csv", e.name) and old > 86400):
                 os.remove(e.path)
@@ -1477,6 +1477,32 @@ def finish_job(job):
                      **({"sec": round(time.time() - job["t0"], 1), "size": job["size"],          # по ним считаем «сколько осталось» в следующий раз
                          "sent": "send" in job["live"].get("been", ())} if job.get("expect") and job["status"] == "done" else {})})
         save_json(HISTORY_FILE, h[:300])
+    if job.get("batch"):                                   # подробности проверки файла: чтобы открыть её и после перезапуска
+        try:
+            with open(job["log"][:-4] + ".json", "w", encoding="utf-8") as f:
+                json.dump({k: v for k, v in job.items() if k not in ("lines", "portrait", "listfile", "live", "expect")}, f, ensure_ascii=False, default=str)
+        except (OSError, TypeError, ValueError):
+            pass
+
+
+def recall(ids):
+    """Проверки файлов, которых нет в памяти (ScanHub перезапускали), поднять с диска. Подробностей могло не сохраниться:
+    тогда остаются итог из истории и журнал сканера."""
+    lost = [str(i) for i in ids if str(i) not in jobs and re.fullmatch(r"[0-9a-f]{10}", str(i))]
+    if not lost:
+        return
+    past = {h.get("id"): h for h in load_json(HISTORY_FILE, []) if h.get("batch")}
+    for i in lost:
+        if i not in past:
+            continue
+        kept, lines = load_json(os.path.join(LOGS, f"{i}.json"), {}), []
+        try:
+            with open(os.path.join(LOGS, f"{i}.log"), encoding="utf-8", errors="replace") as f:
+                lines = f.read().split("\n")
+        except OSError:
+            pass
+        jobs.setdefault(i, {"mode": "", "details": [], "size": None, "gui": False, "progress": None, "cmd": [lines[1][2:]] if len(lines) > 1 else [],
+                            **past[i], **(kept if isinstance(kept, dict) else {}), "id": i, "status": "done", "lines": lines[3:], "live": {}, "expect": None, "listfile": None})
 
 
 def stop_job(jid):
@@ -2012,6 +2038,7 @@ def _verdict_payload(body):
         text = summary.ultra_summary(VERSION)["text"]
     else:
         ids = [str(j) for j in body.get("jobs") or []]
+        recall(ids)
         target = str(body.get("target") or "")
         if scope == "scanner":                         # вопрос про один сканер из его окна
             return _scanner_payload(ids[:1])
@@ -2067,7 +2094,7 @@ def _task_fn(name, args):
         "extra_install": lambda: _extra_install(prog),
         "extra_remove": lambda: _extra_remove(),
         # ---- сводки для второго мнения ИИ
-        "check_summary": lambda: __import__("summary").check_summary(jobs, [str(j) for j in args.get("jobs") or []], args.get("verdict"),
+        "check_summary": lambda: recall(args.get("jobs") or []) or __import__("summary").check_summary(jobs, [str(j) for j in args.get("jobs") or []], args.get("verdict"),
                                                                     str(args.get("target") or ""), args.get("excluded"), VERSION),
         "pc_summary": lambda: __import__("summary").pc_summary(prog, VERSION),
         "ultra_summary": lambda: __import__("summary").ultra_summary(VERSION),
@@ -3367,6 +3394,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if u.path == "/api/tools":
             return self.send(200, {"tools": tools_view(), "last_check": state().get("last_check")})
         if u.path == "/api/job":
+            recall([q.get("id")])
             j = jobs.get(q.get("id"))
             if not j:
                 return self.send(404, {"error": "нет задачи"})

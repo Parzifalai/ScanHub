@@ -73,7 +73,7 @@ function vdCard(key, body){
       <button class="primary small" type="submit">Спросить</button></form>
     <div class="vd-actions"><button class="small" data-vd-chat="${esc(key)}">Обсудить с агентом</button>
       <button class="small" data-vd-other="${esc(key)}" title="Сводка этой проверки для Claude, ChatGPT или Gemini — второе мнение">Спросить другой ИИ</button>
-      <button class="small ghost" data-vd-redo="${esc(key)}">Проверить заново</button></div></section>`;
+      <button class="small ghost" data-vd-redo="${esc(key)}">Сделать вывод заново</button></div></section>`;
 }
 
 function vdPaint(key){
