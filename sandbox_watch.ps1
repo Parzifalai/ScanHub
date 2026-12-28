@@ -65,6 +65,7 @@ wevtutil sl Security /ms:134217728
 wevtutil sl Microsoft-Windows-DNS-Client/Operational /e:true /q:true
 $rule = New-Object Security.AccessControl.FileSystemAuditRule((New-Object Security.Principal.SecurityIdentifier 'S-1-1-0'), 'ReadData', 'Success')
 foreach ($p in $secrets) { $a = Get-Acl -LiteralPath $p -Audit; $a.AddAuditRule($rule); Set-Acl -LiteralPath $p -AclObject $a }
+$null = [IO.File]::ReadAllBytes($secrets[0])                       # self-check: this read by the observer must show up in the log
 
 # ---------- what is normally in the system: compared before and after
 function Values($key) { $o = @{}; $k = Get-Item -LiteralPath "Registry::$key"; if ($k) { foreach ($n in $k.GetValueNames()) { $o["$key|$n"] = [string]($k.GetValue($n) -join ';') } }; $o }
@@ -82,12 +83,22 @@ function Snap {
   foreach ($d in "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Startup", "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Startup") {
     foreach ($f in Get-ChildItem -LiteralPath $d -File -Force) { $s.startup[$f.FullName] = '1' } }
   foreach ($u in Get-LocalUser) { $s.user[$u.Name] = [string]$u.Enabled }
-  foreach ($c in Get-ChildItem Cert:\LocalMachine\Root, Cert:\CurrentUser\Root) { $s.cert[$c.Thumbprint] = $c.Subject }
+  $own = @{}; foreach ($c in Get-ChildItem Cert:\LocalMachine\AuthRoot) { $own[$c.Thumbprint] = 1 }       # Windows adds well-known roots by itself while it checks signatures
+  foreach ($c in Get-ChildItem Cert:\LocalMachine\Root, Cert:\CurrentUser\Root) { if (-not $own.ContainsKey($c.Thumbprint)) { $s.cert[$c.Thumbprint] = $c.Subject } }
   $s.hosts = Hash "$env:SystemRoot\System32\drivers\etc\hosts"
   $s
 }
-function Diff($a, $b, $r) { foreach ($k in $b.Keys) { if (-not $a.ContainsKey($k)) { [void]$r.Add(@($k, $b[$k], 'new')) } elseif ($a[$k] -ne $b[$k]) { [void]$r.Add(@($k, $b[$k], 'changed')) } } }   # ConvertTo-Json spoils arrays returned from a function
+function Compare-Snap($a, $b, $r) { foreach ($k in $b.Keys) { if (-not $a.ContainsKey($k)) { [void]$r.Add(@($k, $b[$k], 'new')) } elseif ($a[$k] -ne $b[$k]) { [void]$r.Add(@($k, $b[$k], 'changed')) } } }   # ConvertTo-Json spoils arrays returned from a function
+if (-not $Vm) {                                                       # only inside the disposable Windows: without internet the reputation check stalls every installer for minutes
+  Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' VerifiedAndReputablePolicyState 0 -Type DWord
+  '' | CiTool.exe --refresh --json | Out-Null
+}
 $s0 = Snap
+
+# programs that are already here; by name, not by date: installers keep the old dates of their files
+$roots = $env:ProgramFiles, ${env:ProgramFiles(x86)}, "$env:SystemRoot\System32\drivers", $env:PUBLIC, "$home_\Downloads", $env:ProgramData, $env:LOCALAPPDATA, $env:APPDATA, "$env:SystemRoot\Temp"
+$codeExt = '^\.(exe|dll|sys|scr|bat|cmd|ps1|vbs|js|jar|lnk)$'
+$old = @{}; foreach ($r in $roots) { foreach ($f in Get-ChildItem -LiteralPath $r -File -Force -Recurse) { if ($f.Extension -match $codeExt) { $old[$f.FullName] = $f.Length } } }
 
 # ---------- start the file
 $dir = Join-Path $home_ 'Downloads\app'; New-Item -ItemType Directory $dir -Force | Out-Null
@@ -118,6 +129,7 @@ while (-not $err) {
   $sec = $clock.Elapsed.TotalSeconds - $t0; $alive = 0; $i++
   $all = Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name
   for ($k = 0; $k -lt 3; $k++) { foreach ($q in $all) { if ($tree.ContainsKey([string]$q.ParentProcessId) -and $q.ProcessId -ne $PID) { $tree[[string]$q.ProcessId] = 1 } } }
+  if ($ext -eq '.msi') { foreach ($q in $all) { if ($q.Name -eq 'msiexec.exe') { $tree[[string]$q.ProcessId] = 1 } } }     # the real work is done by the Windows Installer service
   $names = @(); foreach ($q in $all) { if ($tree.ContainsKey([string]$q.ProcessId)) { $alive++; $names += $q.Name } }
   if ($alive -gt $peak) { $peak = $alive }
   foreach ($w in [SH]::Windows()) { $a = $w.Split('|', 2); if ($tree.ContainsKey($a[0])) { $titles[$a[1]] = 1 } }
@@ -127,7 +139,7 @@ while (-not $err) {
   if (-not $jumped -and -not $Vm -and $sec -gt $limit * 0.6) { $jumped = $true; Set-Date (Get-Date).AddDays(9) | Out-Null }       # a virus that waits for its day
   if ($alive) { $quiet = 0 } else { $quiet++ }
   if ($quiet -eq 4 -and -not $second -and $sec -lt $limit * 0.7 -and ($job.args -or $ext -eq '.msi')) {                       # a silent installer has finished: start what it installed
-    $new = Get-ChildItem -LiteralPath $env:ProgramFiles, ${env:ProgramFiles(x86)}, "$env:LOCALAPPDATA\Programs", $env:APPDATA -Recurse -File -Filter *.exe | Where-Object { $_.CreationTime -ge $since -and $_.Name -notmatch '(?i)unins|update|crash|helper|setup' } | Sort-Object Length -Descending | Select-Object -First 1
+    $new = Get-ChildItem -LiteralPath $env:ProgramFiles, ${env:ProgramFiles(x86)}, "$env:LOCALAPPDATA\Programs", $env:APPDATA -Recurse -File -Filter *.exe | Where-Object { -not $old.ContainsKey($_.FullName) -and $_.Name -notmatch '(?i)unins|update|crash|helper|setup' } | Sort-Object Length -Descending | Select-Object -First 1
     if ($new) { $second = $new.FullName; try { $p2 = Start-Process -FilePath $second -WorkingDirectory (Split-Path $second) -PassThru; if ($p2) { $tree[[string]$p2.Id] = 1; $quiet = 0 } } catch { } } else { $second = '-' }
   }
   if ($quiet -ge 12 -and $sec -gt 25) { $ended = 'exit'; break }
@@ -148,26 +160,26 @@ foreach ($e in Events 'Security' 4688) {
   $n = [string][Convert]::ToInt64($e.NewProcessId, 16); $par = [string][Convert]::ToInt64($e.ProcessId, 16)
   if ($tree.ContainsKey($n) -or $tree.ContainsKey($par)) { $tree[$n] = 1; if ($procs.Count -lt 150) { $procs += , @($e.NewProcessName, ([string]$e.CommandLine)) } }
 }
-$reads = @{}; foreach ($e in Events 'Security' 4663) {
-  $n = [string][Convert]::ToInt64($e.ProcessId, 16); if ($n -ne [string]$PID -and $secrets -contains $e.ObjectName) { $reads[$e.ObjectName + '|' + $e.ProcessName + '|' + [int]$tree.ContainsKey($n)] = 1 } }
+$audit = $false; $reads = @{}; foreach ($e in Events 'Security' 4663) {
+  $n = [string][Convert]::ToInt64($e.ProcessId, 16); if ($n -eq [string]$PID) { $audit = $true } elseif ($secrets -contains $e.ObjectName) { $reads[$e.ObjectName + '|' + $e.ProcessName + '|' + [int]$tree.ContainsKey($n)] = 1 } }
 $dns = @{}; foreach ($e in Get-WinEvent -FilterHashtable @{LogName = 'Microsoft-Windows-DNS-Client/Operational'; Id = 3006} -MaxEvents 5000) {
   $x = [xml]$e.ToXml(); $q = ($x.Event.EventData.Data | Where-Object { $_.Name -eq 'QueryName' }).'#text'; $who = [string]$x.Event.System.Execution.ProcessID
   if ($tree.ContainsKey($who)) { $dns[$q] = 1 } }
 
 # ---------- what has changed
 $s1 = Snap
-$d = @{}; foreach ($k in 'run', 'service', 'task', 'startup', 'guard', 'user', 'cert') { $d[$k] = New-Object Collections.ArrayList; Diff $s0[$k] $s1[$k] $d[$k] }
+$d = @{}; foreach ($k in 'run', 'service', 'task', 'startup', 'guard', 'user', 'cert') { $d[$k] = New-Object Collections.ArrayList; Compare-Snap $s0[$k] $s1[$k] $d[$k] }
 $hurt = @(); foreach ($p in $docs) { if (-not (Test-Path -LiteralPath $p)) { $hurt += , @($p, 'gone') } elseif ((Hash $p) -ne $before[$p]) { $hurt += , @($p, 'changed') } }
 $born = @(); $known = @{}; foreach ($p in $docs + $secrets) { $known[$p] = 1 }
 foreach ($r in "$home_\Documents", "$home_\Desktop", "$home_\Pictures") { foreach ($f in Get-ChildItem -LiteralPath $r -File -Force -Recurse) { if (-not $known.ContainsKey($f.FullName) -and $f.LastWriteTime -ge $since -and $f.Name -ne 'desktop.ini') { $born += , @($f.FullName, $f.Length) } } }
 $drop = @()
-foreach ($r in $env:LOCALAPPDATA, $env:APPDATA, $env:ProgramData, "$env:SystemRoot\Temp", $env:PUBLIC, "$home_\Downloads", $env:ProgramFiles, ${env:ProgramFiles(x86)}, "$env:SystemRoot\System32\drivers") {
+foreach ($r in $roots) {
   foreach ($f in Get-ChildItem -LiteralPath $r -File -Force -Recurse) {
     if ($drop.Count -ge 200) { break }
-    if ($f.CreationTime -ge $since -and $f.FullName -notlike "$dir\*" -and $f.Extension -match '^\.(exe|dll|sys|scr|bat|cmd|ps1|vbs|js|jar|lnk)$') {
+    if ($f.Extension -match $codeExt -and $old[$f.FullName] -ne $f.Length -and $f.FullName -notlike "$dir\*") {
       $sg = if ($drop.Count -lt 40 -and $f.Extension -match 'exe|dll|sys') { [string](Get-AuthenticodeSignature -LiteralPath $f.FullName).Status } else { '' }
       $drop += , @($f.FullName, $f.Length, $sg) } } }
-Save 'result.json' @{version = 1; error = $err; ended = $ended; sec = [int]($clock.Elapsed.TotalSeconds - $t0); peak = $peak; jumped = $jumped; root = $root; second = $second
+Save 'result.json' @{version = 1; error = $err; ended = $ended; sec = [int]($clock.Elapsed.TotalSeconds - $t0); peak = $peak; jumped = $jumped; root = $root; second = $second; audit = $audit
   procs = $procs; reads = @($reads.Keys); dns = @($dns.Keys | Select-Object -First 60); hurt = $hurt; docs = $docs.Count; born = @($born | Select-Object -First 60); drop = $drop; windows = @($titles.Keys | Select-Object -First 12)
   run = $d.run; service = $d.service; task = $d.task; startup = $d.startup; guard = $d.guard; user = $d.user; cert = $d.cert; hosts = [bool]($s0.hosts -ne $s1.hosts)}
 State 'done'

@@ -207,6 +207,8 @@ def _rows(r, key, width, most=200):
 
 NOISE_SVC = re.compile(r"(?i)^(?:\\\?\?\\)?\"?(?:%systemroot%|c:\\windows|\\systemroot|system32)\\")
 NOISE_TASK = re.compile(r"(?i)^\\Microsoft\\")
+# обычный приём установщиков WiX: Windows Installer сам запускает их действия через rundll32 из своей папки. Дальнейшие команды судим как обычно
+WIX = re.compile(r'(?i)^"?(?:c:\\windows\\\w+\\)?rundll32(?:\.exe)?"?\s+"c:\\windows\\installer\\msi[0-9a-f]+\.tmp",zzzzinvokemanagedcustomactionoutofproc\s')
 SHOWN = {"decisive": 0, "core": 1, "mod": 2, "neg": 3}
 
 
@@ -215,7 +217,7 @@ def assess(case, r):
     cmds = _rows(r, "procs", 2)
     for i, (path, cmd, *_) in enumerate(cmds):
         case.runs.append(cmd or path)
-        if i:                                              # первая строка — сам файл, его запустили мы
+        if i and not WIX.match(cmd):                       # первая строка — сам файл, его запустили мы
             judge.judge_command(case, cmd or path)
     hurt = _rows(r, "hurt", 2)
     if len(hurt) >= 5:
@@ -262,6 +264,7 @@ def conclude(case, r, emit):
     drop = _rows(r, "drop", 3)
     facts = {"processes": ran, "sec": sec, "ended": _s(r.get("ended"), 10), "drop": [[x[0], x[2]] for x in drop[:30]], "windows": [_s(x, 120) for x in _l(r, "windows")[:6]],
              "autorun": [x[0].rsplit("|", 1)[-1] for x in _rows(r, "run", 3)][:10], "service": [x[0] for x in _rows(r, "service", 3) if not NOISE_SVC.match(x[1])][:10],
+             "blind": r.get("audit") is False, "offline": bool(case.net),
              "cmds": [x[1] or x[0] for x in _rows(r, "procs", 2)][:25]}
     emit("\nЧто сделал файл:")
     for x in rows:
@@ -285,6 +288,10 @@ def conclude(case, r, emit):
         emit("\nФайл в Песочнице не запустился" + (f": {_s(r['error'])}" if r.get("error") else "") + ". О нём ничего не известно.")
     else:
         out = 0, ["clean", "Плохого не увидел"]
+        if facts["blind"]:
+            emit("\nСлежка за паролями-приманками в этот раз не сработала, поэтому про них ничего сказать нельзя.")
+        if case.net:
+            emit("\nФайлу не хватило интернета: он мог показать не всё, что умеет.")
         emit("\nПлохого не увидел. Это не обещание, что файл безопасен: хитрый вирус узнаёт Песочницу и притворяется обычной программой, а интернета внутри нет.")
     return *out, {"acts": rows, "net": case.net, "facts": facts, "score": score}
 

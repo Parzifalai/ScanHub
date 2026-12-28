@@ -865,6 +865,9 @@ def t_sandbox():
     check("Песочница: установщик со службой и автозагрузкой — нормально", say(service=[["AppSvc", "C:\\Program Files\\App\\s.exe", "new"]],
           run=[["HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run|App", "C:\\Program Files\\App\\a.exe", "new"]])[0] == "clean")
     check("Песочница: системные задания и службы не считаются", not say(task=[["\\Microsoft\\Windows\\X", "x.exe", "new"]], service=[["Bits", "C:\\WINDOWS\\system32\\svchost.exe -k", "changed"]])[1])
+    wix = 'rundll32.exe "C:\\Windows\\Installer\\MSIB4CC.tmp",zzzzInvokeManagedCustomActionOutOfProc SfxCA_1 25 A!B'
+    check("Песочница: действие установщика WiX — не тревога", say(procs=[["a", "a.msi"], ["r", wix]])[0] == "clean")
+    check("Песочница: чужая библиотека через rundll32 — тревога", say(procs=[["a", "a.exe"], ["r", 'rundll32.exe "C:\\Users\\Public\\x.tmp",zzzzInvokeManagedCustomActionOutOfProc 1']])[0] != "clean")
     check("Песочница: не запустился — неизвестно, а не чисто", say(procs=[], error="нет программы")[0] == "unknown")
     for junk in ({"procs": 5, "reads": {"a": 1}, "hurt": "x", "sec": 1}, {"run": [[1]], "service": [None], "dns": [3], "drop": [["a"]], "sec": 0}):
         try:
@@ -891,6 +894,24 @@ def t_sandbox():
         check("Песочница: документы и архивы не запускаем", not sandbox.can(p) and sandbox.can(exe))
     finally:
         shutil.rmtree(d, ignore_errors=True)
+
+
+def t_sandbox_watch():
+    """Наблюдатель Песочницы: сравнение «до и после» работает, а имена функций не перехвачены командами PowerShell (так уже было с Diff).
+    Сам наблюдатель здесь не запускается: берём из него только функцию сравнения."""
+    src = open(os.path.join(scanhub.ROOT, "sandbox_watch.ps1"), encoding="utf-8").read()
+    names = re.findall(r"(?m)^function ([\w-]+)", src)
+    line = next(x for x in src.splitlines() if x.startswith("function Compare-Snap("))
+    ps = line + """
+$a = New-Object Collections.ArrayList; $b = New-Object Collections.ArrayList; $c = New-Object Collections.ArrayList
+Compare-Snap @{x='1';y='2'} @{x='1';y='3';z='4'} $a; Compare-Snap @{} @{q='7'} $b; Compare-Snap @{x='1'} @{x='1'} $c
+$bad = @('%s'.Split(',') | Where-Object { Get-Alias $_ -ErrorAction SilentlyContinue })
+ConvertTo-Json @{a=$a; b=$b; c=$c; bad=$bad} -Depth 6 -Compress""" % ",".join(names)
+    r = json.loads(subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=60).stdout)
+    check("наблюдатель: имена функций свободны", r["bad"] == [], str(r["bad"]))
+    check("наблюдатель: видит новое и изменённое", sorted(r["a"]) == [["y", "3", "changed"], ["z", "4", "new"]], str(r["a"]))
+    check("наблюдатель: одно изменение не теряется, ничего — пусто", r["b"] == [["q", "7", "new"]] and r["c"] == [])
+    check("наблюдатель: есть защита от запуска на настоящем компьютере", "WDAGUtilityAccount" in src and "exit 9" in src)
 
 
 def t_own_opinion():
