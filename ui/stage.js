@@ -330,7 +330,7 @@ Scenes.virustotal = (g, W, H, t, S) => {
 
 // ---------- MetaDefender: тоннель. Файл пролетает сквозь кольца, каждое кольцо — отдельный антивирус
 Scenes.metadefender = (g, W, H, t, S) => {
-  const {sent, E, sending, asking} = cloudState(S), n = Math.max(21, Math.min(30, E.length)), cx0 = W * .30, cx1 = W * .92, cy = H / 2 + 28, s = 5.4, px = W * .045; S.hits = [];
+  const {sent, E, sending, asking} = cloudState(S), n = S.k && E.length ? Math.max(2, Math.min(30, E.length)) : Math.max(21, Math.min(30, E.length)), cx0 = W * .30, cx1 = W * .92, cy = H / 2 + 28, s = 5.4, px = W * .045; S.hits = [];
   const fly = S.k ? 1 : S.l.stage === "wait" ? (t * .22) % 1 : -1;
   sheet(g, S, px, cy - 12 * s, s, (i, c, q, r) => ({a: (q / 34 * .7 + rnd(i) * .3) > 1 - sent ? .18 : 1}), 34, 24);
   for (let i = 0; i < n; i++) {

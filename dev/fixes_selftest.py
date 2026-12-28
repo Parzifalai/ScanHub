@@ -606,6 +606,69 @@ def t_code_everywhere():
         services._speed.update(bps=0, at=0)
 
 
+def t_few_engines():
+    """В базе MetaDefender старый ответ двух антивирусов: файл отправляется заново; без разрешения — честная пометка"""
+    real, nap = services.request, services.nap
+
+    def rep(n):
+        return 200, {"scan_results": {"progress_percentage": 100, "total_avs": n, "scan_details": {f"A{i}": {"scan_result_i": 0} for i in range(n)}}}
+
+    def fake(url, headers, data=None, method=None, timeout=120):
+        if data:
+            fake.sent += 1
+            return (200, {"data_id": "7"}) if fake.ok else (500, {})
+        return rep(21) if "/file/7" in url else rep(fake.base)
+    services.request, services.nap = fake, lambda *a: None
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            exe = os.path.join(d, "a.exe")
+            with open(exe, "wb") as h:
+                h.write(b"MZ")
+
+            def go(on, ok=True, base=2):
+                fake.sent, fake.ok, fake.base, det = 0, ok, base, []
+                v = services.run("metadefender", "lookup", "k", exe, lambda s: None, lambda: False, details=det, send_missing=on)[1][0]
+                return v, fake.sent, len(det), det[0]["total"], bool(det[0].get("few")), bool(det[0].get("refreshed")), bool(det[0].get("old_only"))
+            check("старый ответ двух антивирусов: файл проверен заново", go(True) == ("clean", 1, 1, 21, False, True, False), go(True))
+            check("отправка запрещена: файл не уходит, пометка есть", go(False) == ("clean", 0, 1, 2, True, False, False), go(False))
+            check("отправить не вышло: старый ответ с пометкой", go(True, False) == ("clean", 1, 1, 2, True, False, True), go(True, False))
+            check("полный ответ в базе: ничего не отправляем", go(True, True, 21) == ("clean", 0, 1, 21, False, False, False))
+    finally:
+        services.request, services.nap = real, nap
+
+
+def t_verdict_speed():
+    """Тревог нет — агент отвечает сразу, без поиска; есть тревога — не больше четырёх запросов"""
+    import assistant
+    job = {"id": "x", "steps": [], "no_web": True, "calls_left": 1}
+    check("поиск закрыт, когда тревог нет", "ошибка" in assistant.agent_call(job, {}, "web_search", {"query": "a"}))
+    real = assistant.run_tool
+    assistant.run_tool = lambda *a: "ok"
+    try:
+        job = {"id": "x", "steps": [], "calls_left": 4}
+        r = [assistant.agent_call(job, {}, "web_search", {"query": "a"}) for _ in range(6)]
+        check("после четырёх запросов агент должен отвечать", r[:4] == ["ok"] * 4 and all("закончились" in x for x in r[4:]), r)
+        job = {"id": "x", "steps": []}
+        check("в обычном разговоре предела нет", all(assistant.agent_call(job, {}, "web_search", {"query": "a"}) == "ok" for _ in range(9)))
+    finally:
+        assistant.run_tool = real
+    old = dict(scanhub.jobs)
+    try:
+        scanhub.jobs.clear()
+        for i, v in enumerate(("clean", "clean", "unknown")):
+            scanhub.jobs[str(i)] = {"id": str(i), "tool": "yara", "tool_name": "YARA", "status": "done", "verdict": [v, v], "batch": "b", "target": "", "lines": [], "mode_label": ""}
+        ask = lambda: scanhub._verdict_payload({"scope": "check", "jobs": ["0", "1", "2"], "target": ""})["calm"]
+        check("чистая проверка — спокойная", ask() is True)
+        scanhub.jobs["2"]["details"] = [{"positives": 1}]
+        check("одна тревога антивируса — уже не спокойная", ask() is False)
+        del scanhub.jobs["2"]["details"]
+        scanhub.jobs["1"]["verdict"] = ["error", "сбой"]
+        check("проверил только один сканер — не спокойная", ask() is False)
+    finally:
+        scanhub.jobs.clear()
+        scanhub.jobs.update(old)
+
+
 def t_body():
     """Файл отправляется кусками: ничего не теряется, повтор начинается с начала, «Остановить» работает."""
     with tempfile.TemporaryDirectory() as d:

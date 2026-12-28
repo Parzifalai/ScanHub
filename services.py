@@ -737,6 +737,29 @@ def _code(s, service, target, asar, stopped):
         s.part = ""
 
 
+FEW_AVS = 10                                               # у MetaDefender бывает старая запись, где файл смотрели 2 антивируса из 20
+
+
+def _refresh(s, old, target, v, emit, stopped):
+    """В базе только старый ответ пары антивирусов: отправить файл и получить свежий. Не вышло — остаётся старый, с пояснением."""
+    emit(f"  это старая запись: файл тогда смотрели всего {old['total']} из двух десятков антивирусов. Отправляю его на новую проверку.")
+    s.progress("в базе старый ответ, отправлю файл")
+    try:
+        _turn("metadefender", target, stopped)
+        s.auto = True
+        new = s.upload(target)
+    except (ServiceError, OSError) as e:
+        emit(f"  новой проверки не вышло: {e}")
+        old["old_only"] = str(e)[:200]
+        return v
+    if (s.details[-1].get("total") or 0) < old["total"]:
+        s.details.pop()
+        return v
+    s.details.remove(old)
+    s.details[-1].update(sent=True, refreshed=True)
+    return new
+
+
 def run(service, action, key, target, emit, stopped, limit=None, details=None, send_missing=False, progress=None):
     """Выполнить действие сервиса; вернуть (код, [вердикт, подпись]). details — сюда складываются подробности по файлам."""
     s = SERVICES[service](key, emit, stopped, details)
@@ -766,6 +789,11 @@ def run(service, action, key, target, emit, stopped, limit=None, details=None, s
                 except OSError as e:
                     emit(f"  не прочитать файл: {e}")
             v = worst(verdicts)
+            last = s.details[-1] if s.details else {}
+            if service == "metadefender" and files == [target] and not last.get("missing") and 0 < (last.get("total") or 0) < FEW_AVS:
+                last["few"] = True
+                if send_missing and not stopped() and os.path.splitext(target)[1].lower() in AUTO_UPLOAD:
+                    v = _refresh(s, last, target, v, emit, stopped)
             miss = s.details[-1] if s.details and s.details[-1].get("missing") else None
             if send_missing and miss and files == [target] and hasattr(s, "upload") and not stopped():
                 if os.path.splitext(target)[1].lower() not in AUTO_UPLOAD:

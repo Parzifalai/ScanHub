@@ -538,7 +538,8 @@ function detailsHtml(r){
   if (r.tool === "virustotal" && D.length)
     return `<p class="det-lead">Одно-два срабатывания эвристики почти всегда ложные; опасно, когда файл узнают многие.</p>` + D.map(vtBlock).join("");
   if (r.tool === "metadefender" && D.length)
-    return `<p class="det-lead">Одно срабатывание здесь — обычно ложная тревога.</p>` + D.map(d => vtBlock(d, "MetaDefender")).join("");
+    return (D.length === 1 && D[0].few ? `<div class="det-note">Остальные антивирусы этот файл не проверяли: в базе MetaDefender лежит старый ответ, где их всего ${D[0].total}. ${
+      D[0].old_only ? "Отправить файл заново не получилось: " + esc(D[0].old_only) : "Чтобы его посмотрели все, файл нужно отправить заново."}</div>` : `<p class="det-lead">Одно срабатывание здесь — обычно ложная тревога.</p>`) + D.map(d => vtBlock(d, "MetaDefender")).join("");
   if (r.tool === "circl" && D.length)
     return `<p class="det-lead">CIRCL hashlookup — база известных файлов (NIST NSRL: файлы из дистрибутивов программ, сборки Windows и Linux). Он не ищет вирусы, а подтверждает, что файл оригинальный.</p>` +
       D.map(d => `<div class="det-file"><div class="det-h"><b>${esc(d.name)}</b><span class="pill ${d.malicious ? "warn" : d.known ? "ok" : ""}">${d.malicious ? "есть отметка" : d.known ? "известный файл" : "нет в базе"}</span></div>
@@ -627,7 +628,7 @@ function renderSimpleResult(){
     return (isBg(r) ? "отправляется в фоне" : L.stage === "turn" ? "ждёт очереди на отправку" : p.t || "проверяет…") + (p.f != null ? ` · ${Math.round(p.f * 100)}%` : "") + (s != null ? ` · ${leftText(s)}` : r.started ? ` · ${el(r)}` : "") };
   const vtSum = r => { const d = (r.details || []).filter(x => !x.missing); if (!d.length) return null;
     const hits = d.reduce((n, x) => n + (x.engines || []).filter(e => e.c === "malicious" || e.c === "suspicious").length, 0);
-    return (d[0].part ? "отправил код программы: " : d[0].sent ? "в базе не было, отправил файл: " : "") + (d.length === 1 ? (hits ? `тревогу подняли ${hits} из ${d[0].total}` : `чисто у всех ${d[0].total}`) : (hits ? `тревоги в ${d.filter(x => x.positives || x.suspicious).length} из ${d.length} файлов` : `чисто, файлов: ${d.length}`)) };
+    return (d[0].part ? "отправил код программы: " : d[0].refreshed ? "в базе был старый ответ, проверил файл заново: " : d[0].sent ? "в базе не было, отправил файл: " : "") + (d.length === 1 ? (hits ? `тревогу подняли ${hits} из ${d[0].total}` : (d[0].few ? `в базе старый ответ, смотрели только ${d[0].total}: чисто` : `чисто у всех ${d[0].total}`)) : (hits ? `тревоги в ${d.filter(x => x.positives || x.suspicious).length} из ${d.length} файлов` : `чисто, файлов: ${d.length}`)) };
   const polyWhy = r => { const a = ["threat", "suspicious"].includes(r.verdict?.[0]) && (r.details || []).find(d => d.level === r.verdict[0])?.acts?.find(x => x.kind === "decisive" || x.kind === "core");
     return a ? (r.verdict[0] === "threat" ? "опасно: " : "подозрительно: ") + a.text : "" };
   const plain = r => r.status === "running" ? plainRun(r) :

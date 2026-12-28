@@ -1994,12 +1994,18 @@ def _verdict_payload(body):
             for d in (jobs.get(j) or {}).get("details") or []:
                 if isinstance(d, dict) and d.get("verdict") in ("threat", "suspicious") and d.get("name"):
                     queries.append(os.path.basename(d["name"]))
+    # тревог нет и антивирусы действительно посмотрели: агенту незачем долго искать
+    rows = [jobs.get(j) or {} for j in ids] if scope not in ("deep", "ultra") else []
+    calm = sum((r.get("verdict") or [""])[0] == "clean" for r in rows) >= 2 and not any(
+        (r.get("verdict") or [""])[0] in ("threat", "suspicious")
+        or any(isinstance(d, dict) and (d.get("verdict") in ("threat", "suspicious") or d.get("positives") or d.get("suspicious") or d.get("malicious"))
+               for d in r.get("details") or []) for r in rows)
     seen, q = set(), []
     for x in queries:
         if x and x.lower() not in seen:
             seen.add(x.lower())
             q.append(x)
-    return {"context": text, "queries": q[:4], "scope": scope if scope in ("deep", "ultra") else "check"}
+    return {"context": text, "queries": q[:4], "calm": calm, "scope": scope if scope in ("deep", "ultra") else "check"}
 
 
 def _summary_save(kind, private):
