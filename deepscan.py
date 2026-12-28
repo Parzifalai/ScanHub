@@ -1,5 +1,6 @@
 """Глубокая проверка: все сканеры по очереди, один запрос прав администратора, общий итог."""
 import atomtraits
+import gaps
 import json
 import os
 import subprocess
@@ -20,7 +21,8 @@ ORDER = ["threat", "suspicious", "error", "unknown", "clean", "skipped"]
 RISKY = (".exe", ".dll", ".scr", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".hta", ".jar", ".lnk", ".msi", ".sys", ".com")
 APPDATA_EXT = (".exe", ".scr", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".hta", ".lnk", ".com", ".pif", ".wsf")
 SCAN_EXT = RISKY + (".zip", ".rar", ".7z", ".iso", ".img", ".cab", ".docm", ".xlsm", ".pptm", ".doc", ".xls", ".pdf",
-                    ".apk", ".py", ".wsf", ".vbe", ".jse", ".cpl", ".pif", ".msix", ".appx")
+                    ".apk", ".py", ".wsf", ".vbe", ".jse", ".cpl", ".pif", ".msix", ".appx", ".xll", ".chm", ".sct", ".psm1", ".one", ".rtf",
+                    ".vhd", ".vhdx", ".xlsb", ".xlam", ".xltm", ".dotm", ".ppam", ".ppsm", ".gz", ".tgz", ".tar")
 
 
 def hot_spots():
@@ -1569,8 +1571,8 @@ class DeepScan:
                 if root.count(os.sep) - base.count(os.sep) >= 4 or "\\claude\\" in root.lower() + "\\":
                     dirs[:] = []
                 for n in names:
-                    if n.lower().endswith(SCAN_EXT):
-                        f = os.path.join(root, n)
+                    f = os.path.join(root, n)
+                    if n.lower().endswith(SCAN_EXT) or os.path.splitext(n)[1].lower() in gaps.PLAIN_EXT and gaps.program_inside(f):
                         try:
                             if os.path.getsize(f) <= 100 * 1024 * 1024:
                                 files.append(f)
@@ -1594,8 +1596,8 @@ class DeepScan:
             return self.fail(s, "нет баз", "у ClamAV не скачаны базы — файлы этим движком не проверены", {"run": ["clamav", "update"]})
         listfile, files = self._targets_file()
         self.emit(f"  проверяю {len(files)} файлов: программы, скрипты, архивы и документы из Загрузок, Рабочего стола, TEMP, автозагрузки и AppData…")
-        code, lines = self.run_tool([exe, f"--database={db}", "--infected", "--max-filesize=50M", "--max-scansize=60M",
-                                     "--max-recursion=6", "--max-files=300", "--max-scantime=30000",
+        code, lines = self.run_tool([exe, f"--database={db}", "--infected", "--max-filesize=100M", "--max-scansize=200M",
+                                     "--max-recursion=10", "--max-files=2000", "--max-scantime=30000", "--alert-encrypted=yes", "--alert-exceeds-max=yes",
                                      f"--file-list={listfile}"], cwd=ts["path"], timeout=1500)
         os.unlink(listfile)
         found = {}
@@ -1608,13 +1610,17 @@ class DeepScan:
             tail = " · ".join(l.strip() for l in lines[-3:] if l.strip())[:200]
             return self.fail(s, f"ошибка (код {code})", f"ClamAV завершился с ошибкой (код {code}){': ' + tail if tail else ''}",
                              {"run": ["clamav", "update"]})
+        found, locked, cut = gaps.split_clam(found)
+        g = gaps.note(locked, cut)
+        gaps.tell(g, lambda x: self.emit("  " + x))
+        rest = f", не досмотрел файлов: {g['n']}" if g else ""
         if not found:
-            return s.update(verdict="clean", label="угроз нет")
+            return s.update(verdict="clean", label="угроз нет" + rest)
         v, real, fp = self.verify_findings(found, "ClamAV")
         self.add_files(s, found, "ClamAV")
         s["findings"] += real[:30] + fp[:30]
         s.update(verdict=v, label=(f"угроз: {len(real)}" if real else "угроз нет") +
-                 (f", ложных тревог ClamAV: {len(fp)}" if fp else ""))
+                 (f", ложных тревог ClamAV: {len(fp)}" if fp else "") + rest)
 
     def verify_findings(self, found, engine):
         v, real, fp, suspects = verify(found, engine, self.ctx["config"](), self.stopped)

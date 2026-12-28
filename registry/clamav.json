@@ -53,7 +53,7 @@
         "--database={dir}\\database",
         "--recursive",
         "--infected",
-        "--max-filesize=4000M",
+        "--max-filesize=2000M",
         "--max-scansize=4000M",
         "{target}"
       ]

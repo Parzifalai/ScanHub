@@ -1179,6 +1179,56 @@ def t_counts():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def t_gaps():
+    """Сканер не досмотрел файл — это не «чисто». И программа под чужим расширением не прячется от отбора."""
+    import io
+    import zipfile
+    import gaps
+    import scanhub
+    import services
+    f, locked, cut = gaps.split_clam({"a.zip": "Heuristics.Encrypted.Zip", "b.zip": "Heuristics.Limits.Exceeded.MaxRecursion", "c.exe": "Win.Trojan.X"})
+    check("ClamAV: пароль и предел отделены от находок", list(f) == ["c.exe"] and locked == ["a.zip"] and cut == ["b.zip"], (f, locked, cut))
+    g = gaps.note(["x\\a.zip"], [])
+    check("архив под паролем: итог не «чисто»", gaps.verdict(g, True)[0] == "unknown" and g["locked"] == ["a.zip"], g)
+    check("всё досмотрено: пометки нет", gaps.note([], [], 0) is None)
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w") as z:
+        z.writestr("deep.txt", "marker")
+    c = io.BytesIO()
+    with zipfile.ZipFile(c, "w") as z:
+        z.writestr("in.zip", b.getvalue())
+    st = {}
+    got = [n for n, _ in gaps.zip_members(io.BytesIO(c.getvalue()), st)]
+    check("zip в zip: содержимое видно", got == ["in.zip", "deep.txt"] and not st.get("cut"), (got, st))
+    raw = bytearray(b.getvalue())
+    i = raw.index(b"PK\x01\x02")
+    raw[i + 8] |= 1
+    st = {}
+    check("zip под паролем: помечен", list(gaps.zip_members(io.BytesIO(bytes(raw)), st)) == [] and st.get("locked"), st)
+    d = tempfile.mkdtemp()
+    try:
+        open(os.path.join(d, "photo.jpg"), "wb").write(b"MZ" + b"\0" * 200)
+        open(os.path.join(d, "note.txt"), "w").write("просто текст" * 20)
+        files = scanhub.smart_files(d)[0]
+        check("программа под видом картинки попадает в быструю проверку", [os.path.basename(x) for x in files] == ["photo.jpg"], files)
+        check("и в онлайн-сервисы тоже", [os.path.basename(x) for x in services.files_for(d, 5)[0]] == ["photo.jpg"])
+        p, n, keep = os.path.join(d, "s.json"), [0], os.replace
+
+        def busy(a, b):
+            n[0] += 1
+            if n[0] < 3:
+                raise PermissionError(5, "занят")
+            return keep(a, b)
+        os.replace = busy
+        try:
+            scanhub.save_json(p, {"a": 1})
+        finally:
+            os.replace = keep
+        check("история сохраняется, даже если файл на миг занят", scanhub.load_json(p, None) == {"a": 1} and n[0] == 3, n)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def t_volume():
     """Громкость Sandbox: пределы, сохранение и возврат прежней."""
     import sandbox

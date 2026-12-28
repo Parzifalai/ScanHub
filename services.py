@@ -20,6 +20,7 @@ import urllib.request
 import uuid
 
 import appcode
+import gaps
 import live
 
 RISKY = {".exe", ".dll", ".scr", ".msi", ".com", ".sys", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse",
@@ -70,17 +71,20 @@ def files_for(target, limit):
     """Файл — он сам; папка — до limit самых свежих «опасных» файлов."""
     if os.path.isfile(target):
         return [target], 0
-    found = []
+    found, hidden = [], set()                              # hidden: программы под чужим расширением
     for root, _, names in os.walk(target):
         for n in names:
-            if os.path.splitext(n)[1].lower() in RISKY:
-                p = os.path.join(root, n)
+            ext, p = os.path.splitext(n)[1].lower(), os.path.join(root, n)
+            fake = ext in gaps.PLAIN_EXT and gaps.program_inside(p)
+            if fake:
+                hidden.add(p)
+            if fake or ext in RISKY:
                 try:
                     found.append((os.path.getmtime(p), p))
                 except OSError:
                     pass
     # сначала программы и скрипты (их чаще всего подменяют), потом библиотеки и архивы; внутри — самые свежие
-    prio = lambda p: 0 if p.lower().endswith((".exe", ".msi", ".scr", ".com")) else 1 if p.lower().endswith((".bat", ".cmd", ".ps1", ".vbs", ".js", ".hta", ".jar")) else 2
+    prio = lambda p: 0 if p in hidden or p.lower().endswith((".exe", ".msi", ".scr", ".com")) else 1 if p.lower().endswith((".bat", ".cmd", ".ps1", ".vbs", ".js", ".hta", ".jar")) else 2
     found.sort(key=lambda x: (prio(x[1]), -x[0]))
     return [p for _, p in found[:limit]], max(0, len(found) - limit)
 

@@ -9,6 +9,7 @@ import hashlib
 import io
 import quiet
 import json
+import gaps
 import live
 import os
 import re
@@ -155,14 +156,17 @@ def iter_files(target, max_depth=12):
             yield os.path.join(root, f)
 
 
-def scan(files, emit=print, stopped=lambda: False, progress=None, time_limit=None, max_size=MAX_FILE):
+def scan(files, emit=print, stopped=lambda: False, progress=None, time_limit=None, max_size=MAX_FILE, per_file=20, miss=None):
     """Проверить файлы. Возвращает (найдено {путь: [правила]}, проверено, ошибок)."""
     import yara_x
     live.stage("load")
     rules = load()
     live.stage("look")
     sc = yara_x.Scanner(rules)
-    sc.set_timeout(8)
+    sc.set_timeout(per_file)
+    miss = miss if miss is not None else {}
+    for k in ("locked", "cut", "unread"):
+        miss.setdefault(k, [])
     found, n, errs, t0 = {}, 0, 0, time.time()
     skipped_big = []
     for path in files:
@@ -179,16 +183,40 @@ def scan(files, emit=print, stopped=lambda: False, progress=None, time_limit=Non
             res = sc.scan_file(path)
         except Exception:
             errs += 1
+            miss["unread"].append(path)
             continue
         n += 1
         if n % 10 == 0:
             live.tell(done=n)
         if progress and n % 50 == 0:
             progress(n)
-        hits = [r for r in res.matching_rules]
+        row = lambda r, inner="": {"id": r.identifier, "ns": r.namespace, "in": inner,
+                                   "desc": (f"{inner}: " if inner else "") + dict(r.metadata).get("description", ""), "sev": severity(r.identifier)}
+        hits = [row(r) for r in res.matching_rules]
+        try:
+            packed = zipfile.is_zipfile(path)
+        except OSError:
+            packed = False
+        if packed:                                         # правила видят архив сжатым, поэтому содержимое проверяем отдельно
+            st, seen = {}, {h["id"] for h in hits}
+            for name, body in gaps.zip_members(path, st):
+                if stopped():
+                    break
+                try:
+                    sc.set_global("filename", os.path.basename(name))
+                    sc.set_global("filepath", path + "\\" + name)
+                    sc.set_global("extension", os.path.splitext(name)[1].lower())
+                    for r in sc.scan(body).matching_rules:
+                        if r.identifier not in seen:
+                            seen.add(r.identifier)
+                            hits.append(row(r, name))
+                except Exception:
+                    st["cut"] = True
+            for k in ("locked", "cut"):
+                if st.get(k):
+                    miss[k].append(path)
         if hits:
-            found[path] = [{"id": r.identifier, "ns": r.namespace,
-                            "desc": dict(r.metadata).get("description", ""), "sev": severity(r.identifier)} for r in hits]
+            found[path] = hits
             emit(f"  ⚠ {path}\n      " + "\n      ".join(f"{h['id']}" + (f" — {h['desc']}" if h["desc"] else "") for h in found[path][:4]))
     if skipped_big:
         emit(f"  пропущено больших файлов (больше {max_size // 2 ** 20} МБ): {len(skipped_big)}")
@@ -212,11 +240,15 @@ def scan_target(target, emit, stopped, cfg, smart=None, progress=None, more=()):
         emit(f"Файлов: {len(files)}")
     total = len(files)
     live.tell(count=total)
-    found, n, errs = scan(files, emit, stopped, progress=(lambda k: progress(f"{k} из {total} файлов")) if progress else None,
+    miss = {}
+    found, n, errs = scan(files, emit, stopped, per_file=120 if total <= 3 else 20, miss=miss, progress=(lambda k: progress(f"{k} из {total} файлов")) if progress else None,
                           max_size=None)
     emit(f"\nПроверено: {n}" + (f", не удалось прочитать: {errs}" if errs else ""))
+    g = gaps.note(miss["locked"], miss["cut"], len(miss["unread"]))
+    gaps.tell(g, emit)
+    live.tell(gaps=g)
     if not found:
-        return 0, ["clean", "Чисто"], []
+        return 0, gaps.verdict(g, os.path.isfile(target)) if g and not stopped() else ["clean", "Чисто"], []
     return judge(found, emit, cfg, stopped)
 
 

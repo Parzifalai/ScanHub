@@ -166,3 +166,16 @@ MalwareBazaar: на сегодня запросы закончились	Malware
 Это быстрая проверка.	This was a quick check.
 всего в папке	total in the folder
 проверка сканера	scanner check
+Архив под паролем, содержимое не проверено	The archive is password-protected, its contents were not checked
+Не смог прочитать файл	Could not read the file
+Не удалось прочитать файлов:	Files that could not be read:
+Под паролем, внутрь не заглянул ни один сканер:	Password-protected, no scanner looked inside:
+Под паролем, внутрь не заглянуть	Password-protected, cannot look inside
+Под паролем, внутрь не заглянуть:	Password-protected, cannot look inside:
+Разобрал не до конца	Not fully unpacked
+Разобрано не до конца:	Not fully unpacked:
+Распакуй архив и проверь папку с файлами, сами файлы не открывай.	Unpack the archive and check the folder, but do not open the files themselves.
+Распакуй и проверь содержимое отдельно.	Unpack it and check the contents separately.
+Снаружи опасного нет, но внутрь сканеры не попали. Вирусы часто присылают именно так, вместе с паролем.	Nothing dangerous on the outside, but the scanners could not get in. Viruses are often sent exactly like this, together with the password.
+Угроз нет, не досмотрел файлов:	No threats, files not fully inspected:
+не досмотрел файлов:	files not fully inspected:

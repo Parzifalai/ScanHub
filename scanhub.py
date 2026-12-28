@@ -82,6 +82,7 @@ import atomtraits
 import dieinfo
 import starts
 import hwcheck
+import gaps
 import live
 import services
 import chats
@@ -152,7 +153,13 @@ def save_json(path, value):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(value, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    for i in range(20):                    # файл на миг держит антивирус или чтение из другого потока: ждём, а не теряем запись
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:
+            if i == 19:
+                raise
+            time.sleep(0.05)
 
 
 SECRET_KEYS = ("virustotal_key", "filescan_key", "metadefender_key", "hybrid_key", "bazaar_key", "github_token", "gemini_key", "deepseek_key",
@@ -939,14 +946,16 @@ def start_job(tid, mode_id, target, batch=None, full=False):
             listfile = os.path.join(DATA, f"list_{uuid.uuid4().hex[:8]}.txt")
             with open(listfile, "w", encoding="utf-8") as f:
                 f.write("\n".join(files))
-            cmd = [exe, f"--database={install_dir}\\database", "--infected", "--max-filesize=4000M", "--max-scansize=4000M",
-                   "--max-recursion=6", f"--file-list={listfile}"]
+            cmd = [exe, f"--database={install_dir}\\database", "--infected", "--max-filesize=2000M", "--max-scansize=4000M",
+                   f"--file-list={listfile}"]
         else:
             cmd = [exe, "--no-update", "path"] + files
         if not files:
             cmd = None
     if tid == "clamav" and cmd and batch and target and os.path.isdir(target):
         cmd = [x for x in cmd if x != "--infected"]          # пусть называет каждый файл: по ним видно, сколько уже проверено
+    if tid == "clamav" and cmd and mode.get("multi"):      # пусть сам говорит, чего не досмотрел: без этого он молча пишет «чисто»
+        cmd = [cmd[0], "--alert-encrypted=yes", "--alert-exceeds-max=yes", "--max-scantime=900000"] + list(cmd[1:])
     if tid == "atomscan" and cmd and mode_id != "version" and "--no-update" not in cmd:
         cmd = [cmd[0], "--no-update"] + list(cmd[1:])        # правила обновляет atomtraits — без образцов вирусов
     more = []                                              # батник: вместе с ним проверяем файлы, которые он запускает
@@ -1260,6 +1269,13 @@ def start_job(tid, mode_id, target, batch=None, full=False):
                     if l.strip().endswith(" FOUND") and ": " in l:
                         path, name = l.strip()[:-6].rsplit(": ", 1)
                         found[path] = name
+                found, locked, cut = gaps.split_clam(found)
+                g = gaps.note(locked, cut)
+                if g:
+                    live.tell(gaps=g)
+                    gaps.tell(g, job["lines"].append)
+                    if not found:
+                        code, v = 0, gaps.verdict(g, os.path.isfile(target))
                 if found:
                     job["lines"].append("\n[ScanHub] перепроверяю находки: цифровые подписи и VirusTotal…")
                     vv, real, fp, sus = deepscan.verify(found, "ClamAV", config(), lambda: job.get("stop"))
@@ -1281,7 +1297,10 @@ def start_job(tid, mode_id, target, batch=None, full=False):
 SMART_EXT = {".exe": 0, ".msi": 0, ".scr": 0, ".com": 0, ".pif": 0, ".bat": 1, ".cmd": 1, ".ps1": 1, ".vbs": 1, ".vbe": 1,
              ".js": 1, ".jse": 1, ".wsf": 1, ".hta": 1, ".jar": 1, ".lnk": 1, ".py": 2, ".dll": 2, ".node": 2, ".sys": 2, ".cpl": 2, ".ocx": 2,
              ".zip": 3, ".rar": 3, ".7z": 3, ".iso": 3, ".msix": 3, ".appx": 3, ".apk": 3, ".docm": 3, ".xlsm": 3, ".pptm": 3,
-             ".doc": 4, ".xls": 4, ".pdf": 4}
+             ".doc": 4, ".xls": 4, ".pdf": 4,
+             ".mjs": 1, ".cjs": 1, ".psm1": 1, ".sct": 1, ".chm": 1, ".xll": 1, ".url": 1, ".scf": 1, ".reg": 1, ".msp": 0, ".gadget": 1,
+             ".img": 3, ".vhd": 3, ".vhdx": 3, ".cab": 3, ".gz": 3, ".tgz": 3, ".tar": 3, ".xz": 3, ".bz2": 3, ".ace": 3, ".arj": 3, ".z": 3,
+             ".xlsb": 3, ".xlam": 3, ".xltm": 3, ".dotm": 3, ".ppam": 3, ".ppsm": 3, ".one": 3, ".rtf": 4}
 
 
 def smart_files(target, limit=3000, max_mb=100):
@@ -1294,11 +1313,13 @@ def smart_files(target, limit=3000, max_mb=100):
         for n in names:
             total += 1
             pr = SMART_EXT.get(os.path.splitext(n)[1].lower())
-            if ".git" in low or pr is not None and "node_modules" in low and n.lower().endswith((".js", ".py", ".cmd", ".ps1")):
+            if ".git" in low or pr is not None and "node_modules" in low and n.lower().endswith((".js", ".mjs", ".cjs", ".py", ".cmd", ".ps1")):
                 continue                                   # тысячи мелких файлов чужих библиотек: их берёт полная проверка, а программы оттуда — и быстрая
-            if pr is None:
-                continue
             f = os.path.join(root, n)
+            if pr is None:
+                if not gaps.program_inside(f):             # программу могли назвать .txt или .jpg
+                    continue
+                pr = 0 if os.path.splitext(n)[1].lower() in gaps.PLAIN_EXT else 2
             try:
                 # программы и скрипты — любого размера: вредонос иногда специально «раздувают», чтобы антивирусы его пропустили
                 if pr <= 1 or os.path.getsize(f) <= max_mb * 2 ** 20:
@@ -1582,6 +1603,8 @@ FULL_ONLINE = {"virustotal": 40, "filescan": 60, "metadefender": 60, "circl": 60
 
 def finish_job(job):
     job["progress"] = None
+    if job["live"].get("gaps"):
+        job["gaps"] = job["live"]["gaps"]
     if job.get("count"):
         n = job["live"].get("count")
         if isinstance(n, int):

@@ -501,6 +501,11 @@ function adviceOf(rows, b){
   else if (!folder && sigs[0] && sigs[0].status === "NotSigned") notes.push("Подписи нет — это обычно для небольших программ и игр, но такие файлы стоит скачивать только с официального сайта.");
   if (!folder && known.length) notes.push(`Файл есть в базе известных файлов CIRCL/NIST NSRL: это оригинальный файл из дистрибутива ${known[0].product || "программы"}, его не подменяли.`);
   if (vt && (vt.details || []).some(d => d.missing)) notes.push("VirusTotal этот файл ещё не видел — это бывает с редкими и свежими файлами.");
+  // то, внутрь чего сканеры не заглянули, — не «чисто»: говорим об этом прямо
+  const names = k => [...new Set(done.flatMap(r => r.gaps?.[k] || []))], locked = names("locked"), cut = names("cut");
+  const list = L => L.slice(0, 5).join(", ") + (L.length > 5 ? "…" : "");
+  if (locked.length) notes.push(`Под паролем, внутрь не заглянул ни один сканер: ${list(locked)}. Распакуй архив и проверь папку с файлами, сами файлы не открывай.`);
+  if (cut.length) notes.push(`Разобрано не до конца: ${list(cut)}. Распакуй и проверь содержимое отдельно.`);
   if (engines.length < 2) notes.push("Проверка неполная: сработало мало основных антивирусов — исправь ошибки ниже и проверь ещё раз.");
   if (fsNoisy) notes.push(`Filescan в этой проверке назвал опасными заведомо честные файлы (${fsFalse.slice(0, 3).map(x => x.name).join(", ")}), поэтому его тревоги учтены как слабые.`);
   // быстрая проверка папки берёт только часть файлов, а упавший сканер не проверил ничего — человеку нужно прямо сказать, что проверка неполная
@@ -514,6 +519,8 @@ function adviceOf(rows, b){
                    : {ok: "Можно запускать", warn: "Лучше не запускать", bad: "Не запускай этот файл"};
   if (deaf && okRows.length && !strong.length && !medium.length) return {cls: "i-warn", icon: "!", title: "Батник чистый, программа не проверена",
     text: "В самом батнике опасного нет. Но он запускает другую программу, а она при проверке не запустилась.", why: weak, notes};
+  if (!folder && locked.length && okRows.length && !strong.length && !medium.length) return {cls: "i-warn", icon: "!", title: "Архив под паролем, содержимое не проверено",
+    text: "Снаружи опасного нет, но внутрь сканеры не попали. Вирусы часто присылают именно так, вместе с паролем.", why: weak, notes};
   if (!okRows.length) return {cls: "i-warn", icon: "!", title: "Не удалось проверить", text: "Ни один сканер не смог выполнить проверку — смотри причины ниже.", why: [], notes: []};
   if (strong.length) return {cls: "i-bad", icon: "✕", title: W.bad, text: "Убери найденное в карантин или удали. Если это нужная программа — скачай её заново с официального сайта.", why: strong.concat(medium), notes};
   if (medium.length) return {cls: "i-warn", icon: "!", title: W.warn,
@@ -715,7 +722,9 @@ function renderSimpleResult(){
     return a ? (r.verdict[0] === "threat" ? "опасно: " : "подозрительно: ") + a.text : "" };
   const haWhy = r => { const d = (r.details || [])[0], n = (r.details || []).length === 1 && d?.runs?.length, bad = n ? d.runs.filter(x => ["threat", "suspicious"].includes(x.v)) : [];
     return bad.length ? `угрозу увидел в ${bad.length} из ${n} запусков (${[...new Set(bad.map(x => x.year))].join(", ")})` + (d.av ? `, антивирусы: ${d.av.hits} из ${d.av.total}` : "") : "" };
+  const sealed = r => r.gaps && r.verdict?.[0] === "unknown";     // сканер сработал, но внутрь файла не попал
   const plain = r => r.status === "running" ? plainRun(r) :
+    r.gaps && ["clean", "unknown"].includes(r.verdict?.[0]) ? r.verdict[1].charAt(0).toLowerCase() + r.verdict[1].slice(1) :
     (r.tool === "virustotal" || r.tool === "metadefender") && vtSum(r) ? vtSum(r) :
     // CIRCL не ищет вирусы — он только подтверждает, что файл оригинальный из известного дистрибутива
     r.tool === "circl" ? ((r.details || []).some(d => d.malicious) ? "файл есть в базе известных, там стоит отметка «вредоносный» — одна она ничего не доказывает" :
@@ -771,8 +780,8 @@ function renderSimpleResult(){
     ${aiDone ? `<details class="vd-more"><summary>Что нашли сканеры (предварительный итог)</summary><div class="vd-more-body">${preHtml}</div></details>` : ""}
     ${qButtons(found)}
     ${running ? "" : uploadOffer(rows)}
-    ${[[rows.filter(r => !blank(r)), "Что сказал каждый сканер — нажми на строку, чтобы увидеть подробности:"],
-        [rows.filter(blank), "Эти сервисы о файле ничего не знают. Это не ошибка и не угроза:"]].filter(g => g[0].length).map(([list, head]) => `<div class="sub" style="margin-bottom:-4px">${head}</div>
+    ${[[rows.filter(r => !blank(r) || sealed(r)), "Что сказал каждый сканер — нажми на строку, чтобы увидеть подробности:"],
+        [rows.filter(r => blank(r) && !sealed(r)), "Эти сервисы о файле ничего не знают. Это не ошибка и не угроза:"]].filter(g => g[0].length).map(([list, head]) => `<div class="sub" style="margin-bottom:-4px">${head}</div>
     <ul class="scanrows">${list.map(r => `<li class="det" data-det="${esc(r.id)}" tabindex="0" role="button"><span class="dot ${r.status === "running" ? "run" : (r.verdict?.[0] || "")}"></span><b>${esc(r.tool_name)}</b> — ${esc(plain(r))}${countShort(r)}<span class="more">Подробнее ›</span></li>`).join("")}</ul>`).join("")}
     ${problemsHtml(probs, "Не участвовали или не сработали")}
     ${!running && prepMissing().length && TASK.prepare?.status !== "running" ? `<div class="row-tools"><button class="small primary" data-task-run="prepare">Подготовить ScanHub — поставить недостающие сканеры</button>
