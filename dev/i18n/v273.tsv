@@ -51,3 +51,8 @@ Sandbox уже открыт. Windows держит только один: зак�
 эмулятор Mirage (~8 МБ)	Mirage emulator (~8 MB)
 эмулятор Mirage не скачан — подозрительные программы не запускались на поддельном компьютере	Mirage emulator isn't downloaded, so suspicious programs weren't run on the fake computer
 эмулятор Mirage:	Mirage emulator:
+Громкость Sandbox	Sandbox volume
+Выключить звук Sandbox	Mute Sandbox
+Включить звук Sandbox	Unmute Sandbox
+без звука	muted
+Громкость не сохранилась	The volume was not saved

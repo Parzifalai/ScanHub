@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -965,6 +966,36 @@ def t_verdict_one_pass():
         check("режим «точно» может искать сам", not seen["cfg"].get("_no_web") and "calls_left" not in seen["job"])
     finally:
         a.t_web_search, a.t_web_fetch, a._agent, a._opinion_wait = keep
+
+
+def t_volume():
+    """Громкость Sandbox: пределы, сохранение и возврат прежней."""
+    import sandbox
+    import sound
+    check("громкость меняем только у окон Песочницы", sandbox.PLAYERS and all(x.startswith("windowssandbox") for x in sandbox.PLAYERS))
+    old, box = scanhub.CONFIG_FILE, tempfile.mkdtemp()
+    try:
+        scanhub.CONFIG_FILE = os.path.join(box, "config.json")
+        for raw, want in ((None, 30), (0, 0), (250, 100), (-5, 0), ("мусор", 30)):
+            scanhub.VOLUME[0] = None
+            scanhub.save_json(scanhub.CONFIG_FILE, {} if raw is None else {"sandbox_volume": raw})
+            check(f"громкость из настроек: {raw}", scanhub.sandbox_volume() == want, scanhub.sandbox_volume())
+    finally:
+        scanhub.CONFIG_FILE, scanhub.VOLUME[0] = old, None
+        shutil.rmtree(box, ignore_errors=True)
+    keep, now, stop = (sound.each, sound.get, sound.put), {"v": .8}, threading.Event()
+    seen = []
+    try:
+        sound.each = lambda names, act: act("v", (0, 1))
+        sound.get = lambda vol: now["v"]
+        sound.put = lambda vol, x: (seen.append(round(x, 2)), now.update(v=x))
+        t = sound.start(("x",), lambda: 20, stop)
+        time.sleep(.5)
+        stop.set()
+        t.join(3)
+        check("громкость поставили и вернули прежнюю", seen == [.2, .8], seen)
+    finally:
+        sound.each, sound.get, sound.put = keep
 
 
 def t_sandbox_stuck():

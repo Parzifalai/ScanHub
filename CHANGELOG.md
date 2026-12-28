@@ -32,6 +32,7 @@ The text of the newest version's section goes into the GitHub release descriptio
 - The Sandbox button sits right under the verdict and stays visible even if one of the services raised an alarm. Large games open in Sandbox together with their folder.
 - Sandbox takes part in a file check together with the other scanners. You can turn this off in ⚙ Settings and keep just the button.
 - Sandbox no longer moves your mouse, and its window stays off the screen: you can watch it in the live window.
+- Volume control in the Sandbox live window: it changes only the sound of Sandbox (30% by default) and is remembered.
 - Sandbox now has the shared Microsoft libraries (Visual C++, DirectX), and Unreal games go in with their whole folder. If a program only shows an error, the result says “Did not start” instead of “Saw nothing bad”.
 - The Sandbox live window is redrawn: you can see the clean Windows start, the bait appear and your file open inside.
 - Changing the language during a check no longer removes it from the screen. An earlier check can be opened in full from the recent ones.

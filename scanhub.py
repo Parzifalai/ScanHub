@@ -193,11 +193,23 @@ def unseal(value):
         return ""                     # файл с другого ПК или другой учётной записи — ключ нужно ввести заново
 
 
+VOLUME = [None]                                            # громкость Sandbox: спрашиваем несколько раз в секунду, поэтому помним
+
+
+def sandbox_volume():
+    if VOLUME[0] is None:
+        try:
+            VOLUME[0] = max(0, min(100, int(load_json(CONFIG_FILE, {}).get("sandbox_volume", 30))))
+        except (TypeError, ValueError, AttributeError):
+            VOLUME[0] = 30
+    return VOLUME[0]
+
+
 def config():
     cfg = {"github_token": "", "check_every_hours": 6, "virustotal_key": "", "filescan_key": "", "metadefender_key": "", "hybrid_key": "",
            "gemini_key": "", "deepseek_key": "", "ai_provider": "", "ai_model": "", "ai_files": "meta", "report_url": "", "lang": windows_lang(),
            "alerts_on": True,
-           "vt_files": 8, "fs_files": 20, "smart_mb": 100, "folder_full": False, "send_missing": False, "sandbox_auto": True}
+           "vt_files": 8, "fs_files": 20, "smart_mb": 100, "folder_full": False, "send_missing": False, "sandbox_auto": True, "sandbox_volume": 30}
     raw = load_json(CONFIG_FILE, {})
     cfg.update(raw)
     for k in SECRET_KEYS:
@@ -931,7 +943,7 @@ def start_job(tid, mode_id, target, batch=None):
                     code, v, job["found"] = polygon.job(mode_id, target, emit, lambda: job.get("stop"), job.setdefault("details", []),
                                                         progress=lambda x: job.__setitem__("progress", x))
                 elif m["source"]["builtin"] == "sandbox":
-                    code, v, job["found"] = sandbox.job(target, emit, lambda: job.get("stop"), job.setdefault("details", []), long=mode_id == "deep")
+                    code, v, job["found"] = sandbox.job(target, emit, lambda: job.get("stop"), job.setdefault("details", []), long=mode_id == "deep", volume=sandbox_volume)
                 elif m["source"]["builtin"] in intel.BUILTINS:
                     code, v = intel.run(m["source"]["builtin"], mode_id, target, emit, lambda: job.get("stop"), job.setdefault("details", []))
                 elif m["source"]["builtin"] == "yara":
@@ -3489,7 +3501,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                    "metadefender_key": bool(c["metadefender_key"]), "hybrid_key": bool(c["hybrid_key"]),
                                    "github_token": bool(c["github_token"]), "alerts_on": bool(c.get("alerts_on", True)),
                                    "check_every_hours": c["check_every_hours"], "vt_files": c["vt_files"], "fs_files": c["fs_files"],
-                                   "smart_mb": c["smart_mb"], "folder_full": bool(c["folder_full"]), "send_missing": bool(c["send_missing"]), "sandbox_auto": bool(c["sandbox_auto"]), "ctx_menu": ctxmenu_on(), "errors_auto": bool(c.get("errors_auto"))})
+                                   "smart_mb": c["smart_mb"], "folder_full": bool(c["folder_full"]), "send_missing": bool(c["send_missing"]), "sandbox_auto": bool(c["sandbox_auto"]), "sandbox_volume": sandbox_volume(), "ctx_menu": ctxmenu_on(), "errors_auto": bool(c.get("errors_auto"))})
         if u.path == "/api/log":
             h = next((x for x in load_json(HISTORY_FILE, []) if x["id"] == q.get("id")), None)
             if not h or not os.path.exists(h["log"]):
@@ -3675,6 +3687,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         c["send_missing"] = bool(body["send_missing"])
                     if "sandbox_auto" in body:
                         c["sandbox_auto"] = bool(body["sandbox_auto"])
+                    if "sandbox_volume" in body:
+                        c["sandbox_volume"] = VOLUME[0] = max(0, min(100, int(body["sandbox_volume"])))
                     if "check_every_hours" in body:
                         c["check_every_hours"] = max(1, min(168, int(body["check_every_hours"])))
                     if body.get("lang") in ("ru", "en"):

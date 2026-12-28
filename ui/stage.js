@@ -567,7 +567,7 @@ function openStage(id){
     document.querySelectorAll(".stg-back.out").forEach(x => x.remove());
     const w = document.createElement("div"); w.className = "stg-back";
     w.innerHTML = `<div class="stg" role="dialog" aria-modal="true" aria-labelledby="stgName"><div class="stg-scene"><canvas aria-hidden="true"></canvas>
-      <div class="stg-head"><h3 id="stgName"></h3><p class="stg-now" aria-live="polite"></p></div><div class="stg-time" id="stgTime"></div><div class="stg-tip" hidden></div>
+      <div class="stg-head"><h3 id="stgName"></h3><p class="stg-now" aria-live="polite"></p></div><div class="stg-time" id="stgTime"></div><div class="stg-tip" hidden></div><div class="stg-vol"></div>
       <button class="stg-x" data-stg-x aria-label="Закрыть">✕</button></div><ol class="stg-steps"></ol><div class="stg-body"><div class="stg-how"></div><div class="stg-ask" aria-live="polite"></div><div class="stg-det"></div></div><div class="stg-rail" role="tablist"></div></div>`;
     STAGE = {w, prev: document.activeElement, cv: w.querySelector("canvas"), html: {}};
     w.addEventListener("click", e => {
@@ -582,8 +582,10 @@ function openStage(id){
       if (document.querySelector(".mdl-back:not([hidden])")) return;         // поверх открыт вопрос: клавиши его
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeStage() }
       if ((e.key === "ArrowRight" || e.key === "ArrowLeft") && !e.target.closest?.("pre,input,textarea")) { const L = stageRows(), i = L.findIndex(x => x.id === STAGE.id); if (L.length > 1) { e.preventDefault(); openStage(L[(i + (e.key === "ArrowRight" ? 1 : -1) + L.length) % L.length].id) } }
-      if (e.key === "Tab") { const b = [...w.querySelectorAll("button,summary,a[href],a[data-link],[tabindex='0']")].filter(x => x.offsetParent), i = b.indexOf(document.activeElement); if (b.length) { e.preventDefault(); b[(i + (e.shiftKey ? -1 : 1) + b.length) % b.length].focus() } }
+      if (e.key === "Tab") { const b = [...w.querySelectorAll("button,input,summary,a[href],a[data-link],[tabindex='0']")].filter(x => x.offsetParent), i = b.indexOf(document.activeElement); if (b.length) { e.preventDefault(); b[(i + (e.shiftKey ? -1 : 1) + b.length) % b.length].focus() } }
     };
+    w.addEventListener("input", e => { if (e.target.matches("[data-vol]")) setVolume(+e.target.value) });
+    w.addEventListener("click", e => { if (e.target.closest("[data-mute]")) { const v = volNow(); setVolume(v ? 0 : VOL_WAS || 30); if (v) VOL_WAS = v } });
     document.addEventListener("keydown", STAGE.key_, true);
     STAGE.cv.addEventListener("pointermove", e => { if (STAGE?.w !== w) return; const b = STAGE.cv.getBoundingClientRect(); STAGE.mouse = [e.clientX - b.left, e.clientY - b.top]; stageWake(1.2) });
     STAGE.cv.addEventListener("pointerleave", () => { if (STAGE?.w !== w) return; STAGE.mouse = null; stageWake(1.2) });
@@ -601,6 +603,24 @@ function openStage(id){
   loadPortrait(j).then(() => stageWake(3));
   stageUpdate(); stageWake(3);
   STAGE.w.querySelector(".stg-rail .on")?.scrollIntoView({block: "nearest", inline: "nearest"});
+}
+// ---------- громкость Sandbox: меняет только её звук, остальные программы не трогает
+let VOL_WAS = 0, VOL_T = 0;
+const volNow = () => CFG?.sandbox_volume ?? 30;
+const volHtml = () => `<button data-mute></button><input type="range" min="0" max="100" step="1" data-vol aria-label="Громкость Sandbox"><output></output>`;
+function drawVolume(){
+  const b = STAGE?.w.querySelector(".stg-vol"), r = b?.querySelector("[data-vol]"); if (!r) return;
+  const v = volNow(), m = b.querySelector("[data-mute]"), t = v ? "Выключить звук Sandbox" : "Включить звук Sandbox";
+  if (+r.value !== v || !r.style.getPropertyValue("--v")) { r.value = v; r.style.setProperty("--v", v + "%") }
+  if (m.title !== t || !m.firstChild) {
+    m.title = t; m.setAttribute("aria-label", t);
+    m.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.500V5.500L7.500 9.500z"/>${v ? `<path d="M15.500 9a4.200 4.200 0 0 1 0 6M18 6.500a7.800 7.800 0 0 1 0 11"/>` : `<path d="m16 9.500 5 5m0-5-5 5"/>`}</svg>`;
+  }
+  b.querySelector("output").textContent = v ? v + "%" : "без звука";
+}
+function setVolume(v){
+  CFG.sandbox_volume = v; drawVolume();
+  clearTimeout(VOL_T); VOL_T = setTimeout(() => api("/api/config", {sandbox_volume: v}).catch(e => toast("Громкость не сохранилась", e.message, "bad")), 90);
 }
 function closeStage(){
   if (!STAGE) return;
@@ -668,6 +688,7 @@ function stageUpdate(){
   const S = STAGE.S, run = j.status === "running", v = j.verdict?.[0]; S.j = j; S.l = j.live || {};
   if (!run) S.c = TONE[v] || "mute";
   put("#stgName", "name", esc(j.tool_name));
+  put(".stg-vol", "vol", run && j.tool === "sandbox" ? volHtml() : ""); if (run && j.tool === "sandbox") drawVolume();
   put(".stg-now", "now", run ? esc(nowText(j)) : `<span class="stg-v ${TONE[v] || ""}">${esc(v === "error" ? `Не получилось: ${j.verdict[1]}` : j.verdict?.[1] || "Готово")}</span>`);
   const st = stepsOf(j);
   STAGE.w.querySelector(".stg").classList.toggle("run", run);

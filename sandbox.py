@@ -17,6 +17,7 @@ import live
 import polygon
 import polygon_judge as judge
 import quiet
+import sound
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = os.path.join(HERE, "data", "sandbox")
@@ -144,6 +145,9 @@ def busy():
     return False
 
 
+PLAYERS = ("windowssandboxremotesession.exe", "windowssandboxclient.exe")          # окна Песочницы: они же играют её звук
+
+
 def _hide(stop):
     """Держит окно Песочницы за краем экрана и сразу возвращает человеку его окно. Пока Песочница впереди, программа внутри может дёргать
     настоящую мышь. Окно ещё и прозрачное: иначе, пока его уводим, на экране мигает чёрный квадрат. Свёрнутым не держим: оно перестаёт рисовать экран."""
@@ -169,7 +173,7 @@ def _hide(stop):
         if not p:
             return False
         try:
-            return bool(k.QueryFullProcessImageNameW(p, 0, name, ctypes.byref(size))) and os.path.basename(name.value).lower() in ("windowssandboxremotesession.exe", "windowssandboxclient.exe")
+            return bool(k.QueryFullProcessImageNameW(p, 0, name, ctypes.byref(size))) and os.path.basename(name.value).lower() in PLAYERS
         finally:
             k.CloseHandle(p)
 
@@ -396,7 +400,7 @@ def conclude(case, r, emit):
     return *out, {"acts": rows, "net": case.net, "facts": facts, "score": score}
 
 
-def job(target, emit, stopped, details, long=False):
+def job(target, emit, stopped, details, long=False, volume=None):
     """Проверка из окна ScanHub. → (код, вердикт, находки для карантина)"""
     why = why_not()
     if why:
@@ -414,7 +418,7 @@ def job(target, emit, stopped, details, long=False):
     if not _one.acquire(blocking=False):
         emit("Другой файл уже проверяется в Sandbox. Дождись его.")
         return 3, ["error", "Sandbox занят"], []
-    box, away = None, threading.Event()
+    box, away, ear = None, threading.Event(), None
     d = os.path.join(BASE, time.strftime("%Y%m%d-%H%M%S"))
     try:
         if busy():
@@ -441,6 +445,7 @@ def job(target, emit, stopped, details, long=False):
         live.stage("open", run=os.path.basename(d))
         emit("Открываю чистую Windows. Её окно остаётся за краем экрана и не мешает, а экран виден здесь, в ScanHub.")
         threading.Thread(target=_hide, args=(away,), daemon=True).start()
+        ear = sound.start(PLAYERS, volume, away) if volume else None
         box = Box(config(d, app), d)
         r = _follow(d, box, emit, stopped, LONG if long else SECONDS)
         if isinstance(r, tuple):
@@ -462,6 +467,8 @@ def job(target, emit, stopped, details, long=False):
             live.stage("close")
             box.close()
         away.set()
+        if ear:
+            ear.join(3)                                    # вернуть прежнюю громкость раньше, чем откроется следующая
         shutil.rmtree(os.path.join(d, "in"), ignore_errors=True)
         _one.release()
 
