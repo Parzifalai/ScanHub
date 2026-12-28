@@ -383,7 +383,8 @@ function adviceOf(rows, b){
   const done = rows.filter(r => r.status !== "running");
   const by = id => done.find(r => r.tool === id);
   const sigs = by("signature")?.details || [];
-  const folder = b.kind === "folder" || sigs.length > 1 || /\\$/.test(b.target || "");
+  const launch = launchOf(rows);
+  const folder = b.kind === "folder" || sigs.length > 1 && !launch || /\\$/.test(b.target || "");
   const signer = f => { const s = sigs.find(x => lc(x.file) === lc(f)) || (!folder && sigs.length === 1 ? sigs[0] : null); return s?.status === "Valid" ? s.signer : null };
   const name = f => String(f || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop();   // «D:\Игры\» → «Игры», а не пустая строка
   const strong = [], medium = [], weak = [];
@@ -489,6 +490,13 @@ function adviceOf(rows, b){
   const okRows = done.filter(r => ["clean", "unknown", "threat", "suspicious"].includes(r.verdict?.[0]));
   const engines = ["defender", "clamav", "virustotal"].filter(id => ["clean", "unknown", "threat", "suspicious"].includes(by(id)?.verdict?.[0]));
   const notes = [];
+  let deaf = false;                      // батник проверен, а программа, которую он открывает, не запускалась
+  if (launch) {
+    deaf = done.filter(r => ["sandbox", "polygon"].includes(r.tool)).every(r => r.verdict?.[0] === "unknown");
+    if (launch.files.length) notes.push(`Вместе с батником проверены файлы, которые он запускает: ${launch.files.join(", ")}.`);
+    if (launch.missing.length) notes.push(`Не нашёл рядом: ${launch.missing.join(", ")}. Проверить это не вышло.`);
+    if (deaf) notes.push("Итог относится только к проверенным файлам, а не ко всей программе.");
+  }
   if (!folder && sigs[0]?.status === "Valid") notes.push(`Подписан издателем «${sigs[0].signer}», подпись цела — файл не меняли после выпуска.`);
   else if (!folder && sigs[0] && sigs[0].status === "NotSigned") notes.push("Подписи нет — это обычно для небольших программ и игр, но такие файлы стоит скачивать только с официального сайта.");
   if (!folder && known.length) notes.push(`Файл есть в базе известных файлов CIRCL/NIST NSRL: это оригинальный файл из дистрибутива ${known[0].product || "программы"}, его не подменяли.`);
@@ -504,6 +512,8 @@ function adviceOf(rows, b){
   else if (folder && failed.length) notes.push(`${failed.join(", ")} не смог проверить папку — результат неполный, запусти полную проверку папки.`);
   const W = folder ? {ok: "Можно пользоваться", warn: "Лучше не запускать программы из этой папки", bad: "В папке опасные файлы — не запускай их"}
                    : {ok: "Можно запускать", warn: "Лучше не запускать", bad: "Не запускай этот файл"};
+  if (deaf && okRows.length && !strong.length && !medium.length) return {cls: "i-warn", icon: "!", title: "Батник чистый, программа не проверена",
+    text: "В самом батнике опасного нет. Но он запускает другую программу, а она при проверке не запустилась.", why: weak, notes};
   if (!okRows.length) return {cls: "i-warn", icon: "!", title: "Не удалось проверить", text: "Ни один сканер не смог выполнить проверку — смотри причины ниже.", why: [], notes: []};
   if (strong.length) return {cls: "i-bad", icon: "✕", title: W.bad, text: "Убери найденное в карантин или удали. Если это нужная программа — скачай её заново с официального сайта.", why: strong.concat(medium), notes};
   if (medium.length) return {cls: "i-warn", icon: "!", title: W.warn,
@@ -625,6 +635,13 @@ function uploadOffer(rows){
 }
 
 // Песочница Windows: предлагаем сами, когда обычных сканеров мало, иначе оставляем тихую кнопку
+// что запускает батник: пишут Mirage и Sandbox
+const launchOf = rows => rows.flatMap(r => ["polygon", "sandbox"].includes(r.tool) ? r.details || [] : []).find(d => d.launch)?.launch;
+function launchOffer(rows){
+  const L = launchOf(rows);
+  if (!L?.folder) return "";
+  return `<div class="note info"><b>Этот батник запускает целую программу.</b> Её код лежит в папке, поэтому надёжнее проверить папку целиком.<div class="row-tools" style="margin-top:8px"><button class="small primary" data-check-folder="${esc(L.folder)}">Проверить папку</button><span class="sub" data-noi18n>${esc(L.folder)}</span></div></div>`;
+}
 function sandboxOffer(rows, b, bad){      // bad: общий итог «нельзя открывать». Тревога одного сервиса кнопку не прячет: тут Песочница как раз и нужна
   const t = tool("sandbox"), f = b.target || "";
   if (!t || b.dropped && !f || !SB_KIND.test(f) || rows.some(r => r.tool === "sandbox")) return "";
@@ -725,6 +742,7 @@ function renderSimpleResult(){
     ${b.dropped ? `<div class="sub">${esc(b.dropped)}</div>` : ""}
     ${running || b.quick || !LAST_CHECK_SUM ? "" : vdCard("check:" + simpleBatch, {scope: "check", ...LAST_CHECK_SUM,
       title: (b.dropped ? b.label : b.target || "").split("\\").filter(Boolean).pop() || "проверка файла"})}
+    ${running || b.quick ? "" : launchOffer(rows)}
     ${running || b.quick ? "" : sandboxOffer(rows, b, aiDone ? aiV === "нельзя" : cls === "i-bad")}
     ${aiDone ? `<details class="vd-more"><summary>Что нашли сканеры (предварительный итог)</summary><div class="vd-more-body">${preHtml}</div></details>` : ""}
     ${qButtons(found)}

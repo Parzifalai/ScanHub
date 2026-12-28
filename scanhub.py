@@ -80,6 +80,7 @@ from email.utils import parsedate_to_datetime
 import aiview
 import atomtraits
 import dieinfo
+import starts
 import hwcheck
 import live
 import services
@@ -907,6 +908,13 @@ def start_job(tid, mode_id, target, batch=None):
             cmd = None
     if tid == "atomscan" and cmd and mode_id != "version" and "--no-update" not in cmd:
         cmd = [cmd[0], "--no-update"] + list(cmd[1:])        # правила обновляет atomtraits — без образцов вирусов
+    more = []                                              # батник: вместе с ним проверяем файлы, которые он запускает
+    if batch and mode.get("multi") and target and os.path.isfile(target):
+        more = [f["path"] for f in starts.read(target).get("files", [])]
+        if more and tid == "clamav":
+            cmd = list(cmd) + more
+        elif more and tid == "atomscan":
+            cmd = [exe, "--no-update", "path", target] + more
     jid = uuid.uuid4().hex[:10]
     job = {"id": jid, "tool": tid, "tool_name": m["name"], "mode": mode_id, "mode_label": mode["label"],
            "target": target, "cmd": cmd, "started": now(), "finished": None, "status": "running",
@@ -932,6 +940,9 @@ def start_job(tid, mode_id, target, batch=None):
             return job
         job["cmd"] = cmd[:8] + (["…"] if len(cmd) > 8 else [])
 
+    if more and tid not in ("polygon", "sandbox"):
+        job["lines"].append("Батник запускает другие файлы, проверяю и их: " + ", ".join(os.path.basename(f) for f in more))
+
     if m["source"]["type"] == "builtin":
         def work_builtin():
             emit = job["lines"].append
@@ -951,10 +962,14 @@ def start_job(tid, mode_id, target, batch=None):
                     code, v, found = yarascan.scan_target(target, emit, lambda: job.get("stop"), config(),
                                                           smart=(lambda t: smart_files(t, 3000, config()["smart_mb"]))
                                                           if batch and not config()["folder_full"] and not dropped else None,
-                                                          progress=lambda x: job.__setitem__("progress", x))
+                                                          progress=lambda x: job.__setitem__("progress", x), more=more)
                     job["found"] = [f for f in found if f["real"]]
                 else:
                     code, v = system.signature_check(target, emit, job.setdefault("details", []))
+                    for f in more:
+                        if f.lower().endswith((".exe", ".dll", ".msi", ".com", ".scr")) and v[0] != "suspicious":
+                            c2, v2 = system.signature_check(f, emit, job["details"])
+                            code, v = (c2, v2) if v2[0] == "suspicious" else (code, v)
             except Exception as e:
                 emit(f"[ScanHub] ошибка: {e}")
                 code, v = 3, ["error", "Ошибка"]
@@ -979,6 +994,14 @@ def start_job(tid, mode_id, target, batch=None):
                                        limit=config()["vt_files" if m["source"]["service"] == "virustotal" else "fs_files"],
                                        details=job.setdefault("details", []), send_missing=bool(batch) and bool(config().get("send_missing")),
                                        progress=lambda t: job.update(progress=t))
+                for f in more[:4]:                         # соседние файлы человек не выбирал: по ним уходит только отпечаток
+                    if job.get("stop") or v[0] == "error":
+                        break
+                    emit(f"\nЕго запускает батник, сверяю только отпечаток: {os.path.basename(f)}")
+                    c2, v2 = services.run(m["source"]["service"], mode["action"], config().get(m["source"].get("key") or "", ""), f, emit,
+                                          lambda: job.get("stop"), limit=1, details=job["details"], send_missing=False)
+                    if {"threat": 2, "suspicious": 1}.get(v2[0], 0) > {"threat": 2, "suspicious": 1}.get(v[0], 0):
+                        code, v = c2, v2
             except Exception as e:
                 job["lines"].append(f"[ScanHub] ошибка: {e}")
                 code, v = 3, ["error", "Ошибка"]
@@ -1138,7 +1161,7 @@ def start_job(tid, mode_id, target, batch=None):
         live.use(job["live"])
         try:
             if tid == "die":
-                code, v = dieinfo.scan(exe, target, job["lines"].append, lambda: job.get("stop"), job.setdefault("details", []))
+                code, v = dieinfo.scan(exe, target, job["lines"].append, lambda: job.get("stop"), job.setdefault("details", []), more)
                 job.update(code=code, verdict=v, status="stopped" if job.get("stop") else "done", finished=now())
                 return finish_job(job)
             if tid == "atomscan" and mode_id != "version":
@@ -1153,6 +1176,12 @@ def start_job(tid, mode_id, target, batch=None):
             if tid == "atomscan":
                 atomtraits.purge_testdata()
             v = verdict(m, mode, code, job["lines"])
+            for f in more if tid == "defender" else []:    # Defender берёт по одному файлу за раз
+                if job.get("stop") or v[0] != "clean":
+                    break
+                at = len(job["lines"])
+                code = run_once(build_cmd(m, mode, exe, f, install_dir))
+                v = verdict(m, mode, code, job["lines"][at:])
             if tid == "atomscan" and code != 0 and atomtraits.crashed(job["lines"][start:]):
                 job["lines"].append(atomtraits.CRASH_NOTE)
                 v = ["error", "Сканер не сработал"]

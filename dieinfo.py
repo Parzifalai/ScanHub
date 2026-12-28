@@ -62,10 +62,11 @@ def label(r):
     return "Не узнал, чем собран файл"
 
 
-def scan(exe, target, emit, stopped, details):
+def scan(exe, target, emit, stopped, details, more=()):
     import services
     live.stage("look")
     files, rest = services.files_for(target, MOST)
+    files += list(more)
     if not files:
         emit("В папке нет программ, скриптов или архивов.")
         return 0, ["clean", "Нечего проверять"]
@@ -91,7 +92,7 @@ def scan(exe, target, emit, stopped, details):
                 emit(f"  {title}: " + ", ".join(f"{x['name']} {x['version']}".strip() for x in r[k][:12]))
     if bad == len(files):
         return 3, ["error", "Файл разобрать не вышло"]
-    if len(details) == 1:
+    if len(details) == 1 or more and details and not any(d["hide"] for d in details):
         return 0, ["unknown", details[0]["label"]]
     n = sum(bool(d["hide"]) for d in details)
     return 0, ["unknown", f"Со скрытым кодом: {n} из {len(details)}"]

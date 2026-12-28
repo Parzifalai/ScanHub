@@ -131,3 +131,22 @@ MalwareBazaar: на сегодня запросы закончились	Malware
 Не хватает библиотек:	Missing libraries:
 Их нет ни рядом с программой, ни в Windows. Без них программа не запустится нигде, и на этом компьютере тоже. Обычно файл пропал из папки или его убрал антивирус.	They are neither next to the program nor in Windows. Without them the program will not start anywhere, including this computer. Usually the file went missing from the folder or an antivirus removed it.
 вид файла	file type
+Батник запускает другие файлы, проверяю и их:	The batch file starts other files, checking them too:
+Батник запускает:	The batch file starts:
+В Sandbox это не запустилось	In Sandbox it did not start
+Вместе с батником проверены файлы, которые он запускает:	Checked together with the batch file, the files it starts:
+Главное здесь не сам батник, а то, что он запускает	What matters here is not the batch file itself but what it starts
+Его запускает батник, сверяю только отпечаток:	The batch file starts it, comparing only the fingerprint:
+Её код лежит в папке, поэтому надёжнее проверить папку целиком.	Its code is in the folder, so checking the whole folder is more reliable.
+Запустился только сам батник	Only the batch file itself ran
+На поддельном ПК этого нет, поэтому о самой программе Mirage ничего не знает.	The fake PC does not have it, so Mirage knows nothing about the program itself.
+Не нашёл рядом:	Not found nearby:
+О самой программе ничего не известно.	Nothing is known about the program itself.
+Проверен только сам батник	Only the batch file itself was checked
+Проверить это не вышло.	It could not be checked.
+Проверю и эти файлы:	Will check these files too:
+Итог относится только к проверенным файлам, а не ко всей программе.	The result covers only the checked files, not the whole program.
+Батник чистый, программа не проверена	The batch file is clean, the program was not checked
+В самом батнике опасного нет. Но он запускает другую программу, а она при проверке не запустилась.	There is nothing dangerous in the batch file itself. But it starts another program, and that program did not run during the check.
+Этот батник запускает целую программу.	This batch file starts a whole program.
+в чистой Windows нет	a clean Windows does not have

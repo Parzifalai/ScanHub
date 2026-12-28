@@ -193,7 +193,7 @@ def scan(files, emit=print, stopped=lambda: False, progress=None, time_limit=Non
     return found, n, errs
 
 
-def scan_target(target, emit, stopped, cfg, smart=None, progress=None):
+def scan_target(target, emit, stopped, cfg, smart=None, progress=None, more=()):
     """Режим «Проверить файл или папку»: (код, вердикт, находки для карантина).
     smart — функция быстрого отбора файлов папки (в общей проверке): только потенциально опасные типы."""
     if not installed():
@@ -206,7 +206,7 @@ def scan_target(target, emit, stopped, cfg, smart=None, progress=None):
         files, n_ok, n_all = smart(target)
         emit(f"Быстрая проверка папки: {len(files)} файлов из {n_all} — программы, библиотеки, скрипты, архивы и документы с макросами до 100 МБ.")
     else:
-        files = list(iter_files(target))
+        files = list(iter_files(target)) + list(more)
         emit(f"Файлов: {len(files)}")
     total = len(files)
     found, n, errs = scan(files, emit, stopped, progress=(lambda k: progress(f"{k} из {total} файлов")) if progress else None,

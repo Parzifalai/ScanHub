@@ -38,6 +38,7 @@ The text of the newest version's section goes into the GitHub release descriptio
 - **New scanner: Detect It Easy.** Shows what a file is built with and whether a packer or protector hides its code.
 - **New online service: MalwareBazaar.** Looks for the file among real viruses by its fingerprint. Needs a free key, personal use only.
 - If a program is missing a library, Mirage and Sandbox say right away which one. Before, Sandbox spent a couple of minutes on this.
+- Batch files are checked together with what they start. If the program itself did not run, ScanHub says so and offers to check its folder.
 - Sandbox now has the shared Microsoft libraries (Visual C++, DirectX), and Unreal games go in with their whole folder. If a program only shows an error, the result says “Did not start” instead of “Saw nothing bad”.
 - The Sandbox live window is redrawn: you can see the clean Windows start, the bait appear and your file open inside.
 - Changing the language during a check no longer removes it from the screen. An earlier check can be opened in full from the recent ones.

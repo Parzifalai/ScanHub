@@ -149,7 +149,7 @@ if ((Test-Path $App) -and $job.link) {                                # a huge g
     if ($i++ % 500 -eq 0) { State 'copy' @{done = $done} }
     $to = Join-Path $dir $f; [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to)); [void][SH]::CreateSymbolicLink($to, (Join-Path $App $f), 0)
   }
-} elseif (Test-Path $App) { Robo '' } else { Copy-Item -LiteralPath "$In\sample.bin" -Destination (Join-Path $dir $job.name); if (Test-Path "$In\near") { Copy-Item "$In\near\*" $dir } }
+} elseif (Test-Path $App) { Robo '' } else { Copy-Item -LiteralPath "$In\sample.bin" -Destination (Join-Path $dir $job.name); if (Test-Path "$In\near") { Copy-Item "$In\near\*" $dir -Recurse } }
 $file = Join-Path $dir $job.name
 $since = Get-Date; $root = 0; $err = ''
 $ext = [IO.Path]::GetExtension($file).ToLower()

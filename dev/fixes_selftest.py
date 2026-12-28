@@ -1075,6 +1075,68 @@ def t_new_scanners():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def t_starts():
+    """Батник: находим и проверяем то, что он запускает."""
+    import dieinfo
+    import polygon
+    import sandbox
+    import starts
+    d = tempfile.mkdtemp()
+
+    def put(name, text=""):
+        p = os.path.join(d, name)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        open(p, "w", encoding="utf-8").write(text)
+        return p
+
+    def got(text):
+        r = starts.read(put("a.bat", text))
+        return sorted(os.path.relpath(f["path"], d) for f in r.get("files", [])), r
+    try:
+        for x in ("game.exe", "my app.exe", "bin\\x.exe", "in.ps1", "lib.dll", "src\\main.js", "s.py"):
+            put(x)
+        put("b.cmd", "@bin\\x.exe\n")
+        put("package.json", json.dumps({"main": "src/main.js", "scripts": {"start": "electron ."}}))
+        f, r = got('@echo off\ncd /d "%~dp0"\nnpm.cmd start\npause\n')
+        check("батник: npm start ведёт к главному файлу", f == ["src\\main.js"] and r["tools"] == ["Node.js"] and r["folder"] == d, r)
+        for text, want in (('start "" "my app.exe"', ["my app.exe"]), ("start /d bin /wait game", ["game.exe"]), ("cd bin & x.exe -q", ["bin\\x.exe"]), ("call b", ["b.cmd", "bin\\x.exe"]),
+                           ("powershell -ExecutionPolicy Bypass -File in.ps1", ["in.ps1"]), ("rundll32 lib.dll,Go", ["lib.dll"]), ("if exist game.exe (game.exe) else exit", ["game.exe"]),
+                           ('set "P=game.exe"\n"%P%"', ["game.exe"]), ("ga^me.exe", ["game.exe"]), ("python s.py", ["s.py"]), ("cmd /c game.exe", ["game.exe"])):
+            f, r = got(text)
+            check("батник: " + text.replace("\n", " ; "), f == want, r)
+        for text in ("rem game.exe", ":: game.exe", "echo game.exe", "del game.exe", "\\\\server\\share\\x.exe", "whoami", "", "%NOPE%\\game.exe"):
+            check("батник, лишнего не берём: " + (text or "пусто"), got(text)[0] == [], got(text)[1])
+        check("батник: пропавший файл назван", got("nothere.exe")[1]["missing"] == ["nothere.exe"])
+        put("loop.bat", "call a.bat")
+        check("батник: вызов по кругу не вешает", got("call loop.bat\ncall a.bat")[0] == ["loop.bat"])
+        open(os.path.join(d, "a.bat"), "wb").write(bytes(range(256)) * 40)
+        check("батник: мусор не роняет", isinstance(starts.read(os.path.join(d, "a.bat")), dict) and starts.read(os.path.join(d, "game.exe")) == {} and starts.read(os.path.join(d, "no.bat")) == {})
+        npm, exe = got("npm start")[1], got("game.exe")[1]
+        me = ["C:\\Windows\\System32\\cmd.exe", 'cmd /c "a.bat"']
+        check("батник: видно, что программа не запустилась", starts.alone(npm, [me, ["C:\\conhost.exe", "conhost"]]) and starts.alone(exe, [me]) and not starts.alone(exe, [me, ["C:\\app\\game.exe", "game.exe"]]))
+
+        def judged(info, procs):
+            det = sandbox.conclude(sandbox.judge.Case(), {"procs": procs, "sec": 9}, lambda s: None, info)
+            return det[1], det[2].get("launch")
+        v, l = judged(npm, [me])
+        check("Sandbox: сработал только батник — не «Плохого не увидел»", v == ["unknown", "Запустился только сам батник"] and l["folder"] == d, (v, l))
+        check("Sandbox: программа запустилась — обычный итог", judged(exe, [me, ["C:\\app\\game.exe", "game.exe"]])[0][0] == "clean" and judged({}, [me]) == (["clean", "Плохого не увидел"], None))
+        keep, ready, seen = polygon.analyze, polygon.installed, []
+        polygon.installed = lambda: True
+        polygon.analyze = lambda p, *a: (seen.append(os.path.basename(p)), (0, ["clean", "Плохого не увидел"], {"acts": []}))[1]
+        try:
+            det, bat = [], put("a.bat", "npm start")
+            v = polygon.job("path", bat, lambda s: None, lambda: False, det)[1]
+            check("Mirage: npm start — проверен только сам батник", v[1] == "Проверен только сам батник" and det[0]["launch"]["tools"] == ["Node.js"], (v, det))
+            seen.clear()
+            v = polygon.job("path", put("a.bat", "game.exe"), lambda s: None, lambda: False, [])[1]
+            check("Mirage: соседнюю программу запускает тоже", v[0] == "clean" and seen == ["a.bat", "game.exe"], (v, seen))
+        finally:
+            polygon.analyze, polygon.installed = keep, ready
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def t_volume():
     """Громкость Sandbox: пределы, сохранение и возврат прежней."""
     import sandbox

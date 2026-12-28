@@ -722,6 +722,8 @@ document.addEventListener("click", async e => {
     toast("Готово", "Со следующей проверки незнакомые программы отправляются сами");
     return renderSimpleResult();
   }
+  const cf = e.target.closest("[data-check-folder]");
+  if (cf) return simpleScanPath(cf.dataset.checkFolder, "folder");
   const sb = e.target.closest("[data-sandbox]");
   if (sb) {
     const key = simpleBatch, b = batches[key];

@@ -15,6 +15,7 @@ from xml.sax.saxutils import escape
 
 import live
 import needs
+import starts
 import polygon
 import polygon_judge as judge
 import quiet
@@ -64,7 +65,7 @@ def can(path):
     return os.path.isfile(path) and path.lower().endswith(KINDS)
 
 
-def app_folder(path, info=None):
+def app_folder(path, info=None, need=False):
     """Папка программы, если ей нужны соседние файлы. Общие папки (Загрузки, Рабочий стол, корень диска) внутрь не показываем."""
     d = os.path.dirname(os.path.abspath(path))
     home = os.path.expanduser("~")
@@ -77,7 +78,7 @@ def app_folder(path, info=None):
     except OSError:
         return None
     stem = os.path.splitext(os.path.basename(path))[0].lower()             # у игр на Unreal рядом с маленьким запускающим файлом лежат папки Engine и имя_игры
-    if not any(n.endswith((".dll", ".pak", ".asar", ".pyd", ".pck")) or n in ("resources", "bin", "lib", "_internal", "engine", stem, stem + "_data") for n in near):
+    if not need and not any(n.endswith((".dll", ".pak", ".asar", ".pyd", ".pck")) or n in ("resources", "bin", "lib", "_internal", "engine", stem, stem + "_data") for n in near):
         return None
     size, n, files = 0, 0, []
     for b, ds, fs in os.walk(d):
@@ -374,7 +375,7 @@ def stuck(r):
     return next((re.sub(r"\s+", " ", f"{a}: {b}" if b else a) for a, b in said.items() if FAILED.search(f"{a} {b}")), "")
 
 
-def conclude(case, r, emit):
+def conclude(case, r, emit, calls=None):
     level, score = case.verdict()
     rows = [{"code": c, "kind": case.info(c)[1], "text": case.info(c)[3], "why": case.acts[c], "attack": case.info(c)[4]}
             for c in sorted(case.acts, key=lambda c: (SHOWN[case.info(c)[1]], -case.info(c)[0]))]
@@ -407,6 +408,9 @@ def conclude(case, r, emit):
     elif facts["stuck"]:
         out = 5, ["unknown", "Не запустился"]
         emit(f"\nФайл показал ошибку и дальше не пошёл: «{facts['stuck']}». Значит, Sandbox его не проверил. Такую ошибку иногда показывают и вирусы, чтобы от них отстали. А играм часто нужна видеокарта, а в Sandbox её нет.")
+    elif calls and starts.alone(calls, _rows(r, "procs", 2)):
+        out = 5, ["unknown", "Запустился только сам батник"]
+        emit(f"\n{starts.NOTE}: {starts.names(calls)}. В Sandbox это не запустилось" + (f": в чистой Windows нет {', '.join(calls['tools'])}" if calls["tools"] else "") + ". О самой программе ничего не известно.")
     else:
         out = 0, ["clean", "Плохого не увидел"]
         if facts["blind"]:
@@ -414,7 +418,7 @@ def conclude(case, r, emit):
         if case.net:
             emit("\nФайлу не хватило интернета: он мог показать не всё, что умеет.")
         emit("\nПлохого не увидел. Это не обещание, что файл безопасен: хитрый вирус узнаёт Sandbox и притворяется обычной программой, а интернета внутри нет.")
-    return *out, {"acts": rows, "net": case.net, "facts": facts, "score": score}
+    return *out, {"acts": rows, "net": case.net, "facts": facts, "score": score, **({"launch": polygon.brief(calls)} if calls else {})}
 
 
 def job(target, emit, stopped, details, long=False, volume=None):
@@ -455,7 +459,12 @@ def job(target, emit, stopped, details, long=False, volume=None):
             return 5, ["unknown", "Не запустится: нет " + lost[0]], []
         weigh = {}
         alone = bool(UNINSTALL.match(name))
-        app = None if alone else app_folder(target, weigh)
+        calls = starts.read(target)
+        home = os.path.normcase(os.path.dirname(os.path.abspath(target))) + os.sep
+        beside = [f["path"] for f in calls.get("files", []) if not f["by"] and os.path.normcase(f["path"]).startswith(home)]
+        if calls:
+            emit("Батник запускает: " + starts.names(calls) + ".")
+        app = None if alone else app_folder(target, weigh, need=bool(beside))
         most, heavy, links, load = 0, [], [], weigh.get("size", 0)
         big = weigh.get("size", 0) > BIG_APP               # игры на десятки гигабайт: крупные данные внутрь не копируем, а даём читать с диска
         if big:
@@ -465,6 +474,14 @@ def job(target, emit, stopped, details, long=False, volume=None):
                  "Программе нужны файлы рядом, поэтому в Sandbox копирую всю её папку.")
         else:
             shutil.copyfile(target, os.path.join(d, "in", "sample.bin"))
+        if beside and not app:                             # всю папку брать нельзя или незачем: хватит самих файлов
+            left = 700 << 20
+            for p in beside:
+                to = os.path.join(d, "in", "near", os.path.relpath(p, os.path.dirname(os.path.abspath(target))))
+                left -= os.path.getsize(p)
+                if left > 0:
+                    os.makedirs(os.path.dirname(to), exist_ok=True)
+                    shutil.copyfile(p, to)
         if alone:
             os.makedirs(os.path.join(d, "in", "near"))
             for x in (".dat", ".msg"):
@@ -485,7 +502,7 @@ def job(target, emit, stopped, details, long=False, volume=None):
         if isinstance(r, tuple):
             return r
         assess(case, r)
-        code, v, info = conclude(case, r, emit)
+        code, v, info = conclude(case, r, emit, calls)
         shot = _read(d, "screen.jpg", 4 << 20)
         info["shot"] = bool(shot and shot[:3] == b"\xff\xd8\xff")
         details.append({"file": target, "name": name, "level": v[0], **info})

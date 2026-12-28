@@ -24,6 +24,7 @@ import zipfile
 
 import live
 import needs
+import starts
 import polygon_box as box
 import polygon_judge as judge
 from polygon_worker import STUB
@@ -714,6 +715,11 @@ def job(mode, target, emit, stopped, details, progress=lambda s: None):
             emit("В папке нет программ без подписи и скриптов: Mirage тут нечего проверять.")
             return 0, ["clean", "Нечего проверять"], []
         emit(f"Программ без подписи и скриптов проверю: {len(files)}. Остальные файлы папки проверяют другие сканеры.")
+    calls = starts.read(target) if os.path.isfile(target) else {}
+    if calls:                                              # батник: сам он бывает безобидным, а вирус лежит рядом
+        own = [f["path"] for f in calls["files"] if not f["by"] and f["path"].lower().endswith(RUNS)]
+        files += own[:4]
+        emit("Батник запускает: " + starts.names(calls) + "." + (" Проверю и эти файлы: " + ", ".join(os.path.basename(f) for f in own[:4]) + "." if own else ""))
     res, found = [], []
     for i, f in enumerate(files):
         if stopped():
@@ -732,7 +738,19 @@ def job(mode, target, emit, stopped, details, progress=lambda s: None):
         return 4, ["unknown", "Остановлено"], []
     order = {"threat": 0, "suspicious": 1, "error": 2, "unknown": 3, "clean": 4}
     code, v = min(res, key=lambda r: order[r[1][0]])
+    if calls and details:
+        details[0]["launch"] = brief(calls)
+        left = [n for n in calls["tools"] + calls["missing"] + [os.path.basename(f["path"]) for f in calls["files"] if f["path"] not in files]]
+        if left and v[0] == "clean":
+            emit(f"\n{starts.NOTE}: {', '.join(left)}. На поддельном ПК этого нет, поэтому о самой программе Mirage ничего не знает.")
+            code, v = 5, ["unknown", "Проверен только сам батник"]
+            details[0]["level"] = "unknown"
     return code, v, found
+
+
+def brief(calls):
+    """Что запускает батник — коротко, для окна и ИИ."""
+    return {"files": [os.path.basename(f["path"]) for f in calls["files"]], "tools": calls["tools"], "missing": calls["missing"], "folder": calls["folder"]}
 
 
 def pick(folder, most=5):
