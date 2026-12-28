@@ -663,7 +663,8 @@ function renderSimpleResult(){
   const headIcon = aiWait ? '<div class="spin"></div>' : aiDone ? ({"можно": "✓", "осторожно": "!", "нельзя": "✕"}[aiV] || "?") : icon;
   const headCls = aiWait ? "i-run" : aiDone ? ({"можно": "i-ok", "осторожно": "i-warn", "нельзя": "i-bad"}[aiV] || "i-warn") : cls;
   box.hidden = false;
-  box.innerHTML = `<div class="result">
+  const ask = box.querySelector(".vd-ask input"), typed = ask?.value, at = ask === document.activeElement ? ask?.selectionStart : null;
+  if (!setHtml(box, `<div class="result">
     <div class="big"><div class="icon ${headCls}">${headIcon}</div><div><h3>${aiDone ? "Итог проверки" : headTitle}</h3>${b.target ? `<div class="what">${esc(b.dropped ? b.label + " · проверена копия" : b.target)}</div>` : ""}</div>
       <div style="flex:1"></div>${running ? `<button class="small danger" data-stop-batch="${esc(simpleBatch)}">Остановить</button>` : `${aiBtn(title + (b.target ? " — " + b.target.split("\\").pop() : ""), [text, ...(adv?.why || []), ...(adv?.notes || []), ...rows.map(r => `${r.tool_name}: ${plain(r)}`)].join(" · "), {source: "Проверка файла"})}<button class="small" data-sum-check title="Полная сводка этой проверки — вставь в чат с ИИ (Claude, ChatGPT) и получи второе мнение">Скопировать сводку для ИИ</button><button class="small" id="sResClose">Скрыть</button>`}</div>
     ${aiWait ? `<div class="sub">Сканеры закончили. Агент читает их итог — вывод «можно запускать или нет» появится ниже.</div>`
@@ -681,7 +682,10 @@ function renderSimpleResult(){
     ${!running && prepMissing().length && TASK.prepare?.status !== "running" ? `<div class="row-tools"><button class="small primary" data-task-run="prepare">Подготовить ScanHub — поставить недостающие сканеры</button>
       <span class="sub">около 1 ГБ, один раз</span></div>` : ""}
     ${running ? `<div class="sub">Папки проверяются быстро: только программы, библиотеки, скрипты, архивы и документы с макросами. Дольше всех обычно ClamAV и Atomdrift — они разбирают файлы целиком; VirusTotal на бесплатном ключе проверяет 4 файла в минуту.</div>` : ""}
-  </div>`;
+  </div>`)) return;
+  const ask2 = box.querySelector(".vd-ask input");       // недописанный вопрос не теряем
+  if (ask2 && typed) ask2.value = typed;
+  if (ask2 && at != null) { ask2.focus(); ask2.setSelectionRange(at, at) }
 }
 
 // ============================================================ общие кусочки панелей

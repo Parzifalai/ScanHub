@@ -16,6 +16,10 @@ The text of the newest version's section goes into the GitHub release descriptio
 **Live scanner window**
 - Click any scanner during a file check to open a large window that shows it at work. Each of the 11 scanners has its own scene, drawn from the file itself: you see where it is empty and where it holds text, code or compressed data.
 - Every scanner card and the live window now have a short “How it checks”: what exactly the scanner uses to find viruses.
+- Point at a MetaDefender ring or a VirusTotal seat to see which antivirus it is and what it said.
+- “Ask the AI” in the scanner window: the agent explains what this particular scanner said and why.
+- Opened details no longer close by themselves anywhere in ScanHub. A half-typed question to the agent is kept too.
+- Fixed lines broken into columns in “What I found online” and an error when closing the scanner window.
 - Test Range shows the fake computer: whatever the program touches lights up, next to a list of what it did last. In VirusTotal the file leaves in pieces by the real percentage, and seats light up as antiviruses answer.
 - You see roughly how much time each scanner and the whole check have left. Where that is unknown, no number is made up.
 - If animations are turned off in Windows, still pictures are shown instead.

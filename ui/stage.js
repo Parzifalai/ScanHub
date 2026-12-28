@@ -286,11 +286,23 @@ Scenes.hybrid = (g, W, H, t, S) => {
 // общая для облачных сцен часть: файл слева отдаёт клетки по настоящей доле отправленного
 function cloudState(S){
   const L = S.l, been = L.been || [], sent = L.stage === "send" ? S.ease("pct", L.pct || 0, 2.5) : been.includes("send") && been.includes("wait") ? 1 : 0;
-  const D = (S.j.details || []).filter(d => d.engines?.length)[0], E = D ? D.engines.map(e => [e.e, e.c]) : L.answers || [];
+  const D = (S.j.details || []).filter(d => d.engines?.length)[0], E = D ? D.engines.map(e => [e.e, e.c, e.r]) : L.answers || [];
   return {sent, E, sending: L.stage === "send" && !S.k, asking: ["hash", "ask", "start", "pack", "turn"].includes(L.stage) && !S.k, D};
 }
 const ENG = {malicious: "bad", suspicious: "warn", undetected: "ice", harmless: "ice"};
 // ---------- VirusTotal: амфитеатр. Каждое место — антивирус; файл прилетает на сцену кусками, места загораются, когда антивирус ответил
+// Кто это за антивирус: страна и компания. Кого здесь нет, того подписываем только именем
+const AV_FROM = {AhnLab: "Антивирус из Южной Кореи", ALYac: "Антивирус из Южной Кореи", TACHYON: "Антивирус из Южной Кореи", ViRobot: "Антивирус из Южной Кореи", Avira: "Антивирус из Германии", GData: "Антивирус из Германии",
+  Bitdefender: "Антивирус из Румынии", ESET: "Антивирус из Словакии", Sophos: "Антивирус из Великобритании", IKARUS: "Антивирус из Австрии", K7: "Антивирус из Индии", QuickHeal: "Антивирус из Индии",
+  Bkav: "Антивирус из Вьетнама", CMC: "Антивирус из Вьетнама", Lionic: "Антивирус с Тайваня", TrendMicro: "Антивирус из Японии", Varist: "Антивирус из Исландии", Arcabit: "Антивирус из Польши", Panda: "Антивирус из Испании",
+  Avast: "Антивирус из Чехии", AVG: "Антивирус из Чехии, один движок с Avast", WithSecure: "Антивирус из Финляндии", FSecure: "Антивирус из Финляндии", Emsisoft: "Антивирус из Новой Зеландии", Acronis: "Защита от компании Acronis, Швейцария",
+  Kaspersky: "Антивирус из России", DrWeb: "Антивирус из России", VBA32: "Антивирус из Беларуси", Zillya: "Антивирус из Украины", Rising: "Антивирус из Китая", Tencent: "Антивирус из Китая", Huorong: "Антивирус из Китая", Jiangmin: "Антивирус из Китая", Kingsoft: "Антивирус из Китая",
+  ClamAV: "Бесплатный антивирус с открытым кодом, Cisco", Microsoft: "Тот же движок, что в Защитнике Windows", Malwarebytes: "Антивирус из США", Webroot: "Антивирус из США", SentinelOne: "Защита для компаний, США", CrowdStrike: "Защита для компаний, США",
+  Trellix: "Защита для компаний, бывший McAfee Enterprise", McAfee: "Антивирус из США", Symantec: "Защита для компаний, США", Fortinet: "Защита для компаний, США", Xcitium: "Антивирус из США, бывший Comodo",
+  OPSWAT: "ИИ самого MetaDefender: судит по виду файла"};
+const avFrom = n => { const s = String(n).replace(/[^a-z0-9]/gi, "").toLowerCase(), k = Object.keys(AV_FROM).find(x => s.startsWith(x.toLowerCase())); return k ? AV_FROM[k] : "" };
+const avSaid = e => e[1] === "malicious" ? "Считает файл опасным" : e[1] === "suspicious" ? "Файл кажется ему подозрительным" : ["undetected", "harmless"].includes(e[1]) ? "Ничего не нашёл" : "Этот файл не проверял";
+const avHit = e => ({t: e[0], from: avFrom(e[0]), said: avSaid(e), name: ["malicious", "suspicious"].includes(e[1]) ? e[2] || "" : "", c: ENG[e[1]] || "mute"});
 Scenes.virustotal = (g, W, H, t, S) => {
   const {sent, E, sending, asking} = cloudState(S), s = Math.min(6.4, W * .27 / 40), px = W * .05, py = H / 2 + 30 - 12 * s, cx = W * .67, cy = H - 56, total = 40 * 24;
   let n = 0; S.hits = [];
@@ -303,7 +315,7 @@ Scenes.virustotal = (g, W, H, t, S) => {
       g.save(); g.translate(x, y - k * (flag ? 9 : 2)); g.rotate(a + Math.PI / 2);
       g.beginPath(); g.roundRect(-7, -5 - (flag ? 3 * k : 0), 14, 10 + (flag ? 6 * k : 0), 3); g.fillStyle = rgba(c, e ? (c === "mute" ? .3 : .30 + .62 * k) : .10 + wave); g.fill(); g.strokeStyle = rgba(c, .35 + wave); g.lineWidth = 1; g.stroke(); g.restore();
       if (flag) glow(g, x, y - 9, 26, c, .45 * k);
-      if (e) S.hits.push([x, y, 12, e[0]]);
+      if (e) { S.hits.push({x, y: y - 12, ...avHit(e), far: (a, b) => Math.hypot(x - a, y - b)}); if (S.hot === e[0]) { g.beginPath(); g.arc(x, y - 2, 13, 0, 7); g.strokeStyle = rgba("ice", .95); g.lineWidth = 1.6; g.stroke() } }
     }
   }
   const mx = q => cx - 20 * s * .72 + q * s * .72, my = r => cy - 24 * s * .72 + r * s * .72 + 24;
@@ -318,15 +330,18 @@ Scenes.virustotal = (g, W, H, t, S) => {
 
 // ---------- MetaDefender: тоннель. Файл пролетает сквозь кольца, каждое кольцо — отдельный антивирус
 Scenes.metadefender = (g, W, H, t, S) => {
-  const {sent, E, sending, asking} = cloudState(S), n = 21, cx0 = W * .30, cx1 = W * .92, cy = H / 2 + 28, s = 5.4, px = W * .045; S.hits = [];
+  const {sent, E, sending, asking} = cloudState(S), n = Math.max(21, Math.min(30, E.length)), cx0 = W * .30, cx1 = W * .92, cy = H / 2 + 28, s = 5.4, px = W * .045; S.hits = [];
   const fly = S.k ? 1 : S.l.stage === "wait" ? (t * .22) % 1 : -1;
   sheet(g, S, px, cy - 12 * s, s, (i, c, q, r) => ({a: (q / 34 * .7 + rnd(i) * .3) > 1 - sent ? .18 : 1}), 34, 24);
   for (let i = 0; i < n; i++) {
-    const p = i / (n - 1), x = lerp(cx0, cx1, Math.pow(p, .82)), R = lerp(H * .30, H * .11, p), e = E[i], k = S.pop("m" + i, e ? 1 : 0), c = e ? ENG[e[1]] || "mute" : "steel", hit = fly >= 0 && !S.k ? Math.max(0, 1 - Math.abs(fly - p) * 9) : 0;
+    const p = i / (n - 1), x = lerp(cx0, cx1, Math.pow(p, .82)), R = lerp(H * .30, H * .11, p), e = E[i], k = S.pop("m" + i, e ? 1 : 0), c = e ? ENG[e[1]] || "mute" : "steel", hot = e && S.hot === e[0], hit = fly >= 0 && !S.k ? Math.max(0, 1 - Math.abs(fly - p) * 9) : 0;
     const wave = asking ? .35 * Math.max(0, 1 - Math.abs(((t * .4) % 1.3) - p) * 7) : 0;
-    g.beginPath(); g.ellipse(x, cy, R * .30, R, 0, 0, 7); g.strokeStyle = rgba(c, .22 + k * .55 + hit * .5 + wave); g.lineWidth = 1.4 + k * 1.2 + hit * 2; g.stroke();
+    g.beginPath(); g.ellipse(x, cy, R * .30, R, 0, 0, 7); g.strokeStyle = rgba(c, hot ? 1 : (.22 + k * .55 + hit * .5 + wave) * (S.hot ? .45 : 1)); g.lineWidth = 1.4 + k * 1.2 + hit * 2 + (hot ? 1.8 : 0); g.stroke();
     if (e && (e[1] === "malicious" || e[1] === "suspicious")) glow(g, x, cy - R, 26, c, .6);
-    if (e) S.hits.push([x, cy - R, 13, e[0]]);
+    if (e) S.hits.push({x, y: cy - R, ...avHit(e), far: (mx, my) => {        // расстояние от мыши до линии кольца
+      const A = R * .30, dx = mx - x, dy = my - cy, f = dx * dx / A / A + dy * dy / R / R;
+      return Math.abs(f - 1) / Math.max(.02, 2 * Math.hypot(dx / A / A, dy / R / R));
+    }});
   }
   const at = p => [lerp(cx0, cx1, Math.pow(p, .82)), cy];
   if (sending) for (let k = 0; k < 30; k++) { const p = (t * .35 + k / 30) % 1, y = (rnd(k) - .5) * 24 * s; cell(g, {k: 3, d: 8}, lerp(px + 34 * s, cx0 + 6, smooth(p)), cy + y * (1 - p * .7), 5, Math.sin(p * Math.PI) * 1.3) }
@@ -436,12 +451,14 @@ function openStage(id){
     const w = document.createElement("div"); w.className = "stg-back";
     w.innerHTML = `<div class="stg" role="dialog" aria-modal="true" aria-labelledby="stgName"><div class="stg-scene"><canvas aria-hidden="true"></canvas>
       <div class="stg-head"><h3 id="stgName"></h3><p class="stg-now" aria-live="polite"></p></div><div class="stg-time" id="stgTime"></div><div class="stg-tip" hidden></div>
-      <button class="stg-x" data-stg-x aria-label="Закрыть">✕</button></div><ol class="stg-steps"></ol><div class="stg-body"></div><div class="stg-rail" role="tablist"></div></div>`;
+      <button class="stg-x" data-stg-x aria-label="Закрыть">✕</button></div><ol class="stg-steps"></ol><div class="stg-body"><div class="stg-how"></div><div class="stg-ask" aria-live="polite"></div><div class="stg-det"></div></div><div class="stg-rail" role="tablist"></div></div>`;
     STAGE = {w, prev: document.activeElement, cv: w.querySelector("canvas"), html: {}};
     w.addEventListener("click", e => {
       if (STAGE?.w !== w) return;
       const r = e.target.closest("[data-stg-go]");
       if (r) return openStage(r.dataset.stgGo);
+      if (e.target.closest("[data-stg-ask]")) return stageAsk(STAGE.id);
+      if (e.target.closest("[data-stg-chat]")) return stageChat(STAGE.id);
       if (e.target === w || e.target.closest("[data-stg-x]")) closeStage();
     });
     STAGE.key_ = e => {
@@ -451,9 +468,9 @@ function openStage(id){
       if (e.key === "Tab") { const b = [...w.querySelectorAll("button,summary,a[href],a[data-link],[tabindex='0']")].filter(x => x.offsetParent), i = b.indexOf(document.activeElement); if (b.length) { e.preventDefault(); b[(i + (e.shiftKey ? -1 : 1) + b.length) % b.length].focus() } }
     };
     document.addEventListener("keydown", STAGE.key_, true);
-    STAGE.cv.addEventListener("pointermove", e => { const b = STAGE.cv.getBoundingClientRect(); STAGE.mouse = [e.clientX - b.left, e.clientY - b.top]; stageWake(1.2) });
-    STAGE.cv.addEventListener("pointerleave", () => { STAGE.mouse = null; stageWake(1.2) });
-    STAGE.ro = new ResizeObserver(() => stageWake(.3)); STAGE.ro.observe(STAGE.cv);
+    STAGE.cv.addEventListener("pointermove", e => { if (STAGE?.w !== w) return; const b = STAGE.cv.getBoundingClientRect(); STAGE.mouse = [e.clientX - b.left, e.clientY - b.top]; stageWake(1.2) });
+    STAGE.cv.addEventListener("pointerleave", () => { if (STAGE?.w !== w) return; STAGE.mouse = null; stageWake(1.2) });
+    STAGE.ro = new ResizeObserver(() => { if (STAGE?.w === w) stageWake(.3) }); STAGE.ro.observe(STAGE.cv);
     STAGE.tick = setInterval(stageTime, 500);
     document.body.appendChild(w);
     w.querySelector("[data-stg-x]").focus();
@@ -492,6 +509,42 @@ function railHtml(){
   const L = stageRows(); if (L.length < 2) return "";
   return L.map(r => `<button role="tab" aria-selected="${r.id === STAGE.id}" class="${r.id === STAGE.id ? "on" : ""}" data-stg-go="${esc(r.id)}"><span class="dot ${r.status === "running" ? "run" : r.verdict?.[0] || ""}"></span><span>${esc(r.tool_name.replace(/ \(.*\)$/, ""))}</span></button>`).join("");
 }
+// ---------- «Спросить у ИИ»: агент читает итог одного этого сканера и объясняет, что он сказал и почему
+const ASKJ = {};                                         // проверка → {status, steps, answer, error, job}
+function askHtml(j){
+  if (j.status === "running") return "";
+  const d = ASKJ[j.id];
+  if (!d) return `<button class="small" data-stg-ask>✦ Спросить у ИИ, что это значит</button>`;
+  if (d.status === "running") return `<div class="stg-ai"><b>ИИ читает итог этого сканера</b>${vdTrace(d.steps, true, d.t0)}</div>`;
+  if (d.status === "error") return `<div class="stg-ai"><p>ИИ не ответил: ${esc(d.error || "ошибка")}.</p><button class="small" data-stg-ask>Попробовать ещё раз</button></div>`;
+  return `<div class="stg-ai"><b>Что говорит ИИ</b><div class="stg-ans">${aiMd(d.answer)}</div><div class="row-tools"><button class="small" data-stg-chat>Спросить ещё</button><button class="small ghost" data-stg-ask>Ответить заново</button></div></div>`;
+}
+async function stageAsk(id){
+  if (ASKJ[id]?.status === "running") return;
+  if (!AI.cfg) await aiLoadCfg();
+  if (!AI.cfg?.enabled) { closeStage(); return aiOpen(true) }        // агент не подключён: сразу его настройка
+  const d = ASKJ[id] = {status: "running", steps: [], t0: Date.now()}, show = () => { if (STAGE?.id === id) stageUpdate() };
+  show();
+  try {
+    d.job = (await api("/api/ai/ask", {kind: "verdict", scope: "scanner", jobs: [id]})).id;
+    for (let fails = 0; ;) {
+      await new Promise(r => setTimeout(r, 1000));
+      let r;
+      try { r = await api("/api/ai/job?id=" + d.job) } catch (e) { if (++fails > 8) throw new Error("ScanHub перезапустился посреди ответа"); continue }
+      d.steps = r.steps || [];
+      if (r.status !== "running") { Object.assign(d, {status: r.status === "done" ? "done" : "error", answer: r.answer, error: r.error}); break }
+      show();
+    }
+  } catch (e) { Object.assign(d, {status: "error", error: e.message}) }
+  show();
+}
+function stageChat(id){
+  const d = ASKJ[id], j = openJobs.find(x => x.id === id); if (!d?.answer || !j) return;
+  AI.chatId = null; AI.chatTitle = "";
+  AI.ctx = {job: d.job, title: `${j.tool_name}: ${String(j.target || "").split("\\").filter(Boolean).pop() || "проверка"}`, scope: "check"};
+  AI.msgs = [{role: "assistant", content: d.answer, verdict: true}];
+  closeStage(); aiOpen();
+}
 function stageUpdate(){
   if (!STAGE) return;
   const j = openJobs.find(x => x.id === STAGE.id); if (!j) return closeStage();
@@ -510,7 +563,10 @@ function stageUpdate(){
   }
   else body = det + (log ? `<details class="log"${det ? "" : " open"}><summary>Журнал проверки</summary><pre>${esc(log)}</pre></details>` : "");
   const tl = TOOLS.find(t => t.id === j.tool), ab = howHtml(tl) || (tl?.description ? `<p class="det-lead">${esc(tl.description)}</p>` : "");
-  put(".stg-body", "body", ab + body + (!PORTRAIT[STAGE.key] ? "" : `<p class="stg-legend"><i class="l0"></i>пусто<i class="l1"></i>текст<i class="l2"></i>код и данные<i class="l3"></i>сжатое — так устроен этот файл внутри</p>`));
+  put(".stg-how", "how", ab);
+  put(".stg-ask", "ask", askHtml(j)); STAGE.w.querySelector(".stg").classList.toggle("asked", !run && !!ASKJ[j.id]);
+  const seats = !run && {metadefender: "Каждое кольцо — отдельный антивирус. Наведи мышь, чтобы узнать какой.", virustotal: "Каждое место в зале — отдельный антивирус. Наведи мышь, чтобы узнать какой."}[j.tool];
+  put(".stg-det", "body", (seats && j.details?.some(d => d.engines?.length) ? `<p class="stg-hint">${seats}</p>` : "") + body + (!PORTRAIT[STAGE.key] ? "" : `<p class="stg-legend"><i class="l0"></i>пусто<i class="l1"></i>текст<i class="l2"></i>код и данные<i class="l3"></i>сжатое — так устроен этот файл внутри</p>`));
   put(".stg-rail", "rail", railHtml());
   stageTime(); stageWake(run ? 2 : 3);
 }
@@ -531,9 +587,17 @@ function stageFrame(now){
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
     S.say = still ? null : S.say;
     try { (Scenes[S.j.tool] || Scenes.other)(g, W, H, t, S) } catch (e) { if (!STAGE.err) { STAGE.err = 1; console.error("сцена", S.j.tool, e) } }
-    const tip = STAGE.w.querySelector(".stg-tip"), m = STAGE.mouse, h = m && S.hits.find(([x, y, r]) => Math.hypot(x - m[0], y - m[1]) < r);
-    tip.hidden = !h; if (h) { tip.textContent = h[3]; tip.style.transform = `translate(${Math.round(h[0])}px,${Math.round(h[1] - 30)}px) translateX(-50%)` }
+    const tip = STAGE.w.querySelector(".stg-tip"), m = STAGE.mouse, h = m && S.hits.map(q => [q.far(...m), q]).filter(q => q[0] < 15).sort((a, b) => a[0] - b[0])[0]?.[1];
+    tip.hidden = !h;
+    if (h) {
+      const html = `<b data-noi18n>${esc(h.t)}</b>${h.from ? `<span>${esc(h.from)}</span>` : ""}<span class="${h.c}">${esc(h.said)}</span>${h.name ? `<code>${esc(h.name)}</code>` : ""}`;
+      if (tip._h !== html) { tip._h = html; tip.innerHTML = html }
+      const w2 = tip.offsetWidth / 2 + 8, up = h.y - tip.offsetHeight - 8;
+      tip.style.transform = `translate(${Math.round(Math.max(w2, Math.min(W - w2, h.x)))}px,${Math.round(up < 8 ? h.y + 22 : up)}px) translateX(-50%)`;
+    }
+    if ((h?.t || "") !== (S.hot || "")) { S.hot = h?.t || ""; if (still) STAGE.redo = 1 }
   }
-  if (!document.hidden && (!draw || !still && (run || now < STAGE.till))) STAGE.raf = requestAnimationFrame(stageFrame);
+  if (STAGE.redo) { STAGE.redo = 0; STAGE.raf = requestAnimationFrame(stageFrame) }
+  else if (!document.hidden && (!draw || !still && (run || now < STAGE.till))) STAGE.raf = requestAnimationFrame(stageFrame);
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) stageWake(1) });

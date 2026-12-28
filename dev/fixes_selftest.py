@@ -699,6 +699,32 @@ def t_live_view():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def t_scanner_question():
+    """«Спросить у ИИ» в окне сканера: агент получает итог именно этого сканера"""
+    import scanhub
+    mk = lambda i, tool, name, v, **k: {"id": i, "tool": tool, "tool_name": name, "status": "done", "verdict": v, "batch": "bq", "target": "", "lines": [], "mode_label": "", **k}
+    scanhub.jobs.update({
+        "qa1": mk("qa1", "metadefender", "MetaDefender Cloud", ["suspicious", "Подозрительно"], details=[{"name": "a.exe", "total": 2, "engines": [
+            {"e": "Webroot SMD", "c": "malicious", "r": "Malware_53.5"}, {"e": "Avira", "c": "undetected", "r": ""}]}]),
+        "qa2": mk("qa2", "clamav", "ClamAV", ["clean", "Угроз нет"])})
+    try:
+        r = scanhub._verdict_payload({"scope": "scanner", "jobs": ["qa1"]})
+        check("вопрос о сканере: в сводке его итог", "Malware_53.5" in r["context"] and r["scope"] == "scanner")
+        check("вопрос о сканере: сказано, чем он проверяет", "два десятка" in r["context"] or "двумя десятками" in r["context"], r["context"][:300])
+        check("вопрос о сканере: соседи одной строкой", "ClamAV — Угроз нет" in r["context"])
+        check("вопрос о сканере: в интернете ищем название находки", r["queries"] == ["Webroot SMD Malware_53.5"], str(r["queries"]))
+        check("вопрос о сканере: чисто — искать нечего", scanhub._verdict_payload({"scope": "scanner", "jobs": ["qa2"]})["queries"] == [])
+        try:
+            scanhub._verdict_payload({"scope": "scanner", "jobs": ["net-takogo"]})
+            bad = "не отказал"
+        except RuntimeError:
+            bad = ""
+        check("вопрос о сканере: забытая проверка — понятный отказ", not bad, bad)
+    finally:
+        scanhub.jobs.pop("qa1", None)
+        scanhub.jobs.pop("qa2", None)
+
+
 if __name__ == "__main__":
     try:
         for name, fn in list(globals().items()):

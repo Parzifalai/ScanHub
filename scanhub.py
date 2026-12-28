@@ -1943,6 +1943,25 @@ def _extra_remove():
     return {"removed": [p for p in paths if p not in left], "left": left, "freed": size}
 
 
+def _scanner_payload(ids):
+    """«Спросить у ИИ» в окне сканера: итог только этого сканера, чем он проверяет и одной строкой — что сказали соседи."""
+    import summary
+    text = summary.check_summary(jobs, ids, None, "", None, VERSION)["text"]
+    j = jobs[ids[0]]
+    how = next((m.get("how") or "" for m in registry() if m["id"] == j["tool"]), "")
+    near = [f"{x.get('tool_name')} — {(x.get('verdict') or ['', ''])[1] or (x.get('verdict') or [''])[0]}" for x in list(jobs.values())
+            if j.get("batch") and x.get("batch") == j["batch"] and x["id"] != j["id"] and x.get("status") != "running"]
+    head = f"Сканер, о котором спрашивают: {j.get('tool_name')}\nКак он проверяет: {how}\n"
+    if near:
+        head += "Остальные сканеры той же проверки: " + "; ".join(near) + "\n"
+    # ищем в интернете, только если сканер что-то нашёл: название находки объясняет, почему он насторожился
+    q = []
+    if (j.get("verdict") or [""])[0] in ("threat", "suspicious"):
+        q = [f"{e['e']} {e['r']}" for d in j.get("details") or [] if isinstance(d, dict) for e in d.get("engines") or []
+             if e.get("c") in ("malicious", "suspicious") and e.get("r")][:2]
+    return {"context": head + "\n" + text, "queries": q, "scope": "scanner"}
+
+
 def _verdict_payload(body):
     """«Финальный вывод»: сводка проверки (то же, что «Сводка для ИИ», с обезличиванием) и что искать в интернете."""
     import hashlib
@@ -1960,6 +1979,8 @@ def _verdict_payload(body):
     else:
         ids = [str(j) for j in body.get("jobs") or []]
         target = str(body.get("target") or "")
+        if scope == "scanner":                         # вопрос про один сканер из его окна
+            return _scanner_payload(ids[:1])
         text = summary.check_summary(jobs, ids, body.get("verdict"), target, body.get("excluded"), VERSION)["text"]
         if target:
             queries.append(os.path.basename(target.rstrip("\\")))

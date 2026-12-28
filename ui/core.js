@@ -231,21 +231,53 @@ function hjtTile(){
     ${last ? `<span class="sub">последний отчёт: ${esc(ago(last.started))}</span>` : ""}</div>`;
 }
 
+// Перерисовываем блок, только если он правда изменился: иначе раз в несколько секунд сбивались выделение, фокус и набранный текст.
+// Кнопка, которую обработчик выключил («Скачиваю…»), — повод перерисовать: так она оживает, если действие не удалось
+function setHtml(el, html){
+  if (el._html === html && !el.querySelector("button:disabled")) return false;
+  el._html = html; el.innerHTML = html;
+  return true;
+}
+// Что человек раскрыл или свернул, остаётся таким и после перерисовки — во всём ScanHub, без отдельного кода в каждом разделе
+const FOLDS = new Map();
+const foldText = s => tr(String(s || "")).replace(/\d+/g, "#").replace(/\s+/g, " ").trim().slice(0, 90);
+function foldKey(d){
+  const own = d.parentElement?.closest("[data-vd],[data-id],[id]"), item = d.parentElement?.closest("details,.check,.card,.tile,.det-file,li,tr");
+  const name = item?.matches("details") ? item.querySelector(":scope > summary") : item?.querySelector("b,h3");
+  return [PAGE, SUB || "", STAGE?.w.contains(d) ? STAGE.id : "", own ? own.dataset.vd || own.dataset.id || own.id : "", foldText(name && !d.contains(name) ? name.textContent : ""), foldText(d.querySelector(":scope > summary")?.textContent)].join("¦");
+}
+// одинаковые подписи в одном блоке («Подробности» у каждой находки) различаем по порядку
+const foldKeys = root => { const n = {}; return [...root.querySelectorAll("details")].map(d => { const k = foldKey(d); n[k] = (n[k] || 0) + 1; return [d, k + "¦" + n[k]] }) };
+document.addEventListener("click", e => {
+  const d = e.target.closest?.("summary")?.parentElement;
+  if (d?.tagName !== "DETAILS") return;
+  const k = foldKeys(document).find(x => x[0] === d)?.[1], was = d.open;
+  setTimeout(() => { if (d.open !== was) { FOLDS.delete(k); FOLDS.set(k, d.open); if (FOLDS.size > 300) FOLDS.delete(FOLDS.keys().next().value) } });
+}, true);
+document.addEventListener("toggle", e => {               // раскрыл сам ScanHub (кнопка «Показать всё») — запоминаем и это
+  if (!FOLDS.size || e.target.tagName !== "DETAILS") return;
+  const k = foldKeys(document).find(x => x[0] === e.target)?.[1];
+  if (FOLDS.has(k)) FOLDS.set(k, e.target.open);
+}, true);
+new MutationObserver(ms => {                             // срабатывает до отрисовки кадра, поэтому ничего не мигает
+  if (!FOLDS.size || !ms.some(m => [...m.addedNodes].some(n => n.nodeType === 1 && (n.tagName === "DETAILS" || n.querySelector("details"))))) return;
+  for (const [d, k] of foldKeys(document)) if (FOLDS.has(k) && d.open !== FOLDS.get(k)) d.open = FOLDS.get(k);
+}).observe(document.body, {childList: true, subtree: true});
 const howHtml = t => t?.how ? `<p class="how"><b>Как проверяет</b> <span>${esc(t.how)}</span></p>` : "";      // одна-две фразы из registry: чем именно ищет
 const IN_DEEP = new Set(["minersearch"]);
 function renderSimple(){
   renderHero();
   // MinerSearch и так запускается внутри глубокой и ультра проверки — второй раз вручную его не предлагаем
-  $("#sTiles").innerHTML = TOOLS.filter(t => t.section === "downloadable" && !IN_DEEP.has(t.id)).map(t => `
+  setHtml($("#sTiles"), TOOLS.filter(t => t.section === "downloadable" && !IN_DEEP.has(t.id)).map(t => `
     <div class="tile"><b>${esc(t.name)}</b><p>${esc(t.simple || t.description)}</p>${howHtml(t)}
-      <div class="row">${simpleTileButtons(t)}</div></div>`).join("") + hjtTile();
+      <div class="row">${simpleTileButtons(t)}</div></div>`).join("") + hjtTile());
   const online = TOOLS.filter(t => t.section === "online");
   const on = online.filter(t => t.ready && !t.source.nokey);
-  $("#sOnline").innerHTML = online.length ? `<div class="tile" style="flex-direction:row;align-items:center;gap:14px;flex-wrap:wrap">
+  setHtml($("#sOnline"), online.length ? `<div class="tile" style="flex-direction:row;align-items:center;gap:14px;flex-wrap:wrap">
       <div style="flex:1;min-width:min(240px,100%)"><b>Онлайн-проверка в 70+ антивирусах</b>
       <p>${on.length ? `Подключено: ${on.map(t => esc(t.name)).join(", ")}. При проверке файла в интернет уходит только его «отпечаток» (хэш), сам файл остаётся у тебя.`
                      : "Бесплатно подключи VirusTotal: тогда каждый проверяемый файл будет дополнительно сверяться с базой 70+ антивирусов."}</p></div>
-      ${on.length ? "" : `<button class="primary" id="openSettings2">Подключить</button>`}</div>` : "";
+      ${on.length ? "" : `<button class="primary" id="openSettings2">Подключить</button>`}</div>` : "");
   const items = HISTORY.slice(0, 6);
   $("#sRecent").innerHTML = items.length ? items.map(h => `<div><span class="dot ${h.verdict?.[0]||""}"></span>
       <span class="t">${esc(h.tool_name)} — ${esc(h.target ? h.target.split("\\").pop() || h.target : h.mode_label)}</span>
@@ -356,18 +388,18 @@ function renderDev(){
   $("#lastCheck").textContent = "обновления: " + ago(LAST);
   const multi = TOOLS.filter(t => t.modes.some(m => m.multi));
   if (!multiSel.size) multi.forEach(t => multiSel.add(t.id));
-  $("#multiTools").innerHTML = multi.map(t => `
+  setHtml($("#multiTools"), multi.map(t => `
     <label class="chip" style="${t.ready?"":"opacity:.55"}" title="${t.ready ? "" : status(t)[1]}">
       <input type="checkbox" data-multi="${t.id}" ${multiSel.has(t.id)?"checked":""} ${t.ready?"":"disabled"}> ${esc(t.name)}
-    </label>`).join("");
+    </label>`).join(""));
   const open = new Set([...document.querySelectorAll("#sections details[open]")].map(d => d.closest(".card")?.dataset.id));
   const typed = Object.fromEntries([...document.querySelectorAll("#sections input[id^=tx-]")].map(i => [i.id, i.value]));
   queueMicrotask(() => Object.entries(typed).forEach(([id, v]) => { const i = document.getElementById(id); if (i) i.value = v }));
-  $("#sections").innerHTML = SECTIONS.map(([id, title, hint]) => {
+  setHtml($("#sections"), SECTIONS.map(([id, title, hint]) => {
     const list = TOOLS.filter(t => t.section === id);
     return list.length ? `<div class="section-h"><h2>${title}</h2><span class="sub">${hint}</span></div>
       <div class="grid">${list.map(t => devCard(t).replace('<div class="card">', `<div class="card" data-id="${t.id}">`)).join("")}</div>` : "";
-  }).join("");
+  }).join(""));
   open.forEach(id => { const d = document.querySelector(`.card[data-id="${id}"] details`); if (d) d.open = true });
 }
 
