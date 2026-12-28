@@ -937,6 +937,36 @@ def t_hybrid_runs():
     check("Hybrid: не все отчёты получены — оценку не смягчаем", go([ok, bad, ok, ok], 0, True)[0] == "threat")
 
 
+def t_verdict_one_pass():
+    """Вывод с тревогой: страницы открывает сам ScanHub, посторонние отбрасывает, ИИ отвечает за один заход."""
+    import assistant as a
+    h = "ab" * 32
+    good, junk = {"title": "Only UP! в Steam", "url": "https://x.test/a", "snippet": ""}, {"title": "YouTube", "url": "https://y.test/", "snippet": "видео"}
+    check("поиск: посторонние страницы отброшены", a._on_topic("OnlyUP.exe", [junk, good]) == [good])
+    check("поиск: отпечаток должен совпасть целиком", a._on_topic(h, [junk, {"title": "", "url": "https://z.test/" + h, "snippet": ""}])[0]["url"].endswith(h))
+    check("поиск: слишком короткое имя не отсеивает всё", a._on_topic("a.exe", [junk]) == [junk])
+    keep = a.t_web_search, a.t_web_fetch, a._agent, a._opinion_wait
+    seen = {}
+
+    def slow(u, c):
+        if "slow" in u:
+            time.sleep(3)
+        return {"url": u, "title": "т", "текст": "слово " * 100}
+    try:
+        a.t_web_search, a.t_web_fetch = (lambda q, c: {"результаты": [good, junk]}), slow
+        a._agent = lambda j, c, s, u, images=None: seen.update(cfg=c, user=u, job=dict(j)) or "[[вывод:осторожно]]"
+        a._opinion_wait = lambda j, o: ""
+        t0 = time.time()
+        pages = a._read_ahead({"steps": []}, [{"результаты": [{"url": "https://slow.test/"}]}, {"результаты": [good]}], {}, 1)
+        check("медленную страницу не ждём", time.time() - t0 < 2.5 and [p["url"] for p in pages] == [good["url"]], pages)
+        a._verdict({"id": "x", "steps": []}, {"scope": "check", "context": "сводка", "queries": ["OnlyUP.exe"], "calm": False}, {"ai_web": True}, False, True)
+        check("вывод с тревогой: один заход", seen["cfg"].get("_no_web") and seen["job"]["calls_left"] == 0 and "Текст открытых страниц" in seen["user"])
+        a._verdict({"id": "x", "steps": []}, {"scope": "check", "context": "сводка", "queries": ["OnlyUP.exe"], "calm": False}, {"ai_web": True, "ai_speed": "precise"}, False, True)
+        check("режим «точно» может искать сам", not seen["cfg"].get("_no_web") and "calls_left" not in seen["job"])
+    finally:
+        a.t_web_search, a.t_web_fetch, a._agent, a._opinion_wait = keep
+
+
 def t_sandbox_stuck():
     """Окно с ошибкой вместо программы — это не «плохого не увидел»."""
     import sandbox

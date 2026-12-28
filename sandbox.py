@@ -1,7 +1,7 @@
 """Живой запуск в Песочнице Windows: настоящая чистая Windows в отдельном окне, которая стирается после проверки.
 
 Внутри работает наблюдатель sandbox_watch.ps1: запоминает систему, запускает файл, следит за ним и записывает, что изменилось.
-Здесь — запуск, ожидание и вывод. Всё, что пришло из Песочницы, считаем чужим: вирус мог подделать и отчёт, поэтому
+Здесь — запуск, ожидание и вывод. Всё, что пришло из Sandbox, считаем чужим: вирус мог подделать и отчёт, поэтому
 его только читаем, с пределами размера, ничего оттуда не запускаем, а «плохого не увидел» безопасность не обещает.
 Интернет и буфер обмена внутри выключены, папка с файлом видна только для чтения."""
 import json
@@ -52,8 +52,8 @@ def why_not():
             home = str(winreg.QueryValueEx(k, "EditionID")[0]).lower().startswith("core")
     except OSError:
         home = False
-    return ("В Windows Home Песочницы нет, она есть в Pro. Здесь поможет «Полигон»." if home else
-            "Песочница выключена. Включить: «Компоненты Windows» → «Песочница Windows», потом перезагрузить компьютер.")
+    return ("В Windows Home Sandbox не работает, нужна Pro. Здесь поможет Mirage." if home else
+            "Sandbox выключен. Включить: «Компоненты Windows» → «Песочница Windows», потом перезагрузить компьютер.")
 
 
 def can(path):
@@ -210,7 +210,7 @@ class Box:
             code, r = _wsb("start", "-c", xml, timeout=180)
             self.id = r.get("Id") or r.get("id")
             if code or not self.id:
-                raise RuntimeError(f"Песочница не открылась (код {code & 0xFFFFFFFF:#x})")
+                raise RuntimeError(f"Sandbox не открылся (код {code & 0xFFFFFFFF:#x})")
             self.view = subprocess.Popen([_exe("wsb.exe"), "connect", "--id", self.id], creationflags=0x08000000, stdin=subprocess.DEVNULL,
                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         else:                                              # до Windows 11 24H2 команд нет: открываем файлом настроек
@@ -382,17 +382,17 @@ def conclude(case, r, emit):
         out = 2, ["suspicious", "Подозрительно"]
     elif r.get("error") or not ran:
         out = 5, ["unknown", "Не удалось запустить"]
-        emit("\nФайл в Песочнице не запустился" + (f": {_s(r['error'])}" if r.get("error") else "") + ". О нём ничего не известно.")
+        emit("\nФайл в Sandbox не запустился" + (f": {_s(r['error'])}" if r.get("error") else "") + ". О нём ничего не известно.")
     elif facts["stuck"]:
         out = 5, ["unknown", "Не запустился"]
-        emit(f"\nФайл показал ошибку и дальше не пошёл: «{facts['stuck']}». Значит, Песочница его не проверила. Такую ошибку иногда показывают и вирусы, чтобы от них отстали. А играм часто нужна видеокарта, её в Песочнице нет.")
+        emit(f"\nФайл показал ошибку и дальше не пошёл: «{facts['stuck']}». Значит, Sandbox его не проверил. Такую ошибку иногда показывают и вирусы, чтобы от них отстали. А играм часто нужна видеокарта, а в Sandbox её нет.")
     else:
         out = 0, ["clean", "Плохого не увидел"]
         if facts["blind"]:
             emit("\nСлежка за паролями-приманками в этот раз не сработала, поэтому про них ничего сказать нельзя.")
         if case.net:
             emit("\nФайлу не хватило интернета: он мог показать не всё, что умеет.")
-        emit("\nПлохого не увидел. Это не обещание, что файл безопасен: хитрый вирус узнаёт Песочницу и притворяется обычной программой, а интернета внутри нет.")
+        emit("\nПлохого не увидел. Это не обещание, что файл безопасен: хитрый вирус узнаёт Sandbox и притворяется обычной программой, а интернета внутри нет.")
     return *out, {"acts": rows, "net": case.net, "facts": facts, "score": score}
 
 
@@ -401,25 +401,25 @@ def job(target, emit, stopped, details, long=False):
     why = why_not()
     if why:
         emit(why)
-        return 3, ["error", "Песочницы нет"], []
+        return 3, ["error", "Sandbox недоступен"], []
     if not can(target):
-        emit("В Песочнице запускаются программы, установщики и скрипты. Архив сначала распакуй, документы проверяют другие сканеры.")
+        emit("В Sandbox запускаются программы, установщики и скрипты. Архив сначала распакуй, документы проверяют другие сканеры.")
         return 3, ["error", "Такие файлы не запускаются"], []
     if os.path.getsize(target) > MAX_FILE:
-        emit("Файл больше 2 ГБ, в Песочницу такие не берём.")
+        emit("Файл больше 2 ГБ, в Sandbox такие не берём.")
         return 3, ["error", "Файл слишком большой"], []
     if shutil.disk_usage(os.path.expandvars("%SystemDrive%") + "\\").free < 3 << 30:
-        emit("На диске с Windows меньше 3 ГБ, Песочнице не хватит места.")
+        emit("На диске с Windows меньше 3 ГБ, Sandbox не хватит места.")
         return 3, ["error", "Мало места на диске"], []
     if not _one.acquire(blocking=False):
-        emit("Другой файл уже проверяется в Песочнице. Дождись его.")
-        return 3, ["error", "Песочница занята"], []
+        emit("Другой файл уже проверяется в Sandbox. Дождись его.")
+        return 3, ["error", "Sandbox занят"], []
     box, away = None, threading.Event()
     d = os.path.join(BASE, time.strftime("%Y%m%d-%H%M%S"))
     try:
         if busy():
-            emit("Песочница уже открыта. Windows держит только одну: закрой её и запусти проверку ещё раз.")
-            return 3, ["error", "Песочница уже открыта"], []
+            emit("Sandbox уже открыт. Windows держит только один: закрой его и запусти проверку ещё раз.")
+            return 3, ["error", "Sandbox уже открыт"], []
         shutil.rmtree(BASE, ignore_errors=True)            # прошлая проверка больше не нужна
         os.makedirs(os.path.join(d, "in"))
         os.makedirs(os.path.join(d, "out"))
@@ -430,8 +430,8 @@ def job(target, emit, stopped, details, long=False):
         app = app_folder(target, weigh)
         big = weigh.get("size", 0) > BIG_APP               # игры на десятки гигабайт: крупные данные внутрь не копируем, а даём читать с диска
         if app:
-            emit("Папка программы большая: в Песочницу копирую её программы и мелкие файлы, а крупные данные она прочитает с диска. Изменить их она не сможет." if big else
-                 "Программе нужны файлы рядом, поэтому в Песочницу копирую всю её папку.")
+            emit("Папка программы большая: в Sandbox копирую её программы и мелкие файлы, а крупные данные она прочитает с диска. Изменить их она не сможет." if big else
+                 "Программе нужны файлы рядом, поэтому в Sandbox копирую всю её папку.")
         else:
             shutil.copyfile(target, os.path.join(d, "in", "sample.bin"))
         shutil.copyfile(os.path.join(HERE, "sandbox_watch.ps1"), os.path.join(d, "in", "watch.ps1"))
@@ -452,11 +452,11 @@ def job(target, emit, stopped, details, long=False):
         details.append({"file": target, "name": name, "level": v[0], **info})
         found = []
         if v[0] == "threat" and "SIG_TRUSTED" not in case.acts:
-            found.append({"path": target, "name": info["acts"][0]["text"], "engine": "Песочница", "real": True, "sev": "threat"})
+            found.append({"path": target, "name": info["acts"][0]["text"], "engine": "Sandbox", "real": True, "sev": "threat"})
         return code, v, found
     except (OSError, RuntimeError, subprocess.SubprocessError) as e:
         emit(f"[ScanHub] ошибка: {e}")
-        return 3, ["error", "Песочница не открылась"], []
+        return 3, ["error", "Sandbox не открылся"], []
     finally:
         if box:
             live.stage("close")
@@ -492,13 +492,13 @@ def _follow(d, box, emit, stopped, limit):
             if last in ("run", "judge"):
                 emit("Наблюдатель внутри замолчал: файл мог его закрыть или сломать саму Windows. Обычные программы так не делают.")
                 return 2, ["suspicious", "Сломал наблюдение"], []
-            emit("Песочница открылась, но проверка внутри не началась." if box.alive() else "Окно Песочницы закрыто до конца проверки.")
+            emit("Sandbox открылся, но проверка внутри не началась." if box.alive() else "Окно Sandbox закрыто до конца проверки.")
             return 3, ["error", "Проверка не началась"], []
         if time.time() - t0 > 20 and int(time.time()) % 5 == 0 and not box.alive():
-            emit("Окно Песочницы закрыто до конца проверки.")
+            emit("Окно Sandbox закрыто до конца проверки.")
             return 4, ["unknown", "Окно закрыто"], []
         if _swollen(d):
-            emit("Файл начал забивать общую папку, поэтому Песочницу закрываю.")
+            emit("Файл начал забивать общую папку, поэтому Sandbox закрываю.")
             return 2, ["suspicious", "Забивал диск"], []
         time.sleep(1)
 

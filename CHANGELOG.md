@@ -6,9 +6,11 @@ The text of the newest version's section goes into the GitHub release descriptio
 
 ## 2.6.1
 
-**Test Range**
-- It now takes part in the deep and ultra checks: it runs up to 6 files on the fake computer, first those other scanners flagged, then recent unsigned programs. This adds up to 10 minutes.
-- The AI “Final verdict” takes into account what a file did in Test Range. The AI's rules now say plainly which actions count as strong evidence.
+**Mirage**
+- New name: Test Range is now ScanHub Mirage. The check in a clean Windows is called ScanHub Sandbox.
+- The AI “Final verdict” comes faster: ScanHub searches and opens pages ahead of time, and the AI answers in one go.
+- Mirage takes part in the deep and ultra checks: it runs up to 6 files on the fake computer, first those other scanners flagged, then recent unsigned programs. This adds up to 10 minutes.
+- The AI “Final verdict” takes into account what a file did in Mirage. The AI's rules now say plainly which actions count as strong evidence.
 - The emulator is downloaded with everything else by the “Prepare” button and before an ultra check.
 - Fixed the description: PowerShell scripts are only read, in the detailed check too.
 - The list of deep check steps shown before it starts now has all 16. It used to show 11, although all of them ran.
@@ -22,11 +24,11 @@ The text of the newest version's section goes into the GitHub release descriptio
 - Fixed lines broken into columns in “What I found online” and an error when closing the scanner window.
 - The code of an Electron program now goes to Filescan and MetaDefender as well as VirusTotal, even over a slow connection.
 - If the connection drops while a service is analyzing the file, ScanHub asks again instead of saying “not in the database”.
-- Test Range says exactly what it could not look at and why.
+- Mirage says exactly what it could not look at and why.
 - If MetaDefender only has an old answer from a couple of antiviruses, ScanHub sends the program for a new check; if sending is off, it says how many antiviruses looked at the file.
 - The AI final verdict comes faster: for a known file with no alarms the agent answers right away, otherwise it makes at most four requests.
 - Fixed the misaligned list of AI steps under the check result.
-- **Windows Sandbox.** The new “Run in Sandbox” button opens a separate clean Windows, runs the file there and shows what it changed: startup, documents, passwords, dropped programs. ScanHub suggests it when a file is unfamiliar or Test Range could not see everything. Your files and the internet are not available inside, and everything is erased afterwards. Needs Windows Pro.
+- **ScanHub Sandbox.** The new “Run in Sandbox” button opens a separate clean Windows, runs the file there and shows what it changed: startup, documents, passwords, dropped programs. ScanHub suggests it when a file is unfamiliar or Mirage could not see everything. Your files and the internet are not available inside, and everything is erased afterwards. Needs Windows Pro.
 - The Sandbox button sits right under the verdict and stays visible even if one of the services raised an alarm. Large games open in Sandbox together with their folder.
 - Sandbox takes part in a file check together with the other scanners. You can turn this off in ⚙ Settings and keep just the button.
 - Sandbox no longer moves your mouse, and its window stays off the screen: you can watch it in the live window.
@@ -37,7 +39,7 @@ The text of the newest version's section goes into the GitHub release descriptio
 - Hybrid Analysis: you can see how many runs really found a threat and in which year. A single old alarm that neither newer runs nor antivirus engines confirm is no longer red.
 - If the AI says a file is fine to open while a scanner said “dangerous”, it names that scanner and explains why.
 - **The AI has its own opinion.** While the scanners work, the agent studies the file itself without knowing their answers, then says whether the two agree. Pieces of the program's code go to the AI only if you allowed it to read files or allowed ScanHub to send programs for checking; anything that looks like a password or key is cut out.
-- Test Range shows the fake computer: whatever the program touches lights up, next to a list of what it did last. In VirusTotal the file leaves in pieces by the real percentage, and seats light up as antiviruses answer.
+- Mirage shows the fake computer: whatever the program touches lights up, next to a list of what it did last. In VirusTotal the file leaves in pieces by the real percentage, and seats light up as antiviruses answer.
 - You see roughly how much time each scanner and the whole check have left. Where that is unknown, no number is made up.
 - If animations are turned off in Windows, still pictures are shown instead.
 
@@ -46,13 +48,13 @@ The text of the newest version's section goes into the GitHub release descriptio
 - The whole file can be sent in the background with a button: the check doesn't wait for it, and you get a notification when the antiviruses answer. ScanHub has to stay running.
 
 **File check**
-- Test Range no longer silently drops out of a check: if the emulator hasn't been downloaded yet, it downloads it (~8 MB) during the first check.
+- Mirage no longer silently drops out of a check: if the emulator hasn't been downloaded yet, it downloads it (~8 MB) during the first check.
 - New setting “Send a program for scanning if it isn't in the databases”: the file goes to VirusTotal, Filescan and MetaDefender. Off by default. Documents and archives are never sent automatically.
 - You can now upload a file to MetaDefender, and files over 32 MB (up to 650 MB) to VirusTotal.
 - Large files are sent on slow connections too: you see the percentage, and files go one at a time. If it would take too long, ScanHub doesn't start on its own and tells you how long it would take. You can still send the file with the button.
-- Test Range examines Android apps (APK): what they ask for, whether a second app is hidden inside, and whether there is known virus code. The apps aren't run.
+- Mirage examines Android apps (APK): what they ask for, whether a second app is hidden inside, and whether there is known virus code. The apps aren't run.
 - Atomdrift 3 works again: ScanHub installs the models that match the scanner version itself.
-- Test Range reads the code of Electron apps. Their .exe is just a browser and the program's own code sits next to it, so nothing used to check it.
+- Mirage reads the code of Electron apps. Their .exe is just a browser and the program's own code sits next to it, so nothing used to check it.
 - ClamAV databases no longer disappear when ClamAV itself is updated.
 - The result now lists the scanners that checked the file separately from the services that know nothing about it.
 

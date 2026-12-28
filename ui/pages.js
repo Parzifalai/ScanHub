@@ -153,7 +153,7 @@ function prepMissing(){
   const out = Object.entries(PREP).filter(([id]) => tool(id) && !tool(id).ready && !tool(id).busy).map(([, n]) => n);
   if (tool("clamav")?.ready && tool("clamav").data_missing) out.push("базы ClamAV");
   if (tool("yara")?.data_missing) out.push("правила YARA");
-  if (tool("polygon")?.ready && !tool("polygon").busy && tool("polygon").data_missing) out.push("эмулятор Полигона");
+  if (tool("polygon")?.ready && !tool("polygon").busy && tool("polygon").data_missing) out.push("эмулятор Mirage");
   return out;
 }
 function prepCard(){
@@ -471,7 +471,7 @@ function adviceOf(rows, b){
   for (const d of by("sandbox")?.details || []) {
     if (!["threat", "suspicious"].includes(d.level)) continue;
     const top = (d.acts || []).filter(a => a.kind === "decisive" || a.kind === "core"), sg = signer(d.file);
-    const txt = `${d.name}: в Песочнице Windows программа ${top.slice(0, 2).map(a => a.text).join("; ")}`;
+    const txt = `${d.name}: в Sandbox программа ${top.slice(0, 2).map(a => a.text).join("; ")}`;
     if (d.level === "threat" && !sg && top.some(a => a.kind === "decisive")) strong.push(txt);
     else (sg ? weak : medium).push(sg ? `${txt} — но файл подписан «${sg}»` : txt);
   }
@@ -568,7 +568,7 @@ function detailsHtml(r){
     return `<p class="det-lead">Цифровая подпись показывает, кто выпустил файл и что его не меняли после этого. Подделать действующую подпись вирус не может.</p>
       <table class="eng">${D.map(d => `<tr><td>${esc(d.name)}</td><td class="${d.status === "Valid" ? "ok" : d.status === "HashMismatch" ? "bad" : "sub"}">${d.status === "Valid" ? "✓ " + esc(d.signer) : d.status === "HashMismatch" ? "✕ подпись повреждена" : d.status === "NotSigned" ? "без подписи" : esc(d.status)}</td></tr>`).join("")}</table>`;
   if (r.tool === "sandbox" && D.length) return D.map(d => { const f = d.facts || {}, bad = (d.acts || []).filter(a => a.kind !== "neg" && a.code !== "UNSIGNED"), li = (t, L) => L?.length ? `<dt>${t}</dt><dd data-noi18n>${L.map(x => esc(x)).join("<br>")}</dd>` : "";
-    return `${bad.length ? `<ul class="why">${bad.map(a => `<li>${esc(a.text)}${a.why?.length ? `<div class="sub mono" data-noi18n>${a.why.slice(0, 3).map(esc).join("<br>")}</div>` : ""}</li>`).join("")}</ul>` : d.level === "clean" ? `<p class="det-lead">${f.blind ? "Документы целы, защиту Windows файл не трогал. Слежка за паролями-приманками в этот раз не сработала." : "Документы целы, пароли-приманки никто не читал, защиту Windows файл не трогал."} ${f.offline ? "Файлу не хватило интернета, поэтому он мог показать не всё, что умеет. " : ""}Это не обещание, что он безопасен: хитрый вирус может узнать Песочницу, а интернета внутри нет.</p>` : ""}
+    return `${bad.length ? `<ul class="why">${bad.map(a => `<li>${esc(a.text)}${a.why?.length ? `<div class="sub mono" data-noi18n>${a.why.slice(0, 3).map(esc).join("<br>")}</div>` : ""}</li>`).join("")}</ul>` : d.level === "clean" ? `<p class="det-lead">${f.blind ? "Документы целы, защиту Windows файл не трогал. Слежка за паролями-приманками в этот раз не сработала." : "Документы целы, пароли-приманки никто не читал, защиту Windows файл не трогал."} ${f.offline ? "Файлу не хватило интернета, поэтому он мог показать не всё, что умеет. " : ""}Это не обещание, что он безопасен: хитрый вирус может узнать Sandbox, а интернета внутри нет.</p>` : ""}
       <dl class="hf-facts">${f.sec ? `<dt>Работал</dt><dd>${f.sec} с, процессов: ${f.processes}</dd>` : ""}${li("Показал окна", f.windows)}${li("Автозагрузка", f.autorun)}${li("Службы", f.service)}${li("Положил программы", (f.drop || []).slice(0, 12).map(x => x[0]))}${li("Искал в интернете", d.net)}</dl>` }).join("");
   if (r.tool === "atomscan") {
     const f = atomFindings(r.text);
@@ -617,11 +617,11 @@ function sandboxOffer(rows, b, bad){      // bad: общий итог «нель
   const by = id => rows.find(r => r.tool === id), v = r => r?.verdict?.[0], p = by("polygon"), vt = (by("virustotal")?.details || [])[0];
   if (bad) return "";
   const warn = rows.filter(r => ["threat", "suspicious"].includes(v(r))).length;
-  const why = warn > 1 ? "Сканеры разошлись: часть подняла тревогу." : warn ? "Один из сканеров насторожился." : p && (["unknown", "error"].includes(v(p)) || (p.details || []).some(d => d.missed?.length)) ? "«Полигон» посмотрел в этом файле не всё." :
+  const why = warn > 1 ? "Сканеры разошлись: часть подняла тревогу." : warn ? "Один из сканеров насторожился." : p && (["unknown", "error"].includes(v(p)) || (p.details || []).some(d => d.missed?.length)) ? "Mirage посмотрел в этом файле не всё." :
     (by("signature")?.details || []).every(d => d.status !== "Valid") && (!vt || vt.missing || vt.whole_missing) ? "Файл незнакомый: подписи издателя нет, и целиком его никто не проверял." : "";
   if (!t.ready) return why && !/Home/.test(t.missing?.[0]?.label || "") ? `<div class="note info">${why} Его можно запустить в отдельной чистой Windows. ${esc(t.missing?.[0]?.label || "")}</div>` : "";
-  const btn = `<button class="small${why ? " primary" : ""}" data-sandbox="${esc(f)}">Запустить в Песочнице</button>`;
-  return why ? `<div class="note info"><b>${why}</b> Запусти файл в Песочнице: это отдельная чистая Windows, твоих файлов и интернета в ней нет. Займёт около двух минут.<div class="row-tools" style="margin-top:8px">${btn}</div></div>`
+  const btn = `<button class="small${why ? " primary" : ""}" data-sandbox="${esc(f)}">Запустить в Sandbox</button>`;
+  return why ? `<div class="note info"><b>${why}</b> Запусти файл в Sandbox: это отдельная чистая Windows, твоих файлов и интернета в ней нет. Займёт около двух минут.<div class="row-tools" style="margin-top:8px">${btn}</div></div>`
     : `<div class="row-tools">${btn}<span class="sub">откроется отдельная чистая Windows, после проверки она сотрётся</span></div>`;
 }
 
@@ -638,7 +638,7 @@ function renderSimpleResult(){
   const okRows = rows.filter(r => ["clean", "unknown"].includes(r.verdict?.[0]));
   const looked = rows.filter(r => r.verdict?.[0] === "clean").length;
   if (running) { cls = "i-run"; icon = '<div class="spin"></div>'; title = b.quick ? "Идёт проверка…" : `Проверяю… ${rows.length - running} из ${rows.length}`;
-                 text = b.quick ? "Обычно занимает 2–5 минут. Можно свернуть окно." : "Несколько антивирусов смотрят на файл одновременно. Нажми на любой, чтобы увидеть его работу." + (rows.some(r => r.tool === "sandbox" && r.status === "running") ? " Песочница работает за краем экрана: увидеть её можно, если нажать на её строку." : "");
+                 text = b.quick ? "Обычно занимает 2–5 минут. Можно свернуть окно." : "Несколько антивирусов смотрят на файл одновременно. Нажми на любой, чтобы увидеть его работу." + (rows.some(r => r.tool === "sandbox" && r.status === "running") ? " Sandbox работает за краем экрана: увидеть его можно, если нажать на его строку." : "");
                  if (all != null) title += ` <span class="res-left">${leftText(all, true, more)}</span>` }
   else if (w === "threat") { cls = "i-bad"; icon = "!"; title = "Найдена угроза"; text = "Не открывай и не запускай это. Убери файл в карантин или удали. Если это важная программа — скачай её заново с официального сайта." }
   else if (w === "suspicious") { cls = "i-warn"; icon = "?"; title = "Есть подозрения"; text = "Один из сканеров насторожился. Если не уверен, откуда этот файл, — не запускай его. Подробности — в режиме «Разработчик»." }

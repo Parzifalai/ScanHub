@@ -725,7 +725,7 @@ def android(case, r, emit):
     case.android = True
     short = {str(p).rsplit(".", 1)[-1] for p in r.get("perms", []) if str(p).startswith("android.permission.")}
     guard = {str(p).rsplit(".", 1)[-1] for p in r.get("guards", [])}
-    emit("Это приложение для Android. Полигон запускает только программы Windows, поэтому его не запускаю, а разбираю, как оно устроено.")
+    emit("Это приложение для Android. Mirage запускает только программы Windows, поэтому его не запускаю, а разбираю, как оно устроено.")
     emit(f"Имя: {r.get('pkg') or 'не указано'}")
     ask = [t for p, t in PERMS.items() if p in short]
     a11y, admin = "BIND_ACCESSIBILITY_SERVICE" in guard, "BIND_DEVICE_ADMIN" in guard

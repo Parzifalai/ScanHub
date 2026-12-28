@@ -1198,7 +1198,7 @@ class DeepScan:
             ("clamav", "ClamAV", "программы, скрипты, архивы и документы в Загрузках, на Рабочем столе, в TEMP и AppData", self.s_clamav),
             ("yara", "Правила YARA", "7 тыс. правил Elastic и YARA Forge по тем же файлам, что и ClamAV", self.s_yara),
             ("atomscan", "Atomdrift Scan", "процессы, автозагрузка и временные папки (ИИ-анализ)", self.s_atomscan),
-            ("polygon", "Полигон", "свой движок ScanHub: запускает подозрительные и свежие программы без подписи на поддельном компьютере", self.s_polygon),
+            ("polygon", "Mirage", "свой движок ScanHub: запускает подозрительные и свежие программы без подписи на поддельном компьютере", self.s_polygon),
             ("online", "Онлайн-сверка", "VirusTotal и Filescan по подозрительным файлам", self.s_online),
         ]
         for sid, title, hint, _ in plan:
@@ -1700,7 +1700,7 @@ class DeepScan:
         if polygon.why_not():
             return s.update(verdict="skipped", label="не для этого компьютера")
         if not polygon.installed():
-            return self.fail(s, "не скачан", "эмулятор Полигона не скачан — подозрительные программы не запускались на поддельном компьютере",
+            return self.fail(s, "не скачан", "эмулятор Mirage не скачан — подозрительные программы не запускались на поддельном компьютере",
                              {"run": ["polygon", "update"]})
         full = lambda p: os.path.normcase(os.path.abspath(p))
         own = full(ROOT).rstrip("\\") + os.sep
@@ -1733,7 +1733,7 @@ class DeepScan:
             s["findings"].append(f"{'⚠ ' if v[0] == 'threat' else ''}{os.path.basename(f)}: на поддельном компьютере программа {'; '.join(acts[:3])} · {f}")
             self.suspects.add(f)
             if os.path.isfile(f):
-                s["files"].append({"path": f, "name": acts[0], "engine": "Полигон"})
+                s["files"].append({"path": f, "name": acts[0], "engine": "Mirage"})
         if blind:
             s["findings"].append(f"к сведению: не удалось проверить на поддельном компьютере: {blind}")
         late = files[seen:] + rest
@@ -1745,7 +1745,7 @@ class DeepScan:
         if self.stopped():
             return s.update(verdict="skipped", label="остановлено")
         if broken and not ok:
-            return self.fail(s, "не сработал", f"Полигон не сработал: {broken}")
+            return self.fail(s, "не сработал", f"Mirage не сработал: {broken}")
         s.update(verdict="clean" if ok else "unknown", label=f"проверено программ: {ok}, плохого не увидел" if ok
                  else "программы не заработали на поддельном компьютере")
 

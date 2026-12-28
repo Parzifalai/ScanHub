@@ -62,7 +62,7 @@ def installed():
 def why_not():
     """Почему полигон не может работать на этом ПК (или пусто)."""
     if sys.version_info[:2] != (3, 14) or sys.maxsize < 2 ** 32 or os.environ.get("PROCESSOR_IDENTIFIER", "").startswith("ARM"):
-        return "Полигону нужен обычный 64-битный ПК (Intel или AMD) и встроенный в ScanHub Python 3.14."
+        return "Mirage нужен обычный 64-битный ПК (Intel или AMD) и встроенный в ScanHub Python 3.14."
     return ""
 
 
@@ -123,10 +123,10 @@ def install(emit=print):
         return
     with box.alone() as mine:
         if not mine:
-            raise RuntimeError("Полигон занят другой проверкой. Попробуй позже.")
+            raise RuntimeError("Mirage занят другой проверкой. Попробуй позже.")
         if not installed():                                # пока ждали, его мог скачать другой процесс
             _install(emit)
-    emit("Готово: полигон можно запускать.")
+    emit("Готово: Mirage можно запускать.")
 
 
 def _install(emit):
@@ -490,10 +490,10 @@ def analyze(path, emit=print, stopped=lambda: False, deep=False, progress=lambda
         emit("Эмулятор не скачан — нажми «Скачать эмулятор».")
         return 3, ["error", "Не скачан"], None
     if os.path.getsize(path) > MAX_SAMPLE:
-        emit("Файл больше 300 МБ: полигон такие не берёт.")
+        emit("Файл больше 300 МБ: Mirage такие не берёт.")
         return 5, ["unknown", "Слишком большой"], None
     if not _busy.acquire(blocking=False):
-        emit("Жду, пока закончится другая проверка на полигоне…")
+        emit("Жду, пока закончится другая проверка в Mirage…")
         while not _busy.acquire(timeout=0.5):
             if stopped():
                 return 4, ["unknown", "Остановлено"], None
@@ -565,7 +565,7 @@ def _analyze(path, emit, stopped, deep, progress):
             ext = os.path.splitext(name)[1].lower()
             if kind not in ("exe", "dll") and not (kind == "script" and ext in HOSTS):
                 if ext in (".ps1", ".psm1"):               # PowerShell в эмуляторе и за четыре минуты не доходит до самого скрипта
-                    emit("Скрипты PowerShell полигон не запускает, а читает: раскрывает спрятанное и ищет опасные команды.")
+                    emit("Скрипты PowerShell Mirage не запускает, а читает: раскрывает спрятанное и ищет опасные команды.")
                 cov.miss("static", f"{name}: скрипт прочитан, но не запускался") if kind == "script" else cov.miss("none", f"{name}: такие файлы не запускаются")
                 continue
             n += 1
@@ -613,7 +613,7 @@ def _analyze(path, emit, stopped, deep, progress):
                 except OSError:
                     pass
             cov.miss("part", "внутри больше программ, чем проверяется за раз")
-            emit("\nВнутри оказалось больше программ, чем полигон проверяет за раз. Остальные не проверены.")
+            emit("\nВнутри оказалось больше программ, чем Mirage проверяет за раз. Остальные не проверены.")
     if stopped():
         return 4, ["unknown", "Остановлено"], None
     return judge.conclude(case, cov, emit, time.time() - t0)
@@ -629,7 +629,7 @@ def electron(case, path, signed, kids, emit, stopped, cov):
             live.stage("code")
             emit("Программа сделана на Electron: сам файл — это браузер, а её код лежит рядом, в resources\\app.asar. Читаю и его.")
             if os.path.getsize(pack) > MAX_SAMPLE:
-                emit("Файл с кодом больше 300 МБ, такие полигон не берёт.")
+                emit("Файл с кодом больше 300 МБ, такие Mirage не берёт.")
                 cov.miss("part", "код программы не прочитан: он больше 300 МБ")
                 return
             _, files, _, notes = unpack(pack, "app.asar", kids, stopped)
@@ -702,7 +702,7 @@ def job(mode, target, emit, stopped, details, progress=lambda s: None):
     if os.path.isdir(target):
         files = pick(target)
         if not files:
-            emit("В папке нет программ без подписи и скриптов: полигону проверять нечего.")
+            emit("В папке нет программ без подписи и скриптов: Mirage тут нечего проверять.")
             return 0, ["clean", "Нечего проверять"], []
         emit(f"Программ без подписи и скриптов проверю: {len(files)}. Остальные файлы папки проверяют другие сканеры.")
     res, found = [], []
@@ -718,7 +718,7 @@ def job(mode, target, emit, stopped, details, progress=lambda s: None):
             details.append({"file": f, "name": os.path.basename(f), "level": v[0], **d})
             top = [a for a in d["acts"] if a["kind"] == "decisive"]
             if v[0] == "threat" and not any(a["code"] == "SIG_TRUSTED" for a in d["acts"]):
-                found.append({"path": f, "name": (top or d["acts"])[0]["text"], "engine": "Полигон", "real": True, "sev": "threat"})
+                found.append({"path": f, "name": (top or d["acts"])[0]["text"], "engine": "Mirage", "real": True, "sev": "threat"})
     if not res or stopped():
         return 4, ["unknown", "Остановлено"], []
     order = {"threat": 0, "suspicious": 1, "error": 2, "unknown": 3, "clean": 4}

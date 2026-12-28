@@ -1,0 +1,53 @@
+Mirage занят другой проверкой. Попробуй позже.	Mirage is busy with another scan. Try again later.
+Mirage не сработал:	Mirage didn't work:
+Mirage нужен обычный 64-битный ПК (Intel или AMD) и встроенный в ScanHub Python 3.14.	Mirage needs a regular 64-bit PC (Intel or AMD) and the Python 3.14 built into ScanHub.
+Mirage посмотрел в этом файле не всё.	Mirage could not look at everything in this file.
+Sandbox выключен. Включить: «Компоненты Windows» → «Песочница Windows», потом перезагрузить компьютер.	Sandbox is off. To turn it on: “Windows Features” → “Windows Sandbox”, then restart the computer.
+Sandbox занят	Sandbox is busy
+Sandbox не открылся	Sandbox did not open
+Sandbox не открылся (код	Sandbox did not open (code
+Sandbox недоступен	Sandbox is unavailable
+Sandbox открылся, но проверка внутри не началась.	Sandbox opened, but the check inside did not start.
+Sandbox работает за краем экрана: увидеть его можно, если нажать на его строку.	Sandbox runs off the screen: click its row to watch it.
+Sandbox уже открыт	Sandbox is already open
+Sandbox уже открыт. Windows держит только один: закрой его и запусти проверку ещё раз.	Sandbox is already open. Windows allows only one: close it and run the check again.
+В Sandbox запускаются программы, установщики и скрипты. Архив сначала распакуй, документы проверяют другие сканеры.	Sandbox runs programs, installers and scripts. Unpack an archive first; documents are checked by other scanners.
+В Windows Home Sandbox не работает, нужна Pro. Здесь поможет Mirage.	Windows Home has no Sandbox, only Pro does. Mirage can help here.
+В папке нет программ без подписи и скриптов: Mirage тут нечего проверять.	The folder has no unsigned programs or scripts: nothing for Mirage to check.
+Внутри оказалось больше программ, чем Mirage проверяет за раз. Остальные не проверены.	There were more programs inside than Mirage checks at once. The rest weren't checked.
+Готово: Mirage можно запускать.	Done: Mirage is ready to use.
+Другой файл уже проверяется в Sandbox. Дождись его.	Another file is already being checked in Sandbox. Wait for it to finish.
+Жду, пока закончится другая проверка в Mirage…	Waiting for another Mirage check to finish…
+Закрываю Sandbox, всё внутри стирается	Closing Sandbox, everything inside is erased
+Запись о клетке Mirage в Windows	Windows record of the Mirage cage
+Запускать программы в Sandbox вместе с остальными сканерами	Run programs in Sandbox together with the other scanners
+Запусти файл в Sandbox: это отдельная чистая Windows, твоих файлов и интернета в ней нет. Займёт около двух минут.	Run it in Sandbox: a separate clean Windows without your files or the internet. It takes about two minutes.
+Запустить в Sandbox	Run in Sandbox
+Запустить в Sandbox (около 2 минут)	Run in Sandbox (about 2 minutes)
+Запустить файл в Sandbox? Чистая Windows откроется за краем экрана и не помешает, а увидеть её можно в окне сканера. Займёт около двух минут, потом ScanHub сам всё закроет. Твоих файлов и интернета внутри нет.	Run the file in Sandbox? A clean Windows opens off the screen and won't get in your way; you can watch it in the scanner window. It takes about two minutes, then ScanHub closes everything by itself. There are no files of yours and no internet inside.
+Значит, Sandbox его не проверил. Такую ошибку иногда показывают и вирусы, чтобы от них отстали. А играм часто нужна видеокарта, а в Sandbox её нет.	So Sandbox has not checked it. Viruses sometimes show such an error too, to be left alone. And games often need a graphics card, which Sandbox does not have.
+На диске с Windows меньше 3 ГБ, Sandbox не хватит места.	Less than 3 GB is free on the Windows drive, not enough for Sandbox.
+Окно Sandbox закрыто до конца проверки.	The Sandbox window was closed before the check finished.
+Открывает чистую Windows в отдельном окне, запускает там файл и сравнивает систему до и после: автозагрузку, документы, пароли, новые программы. Документы и пароли внутри ненастоящие, это приманка. Твоих файлов, интернета и общего буфера обмена там нет, а после проверки всё стирается. Подходит и для программ, которые не осилил Mirage. Нужна Windows Pro с включённым компонентом «Песочница Windows». «Плохого не увидел» не означает, что файл безопасен: хитрый вирус может узнать Sandbox и притихнуть.	Opens a clean Windows in a separate window, runs the file there and compares the system before and after: startup, documents, passwords, new programs. The documents and passwords inside are fake, they are bait. Your files, the internet and the shared clipboard are not available there, and everything is erased after the check. It also suits programs Mirage could not handle. Needs Windows Pro with the “Windows Sandbox” feature on. “Saw nothing bad” does not mean the file is safe: a clever virus may recognize Sandbox and lie low.
+Папка программы большая: в Sandbox копирую её программы и мелкие файлы, а крупные данные она прочитает с диска. Изменить их она не сможет.	The program folder is large: its programs and small files are copied into Sandbox, and it reads the big data from the disk. It cannot change that data.
+Плохого не увидел. Это не обещание, что файл безопасен: хитрый вирус узнаёт Sandbox и притворяется обычной программой, а интернета внутри нет.	Saw nothing bad. That is no promise the file is safe: a clever virus recognizes Sandbox and poses as an ordinary program, and there is no internet inside.
+При проверке одного файла ScanHub запустит его ещё и в чистой Windows за краем экрана. Проверка станет дольше, около двух минут. Без галочки Sandbox запускается кнопкой под итогом. Работает, если в Windows включена её «Песочница Windows».	When you check a single file, ScanHub also runs it in a clean Windows off the screen. The check takes longer, about two minutes. If unticked, Sandbox starts from the button under the verdict. Works if Windows has its “Windows Sandbox” feature turned on.
+Программе нужны файлы рядом, поэтому в Sandbox копирую всю её папку.	The program needs the files next to it, so its whole folder is copied into Sandbox.
+Скрипты PowerShell Mirage не запускает, а читает: раскрывает спрятанное и ищет опасные команды.	Mirage reads PowerShell scripts instead of running them: it unpacks hidden parts and looks for dangerous commands.
+Файл больше 2 ГБ, в Sandbox такие не берём.	The file is over 2 GB, too big for Sandbox.
+Файл больше 300 МБ: Mirage такие не берёт.	The file is larger than 300 MB: Mirage doesn't take files like that.
+Файл в Sandbox не запустился	The file did not start in Sandbox
+Файл начал забивать общую папку, поэтому Sandbox закрываю.	The file started filling the shared folder, so Sandbox is being closed.
+Файл работает в Sandbox, процессов:	The file is running in Sandbox, processes:
+Файл с кодом больше 300 МБ, такие Mirage не берёт.	The code file is over 300 MB, which is too big for Mirage.
+Эмулятор Mirage не скачался	Mirage emulator didn't download
+Это не обещание, что он безопасен: хитрый вирус может узнать Sandbox, а интернета внутри нет.	That is no promise it is safe: a clever virus can recognize Sandbox, and there is no internet inside.
+Это приложение для Android. Mirage запускает только программы Windows, поэтому его не запускаю, а разбираю, как оно устроено.	This is an Android app. Mirage runs only Windows programs, so instead of running it I examine how it's built.
+агент читает итог и ищет в интернете, обычно от 20 секунд до минуты	the agent is reading the results and searching the web, usually 20 to 60 seconds
+в Sandbox программа	in Sandbox the program
+настройки Defender, браузеры, источники скачанных программ, антивирусы, Mirage (запуск на поддельном компьютере) и онлайн-сверка. Оцени результат.	Defender settings, browsers, download sources, antiviruses, Mirage (a run on a fake computer) and an online check. Assess the result.
+скачиваю эмулятор Mirage (~8 МБ)	downloading Mirage emulator (~8 MB)
+эмулятор Mirage	Mirage emulator
+эмулятор Mirage (~8 МБ)	Mirage emulator (~8 MB)
+эмулятор Mirage не скачан — подозрительные программы не запускались на поддельном компьютере	Mirage emulator isn't downloaded, so suspicious programs weren't run on the fake computer
+эмулятор Mirage:	Mirage emulator:

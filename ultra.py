@@ -297,12 +297,12 @@ class Ultra:
             done.append("YARA (свежие)")
         g = tv.get("polygon")
         if deep and g and g["ready"] and g.get("data_missing") and not self.stopped():
-            s["progress"] = "скачиваю эмулятор Полигона (~8 МБ)"
+            s["progress"] = "скачиваю эмулятор Mirage (~8 МБ)"
             j = self.tool_job(s, "polygon", "update")
             if (j.get("verdict") or [""])[0] == "clean":
-                done.append("Полигон")
+                done.append("Mirage")
             elif not self.stopped():
-                self.add(s, "warn", "Эмулятор Полигона не скачался", (j.get("verdict") or ["", ""])[1], {"run": ["polygon", "update"], "label": "Повторить"})
+                self.add(s, "warn", "Эмулятор Mirage не скачался", (j.get("verdict") or ["", ""])[1], {"run": ["polygon", "update"], "label": "Повторить"})
         # дополнительные антивирусы — скачиваем сразу, а не через пару часов в конце: если интернет пропадёт, видно в начале
         if "extra" in self.sel["steps"] and not self.stopped():
             got = self._fetch_extra(s)

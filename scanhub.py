@@ -1485,13 +1485,25 @@ def finish_job(job):
             pass
 
 
+RENAMED = {"polygon": ("Полигон ScanHub", "ScanHub Mirage"), "sandbox": ("Песочница Windows", "ScanHub Sandbox")}
+
+
+def renamed(rows):
+    """Старые записи истории показываем под новыми именами наших проверок (2.6.1), сам файл не переписываем."""
+    for r in rows:
+        old = RENAMED.get(r.get("tool")) if isinstance(r, dict) else None
+        if old and r.get("tool_name") == old[0]:
+            r["tool_name"] = old[1]
+    return rows
+
+
 def recall(ids):
     """Проверки файлов, которых нет в памяти (ScanHub перезапускали), поднять с диска. Подробностей могло не сохраниться:
     тогда остаются итог из истории и журнал сканера."""
     lost = [str(i) for i in ids if str(i) not in jobs and re.fullmatch(r"[0-9a-f]{10}", str(i))]
     if not lost:
         return
-    past = {h.get("id"): h for h in load_json(HISTORY_FILE, []) if h.get("batch")}
+    past = {h.get("id"): h for h in renamed(load_json(HISTORY_FILE, [])) if h.get("batch")}
     for i in lost:
         if i not in past:
             continue
@@ -3061,9 +3073,9 @@ def prepare(prog=lambda s: None, cancel=lambda: False, trails=False):
     # эмулятор Полигона
     step[0] += 1
     if not cancel() and not polygon.why_not() and not polygon.installed():
-        v = wait_job(start_job("polygon", "update", None), "эмулятор Полигона (~8 МБ)")
+        v = wait_job(start_job("polygon", "update", None), "эмулятор Mirage (~8 МБ)")
         if not cancel():
-            (done if v[0] == "clean" else errors).append("эмулятор Полигона" if v[0] == "clean" else f"эмулятор Полигона: {v[1]}")
+            (done if v[0] == "clean" else errors).append("эмулятор Mirage" if v[0] == "clean" else f"эмулятор Mirage: {v[1]}")
     # правила Atomdrift: скачать сейчас и разобрать заранее, чтобы первая проверка не ждала 1–3 минуты
     step[0] += 1
     ats = tool_state(state(), "atomscan")
@@ -3470,7 +3482,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if u.path == "/api/replies":
             return self.send(200, report.replies_view())
         if u.path == "/api/history":
-            return self.send(200, {"history": load_json(HISTORY_FILE, [])})
+            return self.send(200, {"history": renamed(load_json(HISTORY_FILE, []))})
         if u.path == "/api/config":
             c = config()   # сами ключи наружу не отдаём
             return self.send(200, {"virustotal_key": bool(c["virustotal_key"]), "filescan_key": bool(c["filescan_key"]),
@@ -4201,7 +4213,7 @@ def self_traces():
         {"id": "sensors", "title": "Датчики Lenovo — задача планировщика и скрипт в Program Files", "found": bool(metrics and metrics.sensors_installed()), "admin": True},
         {"id": "memclean", "title": "Полная очистка памяти — задача планировщика и скрипт", "found": bool(system and system.memclean_installed()), "admin": True},
         {"id": "hosts", "title": "Блокировка майнинг-сайтов в файле hosts", "found": bool(hosts.get("enabled")), "admin": True},
-        {"id": "polygon", "title": "Запись о клетке Полигона в Windows", "found": polygon.box.known(), "admin": False},
+        {"id": "polygon", "title": "Запись о клетке Mirage в Windows", "found": polygon.box.known(), "admin": False},
         {"id": "toast", "title": "Имя ScanHub в уведомлениях Windows", "found": bool(system and system.toast_name(None)), "admin": False},
         {"id": "pf", "title": "Папки ScanHub в Program Files и ProgramData",
          "found": bool(pf_dir and os.path.isdir(pf_dir)) or os.path.isdir(os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "ScanHub")), "admin": True},
