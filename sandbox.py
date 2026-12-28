@@ -23,7 +23,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = os.path.join(HERE, "data", "sandbox")
 KINDS = (".exe", ".scr", ".com", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".hta")
 SECONDS, LONG = 90, 240
-MAX_FILE, MAX_APP, BIG_APP, MAX_OUT = 2 << 30, 60 << 30, 3 << 30, 64 << 20
+MAX_FILE, MAX_APP, BIG_APP, MAX_OUT = 2 << 30, 60 << 30, 800 << 20, 64 << 20
+CODE = (".exe", ".dll", ".sys", ".scr", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jar", ".lnk")          # это внутрь всегда копией, а не ссылкой
+UNINSTALL = re.compile(r"(?i)^unins\d{3}\.exe$")          # удалятор Inno Setup: ему нужны только свои файлы, а не вся игра
 _one = threading.Lock()                                    # Windows держит только одну Песочницу
 # хранилища-приманки: сколько разных прочитано, столько и улик
 STORES = {r"%LOCALAPPDATA%\Google\Chrome\User Data\Default\Login Data": "пароли Chrome", r"%LOCALAPPDATA%\Google\Chrome\User Data\Local State": "ключ паролей Chrome",
@@ -76,20 +78,34 @@ def app_folder(path, info=None):
     stem = os.path.splitext(os.path.basename(path))[0].lower()             # у игр на Unreal рядом с маленьким запускающим файлом лежат папки Engine и имя_игры
     if not any(n.endswith((".dll", ".pak", ".asar", ".pyd", ".pck")) or n in ("resources", "bin", "lib", "_internal", "engine", stem, stem + "_data") for n in near):
         return None
-    size = n = 0
+    size, n, files = 0, 0, []
     for b, ds, fs in os.walk(d):
         ds[:] = [x for x in ds if not os.path.islink(os.path.join(b, x)) and not os.path.isjunction(os.path.join(b, x))]
         for f in fs:
             try:
-                size += os.path.getsize(os.path.join(b, f))
+                z = os.path.getsize(os.path.join(b, f))
+                size += z
+                files.append((os.path.relpath(os.path.join(b, f), d), z))
             except OSError:
                 pass
             n += 1
             if size > MAX_APP or n > 30000:
                 return None
     if info is not None:
-        info["size"] = size
+        info["size"], info["files"] = size, files
     return d
+
+
+def share(files, room=None):
+    """Большую папку внутрь целиком не копируем: с медленного диска это минуты. Копируем программы и мелкие файлы, пока влезают в room,
+    остальное — ссылками на папку только для чтения. → (предел размера копии, [программы крупнее него], [ссылки], сколько байт копируем)"""
+    room = room or BIG_APP
+    code = lambda f: f.lower().endswith(CODE)
+    for most in (32 << 20, 8 << 20, 1 << 20, 64 << 10, 4 << 10):
+        if sum(z for f, z in files if z <= most and not code(f)) <= room:
+            break
+    return (most, [f for f, z in files if z > most and code(f)], [f for f, z in files if z > most and not code(f)],
+            sum(z for f, z in files if z <= most or code(f)))
 
 
 def config(d, app):
@@ -431,23 +447,34 @@ def job(target, emit, stopped, details, long=False, volume=None):
         live.stage("passport")
         judge.passport(case, target, name, emit)
         weigh = {}
-        app = app_folder(target, weigh)
+        alone = bool(UNINSTALL.match(name))
+        app = None if alone else app_folder(target, weigh)
+        most, heavy, links, load = 0, [], [], weigh.get("size", 0)
         big = weigh.get("size", 0) > BIG_APP               # игры на десятки гигабайт: крупные данные внутрь не копируем, а даём читать с диска
+        if big:
+            most, heavy, links, load = share(weigh["files"])
         if app:
             emit("Папка программы большая: в Sandbox копирую её программы и мелкие файлы, а крупные данные она прочитает с диска. Изменить их она не сможет." if big else
                  "Программе нужны файлы рядом, поэтому в Sandbox копирую всю её папку.")
         else:
             shutil.copyfile(target, os.path.join(d, "in", "sample.bin"))
+        if alone:
+            os.makedirs(os.path.join(d, "in", "near"))
+            for x in (".dat", ".msg"):
+                p = os.path.splitext(target)[0] + x
+                if os.path.isfile(p) and os.path.getsize(p) < 64 << 20:
+                    shutil.copyfile(p, os.path.join(d, "in", "near", os.path.basename(p)))
+            emit("Это удалятор программы: беру только его файлы, а не всю её папку. Удалять ему внутри нечего.")
         shutil.copyfile(os.path.join(HERE, "sandbox_watch.ps1"), os.path.join(d, "in", "watch.ps1"))
         args = polygon.silent_args(target) if target.lower().endswith(".exe") else ""
         with open(os.path.join(d, "in", "job.json"), "w", encoding="utf-8") as f:
-            json.dump({"name": name, "args": args, "seconds": LONG if long else SECONDS, "link": big, "stores": list(STORES), "vc": runtimes(os.path.join(d, "in"))}, f, ensure_ascii=False)
+            json.dump({"name": name, "args": args, "seconds": LONG if long else SECONDS, "link": big, "most": most, "heavy": heavy, "links": links, "stores": list(STORES), "vc": runtimes(os.path.join(d, "in"))}, f, ensure_ascii=False)
         live.stage("open", run=os.path.basename(d))
         emit("Открываю чистую Windows. Её окно остаётся за краем экрана и не мешает, а экран виден здесь, в ScanHub.")
         threading.Thread(target=_hide, args=(away,), daemon=True).start()
         ear = sound.start(PLAYERS, volume, away) if volume else None
         box = Box(config(d, app), d)
-        r = _follow(d, box, emit, stopped, LONG if long else SECONDS)
+        r = _follow(d, box, emit, stopped, LONG if long else SECONDS, load)
         if isinstance(r, tuple):
             return r
         assess(case, r)
@@ -473,7 +500,7 @@ def job(target, emit, stopped, details, long=False, volume=None):
         _one.release()
 
 
-def _follow(d, box, emit, stopped, limit):
+def _follow(d, box, emit, stopped, limit, load=0):
     t0, last, seen, told = time.time(), "", 0, False
     while True:
         if stopped():
@@ -485,6 +512,9 @@ def _follow(d, box, emit, stopped, limit):
             live.stage({"prepare": "prepare", "copy": "prepare", "done": "judge"}.get(stage, stage))
             emit({"prepare": "Windows открылась. Раскладываю приманки: ненастоящие документы, пароли и кошельки.", "copy": "Копирую программу.",
                   "run": "Файл запущен, слежу.", "judge": "Сравниваю Windows до и после.", "done": "Отчёт готов."}[stage])
+        if stage == "copy" and st.get("at") != told:       # копирование живо: ждём, сколько нужно, но не вечно
+            told, seen = st.get("at"), time.time()
+            live.tell(copy=min(.99, _n(st, "done") / max(1, load >> 20)) if load else None)
         if stage == "run":
             seen = time.time() if st.get("at") != told else seen
             told = st.get("at")
@@ -499,6 +529,9 @@ def _follow(d, box, emit, stopped, limit):
             if last in ("run", "judge"):
                 emit("Наблюдатель внутри замолчал: файл мог его закрыть или сломать саму Windows. Обычные программы так не делают.")
                 return 2, ["suspicious", "Сломал наблюдение"], []
+            if last == "copy" and box.alive():
+                emit("Программа слишком долго копировалась внутрь. Диск занят или медленный: попробуй ещё раз, когда он освободится.")
+                return 3, ["error", "Не успел скопировать программу"], []
             emit("Sandbox открылся, но проверка внутри не началась." if box.alive() else "Окно Sandbox закрыто до конца проверки.")
             return 3, ["error", "Проверка не началась"], []
         if time.time() - t0 > 20 and int(time.time()) % 5 == 0 and not box.alive():

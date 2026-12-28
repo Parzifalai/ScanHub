@@ -162,6 +162,23 @@ def poll(ask, emit, stopped):
     raise SentError("ответа не дождался, пропала связь с сервисом. Проверь файл ещё раз через несколько минут")
 
 
+OFFLINE = "нет связи с сервисом"
+
+
+def ask_twice(ask, emit, stopped, tries=4):
+    """Сверка по отпечатку: связь с сервисом бывает рваной, поэтому пробуем несколько раз. Не вышло — это «нет связи», а не «нет в базе»."""
+    for again in range(tries):
+        try:
+            return ask()
+        except (urllib.error.URLError, http.client.HTTPException, ConnectionError, TimeoutError) as e:
+            why = str(getattr(e, "reason", e))[:90]
+        if again < tries - 1:
+            emit(f"  сервис не ответил, пробую ещё раз ({why})")
+            nap(2 * (again + 1), stopped)
+    emit(f"  сервис так и не ответил: {why}")
+    raise ServiceError(OFFLINE)
+
+
 def _request(url, headers, data, method, timeout):
     req = urllib.request.Request(url, headers={"User-Agent": "ScanHub", **headers}, data=data, method=method)
     try:
@@ -584,7 +601,7 @@ class HybridAnalysis:
 
     def call(self, path):
         # бесплатный API требует именно такой User-Agent
-        code, body = request(self.API + path, {"api-key": self.key, "accept": "application/json", "User-Agent": "Falcon Sandbox"})
+        code, body = request(self.API + path, {"api-key": self.key, "accept": "application/json", "User-Agent": "Falcon Sandbox"}, timeout=20)
         if code in (401, 403):
             msg = body.get("message", "") if isinstance(body, dict) else ""
             raise ServiceError("неверный API-ключ Hybrid Analysis (Настройки)" + (f": {msg}" if msg else ""))
@@ -817,16 +834,24 @@ def run(service, action, key, target, emit, stopped, limit=None, details=None, s
                 emit(f"Проверяю {len(files)} главных файлов: сначала программы и скрипты, потом библиотеки"
                      + (f" (ещё {rest} пропущено — бесплатный ключ VirusTotal даёт 4 запроса в минуту)" if rest and service == "virustotal"
                         else f" (ещё {rest} пропущено)" if rest else "") + ". Отправляются только хэши.\n")
-            verdicts = []
+            verdicts, lost = [], ""
             for i, p in enumerate(files, 1):
                 if stopped():
                     break
                 if len(files) > 1:
                     emit(f"[{i}/{len(files)}]")
                 try:
-                    verdicts.append(s.lookup(p))
+                    had = len(s.details)
+
+                    def look():
+                        del s.details[had:]
+                        return s.lookup(p)
+                    verdicts.append(ask_twice(look, emit, stopped))
                 except OSError as e:
+                    lost = "файл не прочитать"
                     emit(f"  не прочитать файл: {e}")
+            if lost and not verdicts:
+                raise ServiceError(lost)
             v = worst(verdicts)
             last = s.details[-1] if s.details else {}
             if service == "metadefender" and files == [target] and not last.get("missing") and 0 < (last.get("total") or 0) < FEW_AVS:
@@ -879,7 +904,7 @@ def run(service, action, key, target, emit, stopped, limit=None, details=None, s
             return CODES[v], [v, "Известный файл, есть отметка"]
         if v == "clean" and s.details and s.details[-1].get("whole_missing"):      # сам файл антивирусы не видели
             return CODES[v], [v, "Код программы чист"]
-        if v == "unknown" and s.details and not s.details[-1].get("missing") and service == "filescan":
+        if v == "unknown" and s.details and not s.details[-1].get("missing") and service in ("filescan", "hybrid"):
             return CODES[v], [v, "Вывода нет"]             # файл разобрали, но ни опасным, ни безопасным не назвали
         return CODES[v], [v, LABELS[v]]
     except ServiceError as e:

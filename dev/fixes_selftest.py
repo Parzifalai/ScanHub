@@ -968,6 +968,48 @@ def t_verdict_one_pass():
         a.t_web_search, a.t_web_fetch, a._agent, a._opinion_wait = keep
 
 
+def t_no_link():
+    """Нет связи — не «нет в базе»; рваную связь переживаем; большую папку делим на копии и ссылки."""
+    import urllib.error
+    import sandbox
+    import services
+    d = tempfile.mkdtemp()
+    f = os.path.join(d, "a.exe")
+    open(f, "wb").write(b"MZ")
+    keep, calls = (services._request, services.nap), []
+
+    def net(answers):
+        it = iter(answers)
+
+        def ask(url, *a):
+            calls.append(url)
+            x = next(it, answers[-1])
+            if isinstance(x, Exception):
+                raise x
+            return x
+        return ask
+    cut = urllib.error.URLError(TimeoutError(10060, "нет отклика"))
+    go = lambda s: services.run(s, "lookup", "k", f, lambda t: None, lambda: False, details=det)
+    try:
+        services.nap = lambda *a: None
+        for s in ("hybrid", "filescan", "virustotal", "metadefender"):
+            det, calls[:], services._request = [], [], net([cut])
+            check(f"{s}: нет связи — так и пишем", go(s) == (3, ["error", services.OFFLINE]) and len(calls) == 4 and not det, (calls, det))
+        det, services._request = [], net([cut, cut, (404, {}), (200, [])])
+        check("hybrid: со второй-третьей попытки ответ принят", go("hybrid")[1] == ["unknown", "Нет в базе"] and len(det) == 1, det)
+        det, services._request = [], net([(200, {"verdict": "no verdict", "sha256": "x"})])
+        check("hybrid: файл знает, но вывода нет", go("hybrid")[1] == ["unknown", "Вывода нет"], det)
+    finally:
+        services._request, services.nap = keep
+        shutil.rmtree(d, ignore_errors=True)
+    M = 1 << 20
+    files = [("big.exe", 900 * M), ("a.pak", 500 * M)] + [(f"t{i}.dat", 5 * M) for i in range(400)] + [(f"s{i}.ini", 1000) for i in range(50)]
+    most, heavy, links, load = sandbox.share(files, 800 * M)
+    check("большая игра: программы копией, данные ссылками", heavy == ["big.exe"] and "a.pak" in links and len(links) == 401 and most < 5 * M, (most, heavy, len(links)))
+    check("большая игра: ничего не потеряно", len(links) + len(heavy) + 50 == len(files) and load < 901 * M)
+    check("удалятор узнаём только по точному имени", sandbox.UNINSTALL.match("unins000.exe") and not sandbox.UNINSTALL.match("unins.exe") and not sandbox.UNINSTALL.match("game_unins000.exe"))
+
+
 def t_volume():
     """Громкость Sandbox: пределы, сохранение и возврат прежней."""
     import sandbox

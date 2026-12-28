@@ -22,6 +22,7 @@ public class SH {
   delegate bool P(IntPtr h, IntPtr l);
   [DllImport("user32.dll")] static extern bool EnumWindows(P p, IntPtr l);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern byte CreateSymbolicLink(string link, string to, int flags);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
   [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
@@ -133,14 +134,22 @@ $old = @{}; foreach ($r in $roots) { foreach ($f in Get-ChildItem -LiteralPath $
 
 # ---------- start the file
 $dir = Join-Path $home_ 'Downloads\app'; New-Item -ItemType Directory $dir -Force | Out-Null
+$disk = New-Object IO.DriveInfo $env:SystemDrive
+$done = 0                                                             # megabytes
+function Robo($more) {                                                # copy with a sign of life: the host waits as long as the numbers move
+  $free = $disk.AvailableFreeSpace
+  $r = Start-Process robocopy.exe -ArgumentList ("`"$App`" `"$dir`" /E /MT:16 /NFL /NDL /NJH /NJS /NP /R:0 $more") -WindowStyle Hidden -PassThru
+  while (-not $r.HasExited) { $script:done = [Math]::Max($script:done, [int](($free - $disk.AvailableFreeSpace) / 1MB)); State 'copy' @{done = $script:done}; Start-Sleep 1 }
+}
 if ((Test-Path $App) -and $job.link) {                                # a huge game: copy programs and small files, link big data to the read-only folder
-  State 'copy'; $most = 32MB
-  robocopy $App $dir /E /MAX:$most /NFL /NDL /NJH /NJS /NP /R:0 | Out-Null
-  foreach ($f in Get-ChildItem -LiteralPath $App -File -Force -Recurse) { if ($f.Length -gt $most) {
-    $to = Join-Path $dir $f.FullName.Substring($App.TrimEnd('\').Length + 1); New-Item -ItemType Directory (Split-Path $to) -Force | Out-Null
-    if ($f.Extension -match $codeExt) { Copy-Item -LiteralPath $f.FullName -Destination $to } else { cmd /c mklink "$to" "$($f.FullName)" | Out-Null }
-  } }
-} elseif (Test-Path $App) { State 'copy'; robocopy $App $dir /E /NFL /NDL /NJH /NJS /NP /R:0 | Out-Null } else { Copy-Item -LiteralPath "$In\sample.bin" -Destination (Join-Path $dir $job.name) }
+  Robo "/MAX:$($job.most)"
+  foreach ($f in $job.heavy) { State 'copy' @{done = $done}; $to = Join-Path $dir $f; New-Item -ItemType Directory (Split-Path $to) -Force | Out-Null; Copy-Item -LiteralPath (Join-Path $App $f) -Destination $to }
+  $i = 0
+  foreach ($f in $job.links) {
+    if ($i++ % 500 -eq 0) { State 'copy' @{done = $done} }
+    $to = Join-Path $dir $f; [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to)); [void][SH]::CreateSymbolicLink($to, (Join-Path $App $f), 0)
+  }
+} elseif (Test-Path $App) { Robo '' } else { Copy-Item -LiteralPath "$In\sample.bin" -Destination (Join-Path $dir $job.name); if (Test-Path "$In\near") { Copy-Item "$In\near\*" $dir } }
 $file = Join-Path $dir $job.name
 $since = Get-Date; $root = 0; $err = ''
 $ext = [IO.Path]::GetExtension($file).ToLower()

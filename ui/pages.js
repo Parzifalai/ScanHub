@@ -674,9 +674,11 @@ function renderSimpleResult(){
     r.tool === "filescan" && (r.details || [])[0]?.part ? "отправил код программы: " + ({clean: "всё чисто", threat: "нашёл угрозу", suspicious: "подозревает"}[r.verdict?.[0]] || "сервис его разобрал, но вывода не сделал") :
     (r.details || []).some(d => d.no_answer) ? "файл отправлен, но " + r.details.find(d => d.no_answer).send_error :
     (r.details || []).some(d => d.send_error) ? "файла нет в базе, сам файл не отправлен: " + r.details.find(d => d.send_error).send_error :
+    r.verdict?.[1] === "Вывода нет" ? "файл проверил, но вывода не дал: ни опасным, ни безопасным не назвал" :
+    r.verdict?.[0] === "error" && r.verdict[1] ? "не смог проверить: " + r.verdict[1].replace(/^[А-ЯЁ](?=[а-яё ])/, c => c.toLowerCase()) :
     r.verdict?.[0] === "unknown" && tool(r.tool) && !isService(tool(r.tool)) ? (r.verdict[1] || "").replace(/^./, c => c.toLowerCase()) + (r.tool === "signature" && /^Без подписи/.test(r.verdict[1] || "") ? " — у небольших программ это нормально" : "") : ({clean: "всё чисто", threat: "нашёл угрозу", suspicious: "подозревает", unknown: "файла нет в базе — это нормально для редких файлов",
     error: "не смог проверить", launched: "открыт"}[r.verdict?.[0]] || r.verdict?.[1]);
-  const blank = r => r.status !== "running" && r.verdict?.[0] === "unknown" && r.tool !== "polygon" && r.tool !== "sandbox" && (r.tool !== "signature");
+  const blank = r => r.status !== "running" && r.verdict?.[0] === "unknown" && r.tool !== "polygon" && r.tool !== "sandbox" && r.verdict[1] !== "Вывода нет" && (r.tool !== "signature");
   const probs = running ? [] : rows.filter(r => r.verdict?.[0] === "error").map(r => ({step: r.tool_name, text: `не смог проверить: ${r.verdict?.[1] || "ошибка"}` + (r.code != null ? ` (код ${r.code})` : ""),
     fix: tool(r.tool)?.needs_data ? {run: [r.tool, tool(r.tool).needs_data.mode]} : null}))
     .concat((b.excluded || []).map(t => ({step: t.name, text: t.reason, fix: t.fix})));

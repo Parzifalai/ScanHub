@@ -56,3 +56,12 @@ Sandbox уже открыт. Windows держит только один: зак�
 Включить звук Sandbox	Unmute Sandbox
 без звука	muted
 Громкость не сохранилась	The volume was not saved
+Копирую программу в Sandbox:	Copying the program into Sandbox:
+Не успел скопировать программу	Copying the program took too long
+Программа слишком долго копировалась внутрь. Диск занят или медленный: попробуй ещё раз, когда он освободится.	Copying the program inside took too long. The disk is busy or slow: try again when it is free.
+Это удалятор программы: беру только его файлы, а не всю её папку. Удалять ему внутри нечего.	This is a program's uninstaller: only its own files are taken, not the whole folder. There is nothing for it to remove inside.
+нет связи с сервисом	no connection to the service
+сервис не ответил, пробую ещё раз	the service did not answer, trying again
+сервис так и не ответил:	the service never answered:
+файл не прочитать	the file cannot be read
+файл проверил, но вывода не дал: ни опасным, ни безопасным не назвал	checked the file but gave no verdict: called it neither dangerous nor safe
