@@ -22,7 +22,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = os.path.join(HERE, "data", "sandbox")
 KINDS = (".exe", ".scr", ".com", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".hta")
 SECONDS, LONG = 90, 240
-MAX_FILE, MAX_APP, MAX_OUT = 2 << 30, 3 << 30, 64 << 20
+MAX_FILE, MAX_APP, BIG_APP, MAX_OUT = 2 << 30, 60 << 30, 3 << 30, 64 << 20
 _one = threading.Lock()                                    # Windows держит только одну Песочницу
 # хранилища-приманки: сколько разных прочитано, столько и улик
 STORES = {r"%LOCALAPPDATA%\Google\Chrome\User Data\Default\Login Data": "пароли Chrome", r"%LOCALAPPDATA%\Google\Chrome\User Data\Local State": "ключ паролей Chrome",
@@ -60,7 +60,7 @@ def can(path):
     return os.path.isfile(path) and path.lower().endswith(KINDS)
 
 
-def app_folder(path):
+def app_folder(path, info=None):
     """Папка программы, если ей нужны соседние файлы. Общие папки (Загрузки, Рабочий стол, корень диска) внутрь не показываем."""
     d = os.path.dirname(os.path.abspath(path))
     home = os.path.expanduser("~")
@@ -85,6 +85,8 @@ def app_folder(path):
             n += 1
             if size > MAX_APP or n > 30000:
                 return None
+    if info is not None:
+        info["size"] = size
     return d
 
 
@@ -326,15 +328,18 @@ def job(target, emit, stopped, details, long=False):
         name, case = os.path.basename(target), judge.Case()
         live.stage("passport")
         judge.passport(case, target, name, emit)
-        app = app_folder(target)
+        weigh = {}
+        app = app_folder(target, weigh)
+        big = weigh.get("size", 0) > BIG_APP               # игры на десятки гигабайт: крупные данные внутрь не копируем, а даём читать с диска
         if app:
-            emit("Программе нужны файлы рядом, поэтому в Песочницу копирую всю её папку.")
+            emit("Папка программы большая: в Песочницу копирую её программы и мелкие файлы, а крупные данные она прочитает с диска. Изменить их она не сможет." if big else
+                 "Программе нужны файлы рядом, поэтому в Песочницу копирую всю её папку.")
         else:
             shutil.copyfile(target, os.path.join(d, "in", "sample.bin"))
         shutil.copyfile(os.path.join(HERE, "sandbox_watch.ps1"), os.path.join(d, "in", "watch.ps1"))
         args = polygon.silent_args(target) if target.lower().endswith(".exe") else ""
         with open(os.path.join(d, "in", "job.json"), "w", encoding="utf-8") as f:
-            json.dump({"name": name, "args": args, "seconds": LONG if long else SECONDS, "stores": list(STORES)}, f, ensure_ascii=False)
+            json.dump({"name": name, "args": args, "seconds": LONG if long else SECONDS, "link": big, "stores": list(STORES)}, f, ensure_ascii=False)
         live.stage("open", run=os.path.basename(d))
         emit("Открываю чистую Windows. Появится её окно: ничего в нём не нажимай, ScanHub закроет его сам.")
         box = Box(config(d, app), d)

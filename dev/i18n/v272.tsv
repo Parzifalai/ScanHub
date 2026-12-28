@@ -10,7 +10,7 @@ Windows открылась. Раскладываю приманки: ненас�
 Закрываю Песочницу, всё внутри стирается	Closing Sandbox, everything inside is erased
 Запускает файл в отдельной чистой Windows и показывает, что он в ней изменил.	Runs the file in a separate clean Windows and shows what it changed there.
 Запускает файл в чистой Windows, которая потом стирается, и сравнивает систему до и после.	Runs the file in a clean Windows that is erased afterwards and compares the system before and after.
-Запусти его в Песочнице: это отдельная чистая Windows, твоих файлов и интернета в ней нет. Займёт около двух минут.	Run it in Sandbox: a separate clean Windows without your files or the internet. It takes about two minutes.
+Запусти файл в Песочнице: это отдельная чистая Windows, твоих файлов и интернета в ней нет. Займёт около двух минут.	Run it in Sandbox: a separate clean Windows without your files or the internet. It takes about two minutes.
 Запустить в Песочнице	Run in Sandbox
 Запустить в Песочнице (около 2 минут)	Run in Sandbox (about 2 minutes)
 Запустить и следить	Run and watch
@@ -98,3 +98,5 @@ Windows открылась. Раскладываю приманки: ненас�
 Это не обещание, что он безопасен: хитрый вирус может узнать Песочницу, а интернета внутри нет.	That is no promise it is safe: a clever virus can recognize Sandbox, and there is no internet inside.
 Слежка за паролями-приманками в этот раз не сработала, поэтому про них ничего сказать нельзя.	Watching the bait passwords did not work this time, so nothing can be said about them.
 Файлу не хватило интернета: он мог показать не всё, что умеет.	The file missed the internet: it may not have shown everything it can do.
+Сканеры разошлись: часть подняла тревогу.	The scanners disagree: some raised an alarm.
+Папка программы большая: в Песочницу копирую её программы и мелкие файлы, а крупные данные она прочитает с диска. Изменить их она не сможет.	The program folder is large: its programs and small files are copied into Sandbox, and it reads the big data from the disk. It cannot change that data.

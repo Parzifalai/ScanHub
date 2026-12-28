@@ -609,16 +609,17 @@ function uploadOffer(rows){
 }
 
 // Песочница Windows: предлагаем сами, когда обычных сканеров мало, иначе оставляем тихую кнопку
-function sandboxOffer(rows, b){
+function sandboxOffer(rows, b, bad){      // bad: общий итог «нельзя открывать». Тревога одного сервиса кнопку не прячет: тут Песочница как раз и нужна
   const t = tool("sandbox"), f = b.target || "";
   if (!t || b.dropped && !f || !/\.(exe|scr|com|msi|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta)$/i.test(f) || rows.some(r => r.tool === "sandbox")) return "";
   const by = id => rows.find(r => r.tool === id), v = r => r?.verdict?.[0], p = by("polygon"), vt = (by("virustotal")?.details || [])[0];
-  if (rows.some(r => v(r) === "threat")) return "";
-  const why = rows.some(r => v(r) === "suspicious") ? "Один из сканеров насторожился." : p && (["unknown", "error"].includes(v(p)) || (p.details || []).some(d => d.missed?.length)) ? "«Полигон» посмотрел в этом файле не всё." :
+  if (bad) return "";
+  const warn = rows.filter(r => ["threat", "suspicious"].includes(v(r))).length;
+  const why = warn > 1 ? "Сканеры разошлись: часть подняла тревогу." : warn ? "Один из сканеров насторожился." : p && (["unknown", "error"].includes(v(p)) || (p.details || []).some(d => d.missed?.length)) ? "«Полигон» посмотрел в этом файле не всё." :
     (by("signature")?.details || []).every(d => d.status !== "Valid") && (!vt || vt.missing || vt.whole_missing) ? "Файл незнакомый: подписи издателя нет, и целиком его никто не проверял." : "";
   if (!t.ready) return why && !/Home/.test(t.missing?.[0]?.label || "") ? `<div class="note info">${why} Его можно запустить в отдельной чистой Windows. ${esc(t.missing?.[0]?.label || "")}</div>` : "";
   const btn = `<button class="small${why ? " primary" : ""}" data-sandbox="${esc(f)}">Запустить в Песочнице</button>`;
-  return why ? `<div class="note info"><b>${why}</b> Запусти его в Песочнице: это отдельная чистая Windows, твоих файлов и интернета в ней нет. Займёт около двух минут.<div class="row-tools" style="margin-top:8px">${btn}</div></div>`
+  return why ? `<div class="note info"><b>${why}</b> Запусти файл в Песочнице: это отдельная чистая Windows, твоих файлов и интернета в ней нет. Займёт около двух минут.<div class="row-tools" style="margin-top:8px">${btn}</div></div>`
     : `<div class="row-tools">${btn}<span class="sub">откроется отдельная чистая Windows, после проверки она сотрётся</span></div>`;
 }
 
@@ -699,10 +700,10 @@ function renderSimpleResult(){
     ${b.dropped ? `<div class="sub">${esc(b.dropped)}</div>` : ""}
     ${running || b.quick || !LAST_CHECK_SUM ? "" : vdCard("check:" + simpleBatch, {scope: "check", ...LAST_CHECK_SUM,
       title: (b.dropped ? b.label : b.target || "").split("\\").filter(Boolean).pop() || "проверка файла"})}
+    ${running || b.quick ? "" : sandboxOffer(rows, b, aiDone ? aiV === "нельзя" : cls === "i-bad")}
     ${aiDone ? `<details class="vd-more"><summary>Что нашли сканеры (предварительный итог)</summary><div class="vd-more-body">${preHtml}</div></details>` : ""}
     ${qButtons(found)}
     ${running ? "" : uploadOffer(rows)}
-    ${running || b.quick ? "" : sandboxOffer(rows, b)}
     ${[[rows.filter(r => !blank(r)), "Что сказал каждый сканер — нажми на строку, чтобы увидеть подробности:"],
         [rows.filter(blank), "Эти сервисы о файле ничего не знают. Это не ошибка и не угроза:"]].filter(g => g[0].length).map(([list, head]) => `<div class="sub" style="margin-bottom:-4px">${head}</div>
     <ul class="scanrows">${list.map(r => `<li class="det" data-det="${esc(r.id)}" tabindex="0" role="button"><span class="dot ${r.status === "running" ? "run" : (r.verdict?.[0] || "")}"></span><b>${esc(r.tool_name)}</b> — ${esc(plain(r))}<span class="more">Подробнее ›</span></li>`).join("")}</ul>`).join("")}

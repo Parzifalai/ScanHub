@@ -102,7 +102,14 @@ $old = @{}; foreach ($r in $roots) { foreach ($f in Get-ChildItem -LiteralPath $
 
 # ---------- start the file
 $dir = Join-Path $home_ 'Downloads\app'; New-Item -ItemType Directory $dir -Force | Out-Null
-if (Test-Path $App) { State 'copy'; robocopy $App $dir /E /NFL /NDL /NJH /NJS /NP /R:0 | Out-Null } else { Copy-Item -LiteralPath "$In\sample.bin" -Destination (Join-Path $dir $job.name) }
+if ((Test-Path $App) -and $job.link) {                                # a huge game: copy programs and small files, link big data to the read-only folder
+  State 'copy'; $most = 32MB
+  robocopy $App $dir /E /MAX:$most /NFL /NDL /NJH /NJS /NP /R:0 | Out-Null
+  foreach ($f in Get-ChildItem -LiteralPath $App -File -Force -Recurse) { if ($f.Length -gt $most) {
+    $to = Join-Path $dir $f.FullName.Substring($App.TrimEnd('\').Length + 1); New-Item -ItemType Directory (Split-Path $to) -Force | Out-Null
+    if ($f.Extension -match $codeExt) { Copy-Item -LiteralPath $f.FullName -Destination $to } else { cmd /c mklink "$to" "$($f.FullName)" | Out-Null }
+  } }
+} elseif (Test-Path $App) { State 'copy'; robocopy $App $dir /E /NFL /NDL /NJH /NJS /NP /R:0 | Out-Null } else { Copy-Item -LiteralPath "$In\sample.bin" -Destination (Join-Path $dir $job.name) }
 $file = Join-Path $dir $job.name
 $since = Get-Date; $root = 0; $err = ''
 $ext = [IO.Path]::GetExtension($file).ToLower()
