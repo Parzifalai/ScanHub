@@ -2153,3 +2153,5 @@ body.ai-full.in-host .ai-head{padding-right:158px}
 .stg-ai .row-tools{margin-top:10px}
 .stg-ans a{color:var(--accent2);overflow-wrap:break-word}
 .stg-hint{margin:0;font-size:13px;color:var(--muted)}
+.result .big{flex-wrap:wrap;gap:12px}.result .big>div:nth-child(2){flex:1 1 210px;min-width:0}.result .big>div:nth-child(3){display:none}.result .big>button{white-space:nowrap;flex:none}
+#sResult{scroll-margin-top:72px}
