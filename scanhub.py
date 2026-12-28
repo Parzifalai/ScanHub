@@ -843,7 +843,7 @@ def _watch_clam(p, job, cmd):
                 if n > seen[0]:
                     seen[:] = [n, time.time()]
                 elif n > total * 0.5 and time.time() - seen[1] > 7:      # прочитал и ещё несколько секунд раскладывает в памяти
-                    box.update(stage="look", stage_at=time.time(), pct=None)
+                    box.update(stage="look", stage_at=time.time(), pct=None, been=[*(box.get("been") or []), "look"])
                     return job.get("stop")
                 box["pct"] = min(1, n / total)
             except Exception:
