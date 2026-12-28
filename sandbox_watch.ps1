@@ -124,7 +124,7 @@ while (-not $err) {
   [SH]::Move($rnd.Next(-60, 60), $rnd.Next(-40, 40))
   if ($i % 4 -eq 2) { Shot 'screen.jpg' }
   State 'run' @{sec = [int]$sec; limit = $limit; alive = $alive; names = @($names | Select-Object -Unique -First 8); windows = @($titles.Keys | Select-Object -First 4)}
-  if (-not $jumped -and $sec -gt $limit * 0.6) { $jumped = $true; Set-Date (Get-Date).AddDays(9) | Out-Null }       # a virus that waits for its day
+  if (-not $jumped -and -not $Vm -and $sec -gt $limit * 0.6) { $jumped = $true; Set-Date (Get-Date).AddDays(9) | Out-Null }       # a virus that waits for its day
   if ($alive) { $quiet = 0 } else { $quiet++ }
   if ($quiet -eq 4 -and -not $second -and $sec -lt $limit * 0.7 -and ($job.args -or $ext -eq '.msi')) {                       # a silent installer has finished: start what it installed
     $new = Get-ChildItem -LiteralPath $env:ProgramFiles, ${env:ProgramFiles(x86)}, "$env:LOCALAPPDATA\Programs", $env:APPDATA -Recurse -File -Filter *.exe | Where-Object { $_.CreationTime -ge $since -and $_.Name -notmatch '(?i)unins|update|crash|helper|setup' } | Sort-Object Length -Descending | Select-Object -First 1
