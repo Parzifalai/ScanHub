@@ -515,6 +515,8 @@ def _analyze(path, emit, stopped, deep, progress):
                 for q in code:
                     with open(q, "rb") as f:
                         judge.python_code(case, f.read(), name, os.path.basename(q).startswith("entry"), trusted)
+            if kind == "exe" and depth == 0:
+                electron(case, p, trusted, kids, emit, stopped, cov)
             ext = os.path.splitext(name)[1].lower()
             if kind not in ("exe", "dll") and not (kind == "script" and ext in HOSTS):
                 if ext in (".ps1", ".psm1"):               # PowerShell в эмуляторе и за четыре минуты не доходит до самого скрипта
@@ -564,6 +566,65 @@ def _analyze(path, emit, stopped, deep, progress):
     if stopped():
         return 4, ["unknown", "Остановлено"], None
     return judge.conclude(case, cov, emit, time.time() - t0)
+
+
+def electron(case, path, signed, kids, emit, stopped, cov):
+    """У программы на Electron сам .exe — это браузер. Её код лежит рядом, в resources\\app.asar: без него проверка ничего бы не значила."""
+    box_ = os.path.join(os.path.dirname(path), "resources")
+    pack, folder = os.path.join(box_, "app.asar"), os.path.join(box_, "app")
+    cov_ = "static"
+    try:
+        if os.path.isfile(pack):
+            emit("Программа сделана на Electron: сам файл — это браузер, а её код лежит рядом, в resources\\app.asar. Читаю и его.")
+            if os.path.getsize(pack) > MAX_SAMPLE:
+                emit("Файл с кодом больше 300 МБ, такие полигон не берёт.")
+                cov.append("part")
+                return
+            _, files, _, notes = unpack(pack, "app.asar", kids, stopped)
+            for x in notes:
+                if x in INSIDE:
+                    emit(INSIDE[x])
+                    cov_ = "part"
+                if x == "av":
+                    case.add("AV_TOOK", "app.asar")
+        elif os.path.isfile(os.path.join(folder, "package.json")):
+            emit("Программа сделана на Electron: сам файл — это браузер, а её код лежит рядом, в папке resources\\app. Читаю и его.")
+            files, data, left = [], {True: [], False: []}, 100 << 20
+            for b, ds, fs in os.walk(folder):
+                ds[:] = [d for d in ds if not os.path.islink(os.path.join(b, d)) and not os.path.isjunction(os.path.join(b, d))]
+                for f in fs:
+                    q = os.path.join(b, f)
+                    if not f.lower().endswith((".js", ".cjs", ".mjs", ".html", ".jsc")) or os.path.islink(q):
+                        continue
+                    left -= os.path.getsize(q)
+                    if left < 0 or stopped():
+                        cov_ = "part"
+                        break
+                    with open(q, "rb") as h:
+                        data["node_modules" not in q[len(folder):]].append(h.read())
+            for own, name in ((True, "entry.bin"), (False, "modules.bin")):
+                if data[own]:
+                    files.append(os.path.join(tempfile.mkdtemp(dir=kids), name))
+                    with open(files[-1], "wb") as h:
+                        h.write(b"\n".join(data[own]))
+        else:
+            return
+        own = [f for f in files if os.path.basename(f) == "entry.bin"]
+        for f in files:
+            n = os.path.basename(f)
+            if n.startswith("bin_"):
+                judge.glance(case, f, n[4:], False)
+                continue
+            with open(f, "rb") as h:
+                if judge.electron_code(case, h.read(), n, f in own, signed):
+                    emit("Код программы нарочно запутан, прочитать его целиком нельзя. Так прячут и вирусы, и обычный платный код.")
+                    case.add("PACKED", "код запутан")
+                    cov_ = "part"
+        emit("Код программы прочитан, знакомое вирусное в нём искал." if own else "Сам код программы достать не получилось.")
+        cov.append(cov_ if own else "part")
+    except OSError as e:
+        emit(f"Код программы не прочитался: {e}")
+        cov.append("part")
 
 
 def job(mode, target, emit, stopped, details, progress=lambda s: None):

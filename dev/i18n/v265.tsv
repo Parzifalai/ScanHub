@@ -95,3 +95,23 @@ VirusTotal не принял файл больше 32 МБ	VirusTotal didn't acc
 Приложение Android, подпись Windows не нужна	Android app, no Windows signature needed
 опасно:	dangerous:
 подозрительно:	suspicious:
+Код программы нарочно запутан, прочитать его целиком нельзя. Так прячут и вирусы, и обычный платный код.	The program's code is deliberately scrambled and can't be read in full. Both viruses and ordinary paid code are hidden this way.
+Код программы не прочитался:	Couldn't read the program's code:
+Код программы прочитан, знакомое вирусное в нём искал.	The program's code has been read and searched for known virus code.
+Ни один сканер ничего не знает об этом файле.	No scanner knows anything about this file.
+Опасного не нашли.	Nothing dangerous found.
+Программа сделана на Electron: сам файл — это браузер, а её код лежит рядом, в resources\app.asar. Читаю и его.	This program is built with Electron: the file itself is a browser, and its code sits next to it in resources\app.asar. Reading that too.
+Программа сделана на Electron: сам файл — это браузер, а её код лежит рядом, в папке resources\app. Читаю и его.	This program is built with Electron: the file itself is a browser, and its code sits next to it in the resources\app folder. Reading that too.
+Сам код программы достать не получилось.	Couldn't extract the program's own code.
+Файл можно отправить кнопкой	You can send the file with the button
+Файл проверили сканеры:	Scanners that checked the file:
+Файл с кодом больше 300 МБ, такие полигон не берёт.	The code file is over 300 MB, which is too big for Test Range.
+Эти сервисы о файле ничего не знают. Это не ошибка и не угроза:	These services know nothing about the file. This is neither an error nor a threat:
+для этого сервиса файл слишком большой, предел 100 МБ	the file is too big for this service, the limit is 100 MB
+для этого сервиса файл слишком большой, предел 200 МБ	the file is too big for this service, the limit is 200 MB
+интернет медленный, отправка заняла бы	the connection is slow, sending would take
+код запутан	the code is scrambled
+оглавление не читается	the table of contents can't be read
+перенос баз при обновлении	moving databases during an update
+файл больше 650 МБ, такие VirusTotal не принимает	the file is over 650 MB, VirusTotal doesn't accept files that big
+файла нет в базе, сам файл не отправлен:	the file isn't in the database and wasn't sent:

@@ -568,6 +568,7 @@ def install(tid, progress=lambda s: None, force=False):
             shutil.rmtree(target)
         os.makedirs(os.path.dirname(target), exist_ok=True)
         shutil.move(stage, target)
+        carry_data(m, tool_state(state(), tid).get("path"), target)
         if m.get("setup"):
             progress("подготовка")
             try:
@@ -597,6 +598,18 @@ def install(tid, progress=lambda s: None, force=False):
         if d not in keep:
             shutil.rmtree(d, ignore_errors=True)
     return version
+
+
+def carry_data(m, old, new):
+    """Скачанные базы лежат в папке версии: при обновлении копируем их в новую, иначе сканер молча остался бы без баз."""
+    for name in m.get("carry", ()):
+        a, b = os.path.join(old or "", name), os.path.join(new, name)
+        if old and os.path.normcase(old) != os.path.normcase(new) and os.path.isdir(a) and not os.path.exists(b):
+            try:
+                shutil.copytree(a, b, ignore=shutil.ignore_patterns("tmp*"))
+            except (OSError, shutil.Error) as e:            # не скопировалось: базы просто скачаются заново
+                shutil.rmtree(b, ignore_errors=True)
+                report.record("перенос баз при обновлении", e)
 
 
 def run_setup(m, d):

@@ -432,6 +432,52 @@ def frozen(path, out):
             out.save("modules.bin", b"\n".join(mods))
 
 
+# ------------------------------------------------------------------ приложения на Electron (app.asar)
+
+CODE = (".js", ".cjs", ".mjs", ".html", ".htm", ".json", ".node", ".jsc", ".ps1", ".bat", ".cmd", ".vbs", ".exe", ".dll")
+
+
+def asar(path, out):
+    """Программа на Electron — это браузер, а её собственный код лежит рядом в одном файле. Свой код и чужие библиотеки кладём отдельно."""
+    with open(path, "rb") as f:
+        size = f.seek(0, 2)
+        f.seek(0)
+        _, hlen, _, n = struct.unpack("<4I", f.read(16))
+        if not 2 <= n <= min(64 << 20, size):
+            raise ValueError("оглавление не читается")
+        base, todo, rows = 8 + hlen, [("", json.loads(f.read(n)))], []
+        while todo:
+            at, d = todo.pop()
+            for k, v in d.get("files", {}).items():
+                p = at + "/" + k
+                if "files" in v:
+                    todo.append((p, v))
+                elif len(rows) >= 200000:
+                    out.note("many")
+                elif v.get("offset") is not None and not v.get("unpacked"):
+                    rows.append((p, base + int(v["offset"]), int(v.get("size", 0))))
+        own, libs, room = [], [], [48 << 20, 60 << 20]
+        for p, at, n in sorted(rows, key=lambda r: ("/node_modules/" in r[0], r[2])):      # короткие первыми: большой файл-пустышка не вытеснит код
+            if not p.lower().endswith(CODE) or at < 0 or n <= 0:
+                continue
+            lib = "/node_modules/" in p
+            f.seek(at)
+            if f.read(2) == b"MZ":
+                f.seek(at)
+                out.save("bin_" + p.rsplit("/", 1)[-1], f.read(min(n, 64 << 20)))
+                continue
+            if n > room[lib]:
+                out.note("many")
+                continue
+            room[lib] -= n
+            f.seek(at)
+            (libs if lib else own).append(f"\n// {p}\n".encode("utf-8", "replace") + f.read(n))
+    if own:
+        out.save("entry.bin", b"".join(own))
+    if libs:
+        out.save("modules.bin", b"".join(libs))
+
+
 # ------------------------------------------------------------------ приложения Android
 
 ATTR = {0x01010003: "name", 0x01010006: "permission", 0x0101000F: "debuggable", 0x01010270: "target"}
@@ -528,7 +574,9 @@ def main(job):
     try:
         with open(j["file"], "rb") as f:
             head = f.read(8)
-            if head[:2] == b"MZ":
+            if j["name"].lower().endswith(".asar"):
+                asar(j["file"], out)
+            elif head[:2] == b"MZ":
                 frozen(j["file"], out)
             elif head == b"\x4c\0\0\0\1\x14\2\0":
                 link(head + f.read(1 << 20), out)

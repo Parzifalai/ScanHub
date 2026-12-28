@@ -648,6 +648,49 @@ def android_tests():
     check("APK: спрятанное приложение и право установки", go(inner=["assets/a.apk"], perms=[a + "REQUEST_INSTALL_PACKAGES"])[1][0] == "suspicious")
 
 
+def electron_tests():
+    """Приложения на Electron: свой код лежит рядом с программой, в app.asar."""
+    import struct
+    import polygon_open as O
+    with tempfile.TemporaryDirectory() as d:
+        files = {"main.js": b"var hello = 1;", "node_modules": {"x.js": b"var lib = 2;"}, "a.exe": b"MZ" + bytes(50), "pic.png": b"png"}
+        body = []
+
+        def tree(t):
+            r = {}
+            for k, v in t.items():
+                if isinstance(v, dict):
+                    r[k] = tree(v)
+                else:
+                    r[k] = {"size": len(v), "offset": str(sum(map(len, body)))}
+                    body.append(v)
+            return {"files": r}
+        h = json.dumps(tree(files)).encode()
+        pad = h + bytes(-len(h) % 4)
+        p = os.path.join(d, "app.asar")
+        with open(p, "wb") as f:
+            f.write(struct.pack("<4I", 4, len(pad) + 8, len(pad) + 4, len(h)) + pad + b"".join(body))
+        out = O.Out(os.path.join(d, "o"))
+        os.makedirs(out.dir)
+        O.asar(p, out)
+        text = {n: open(os.path.join(out.dir, n), "rb").read() for n in out.files}
+        check("Electron: свой код отдельно от чужих библиотек", b"hello" in text.get("entry.bin", b"") and b"lib" not in text["entry.bin"] and b"lib" in text.get("modules.bin", b""), str(out.files))
+        check("Electron: программа внутри достаётся целиком", text.get("bin_a.exe") == files["a.exe"], str(out.files))
+        with open(p, "wb") as f:
+            f.write(struct.pack("<4I", 4, 8, 4, 0xFFFFFFF0))
+        try:
+            O.asar(p, out)
+            check("Electron: испорченное оглавление замечается", False)
+        except ValueError:
+            check("Electron: испорченное оглавление замечается", True)
+    c = J.Case()
+    check("Electron: обычный код не запутан и чист", not J.electron_code(c, b"const a = require('fs'); exec('ffmpeg -i in.wav out.mp3')", "entry.bin", True, False) and not c.acts)
+    check("Electron: запутанный код узнаётся", J.electron_code(J.Case(), b" ".join(b"_0x%04x" % n for n in range(4096, 4400)), "entry.bin", True, False))
+    c, kit = J.Case(), b"Login Data; " + b"os_crypt; " + b"https://" + b"discord.com/api/" + b"webhooks/1/2"
+    J.electron_code(c, kit, "entry.bin", True, True)
+    check("Electron: набор для кражи виден и рядом с подписанной программой", "STEAL_KIT" in c.acts)
+
+
 def deep_step():
     """Шаг «Полигон» глубокой проверки: выбор файлов и вердикты (сам движок и подписи подменены)."""
     import deepscan
@@ -789,6 +832,7 @@ if __name__ == "__main__":
     box_tests()
     pc_tests()
     deep_step()
+    electron_tests()
     android_tests()
     if P.installed() and not P.why_not():
         small_tests()

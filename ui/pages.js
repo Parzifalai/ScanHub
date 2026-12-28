@@ -595,12 +595,13 @@ function renderSimpleResult(){
   let icon, cls, title, text;
   const w = verdictOf(rows);
   const okRows = rows.filter(r => ["clean", "unknown"].includes(r.verdict?.[0]));
+  const looked = rows.filter(r => r.verdict?.[0] === "clean").length;
   if (running) { cls = "i-run"; icon = '<div class="spin"></div>'; title = b.quick ? "Идёт проверка…" : `Проверяю… ${rows.length - running} из ${rows.length}`;
                  text = b.quick ? "Обычно занимает 2–5 минут. Можно свернуть окно." : "Несколько антивирусов смотрят на файл одновременно." }
   else if (w === "threat") { cls = "i-bad"; icon = "!"; title = "Найдена угроза"; text = "Не открывай и не запускай это. Убери файл в карантин или удали. Если это важная программа — скачай её заново с официального сайта." }
   else if (w === "suspicious") { cls = "i-warn"; icon = "?"; title = "Есть подозрения"; text = "Один из сканеров насторожился. Если не уверен, откуда этот файл, — не запускай его. Подробности — в режиме «Разработчик»." }
   else if (w === "error" && !okRows.length) { cls = "i-warn"; icon = "!"; title = "Не удалось проверить"; text = "Ни один сканер не смог выполнить проверку — смотри причины ниже." }
-  else { cls = "i-ok"; icon = "✓"; title = "Угроз не найдено"; text = b.quick ? "Проверка ничего опасного не нашла." : `Ни один из ${okRows.length} сканеров не нашёл ничего опасного.` }
+  else { cls = "i-ok"; icon = "✓"; title = "Угроз не найдено"; text = b.quick ? "Проверка ничего опасного не нашла." : looked ? `Файл проверили сканеры: ${looked}. Опасного не нашли.` : "Ни один сканер ничего не знает об этом файле." }
   if (b.quick && rows.length && rows.every(r => r.mode === "update")) {      // это была загрузка баз, а не проверка
     if (running) { title = "Скачиваю…"; text = "Можно свернуть окно." }
     else if (w === "error") { title = "Не удалось скачать"; text = "Причина — в строке ниже. Проверь интернет и попробуй ещё раз." }
@@ -622,9 +623,10 @@ function renderSimpleResult(){
       : r.verdict?.[0] === "error" ? "не смог проверить" : "нет в базе известных файлов — это нормально для новых версий и небольших программ") :
     (r.tool === "signature" || r.tool === "polygon") && r.verdict?.[0] === "clean" ? r.verdict[1] :
     r.tool === "polygon" && polyWhy(r) ? polyWhy(r) :
-    (r.details || []).some(d => d.send_error) ? "файла нет в базе, отправить не получилось: " + r.details.find(d => d.send_error).send_error :
+    (r.details || []).some(d => d.send_error) ? "файла нет в базе, сам файл не отправлен: " + r.details.find(d => d.send_error).send_error :
     r.verdict?.[0] === "unknown" && tool(r.tool) && !isService(tool(r.tool)) ? (r.verdict[1] || "").replace(/^./, c => c.toLowerCase()) + (r.tool === "signature" && /^Без подписи/.test(r.verdict[1] || "") ? " — у небольших программ это нормально" : "") : ({clean: "всё чисто", threat: "нашёл угрозу", suspicious: "подозревает", unknown: "файла нет в базе — это нормально для редких файлов",
     error: "не смог проверить", launched: "открыт"}[r.verdict?.[0]] || r.verdict?.[1]);
+  const blank = r => r.status !== "running" && r.verdict?.[0] === "unknown" && r.tool !== "polygon" && (r.tool !== "signature");
   const probs = running ? [] : rows.filter(r => r.verdict?.[0] === "error").map(r => ({step: r.tool_name, text: `не смог проверить: ${r.verdict?.[1] || "ошибка"}` + (r.code != null ? ` (код ${r.code})` : ""),
     fix: tool(r.tool)?.needs_data ? {run: [r.tool, tool(r.tool).needs_data.mode]} : null}))
     .concat((b.excluded || []).map(t => ({step: t.name, text: t.reason, fix: t.fix})));
@@ -657,8 +659,9 @@ function renderSimpleResult(){
     ${aiDone ? `<details class="vd-more"><summary>Что нашли сканеры (предварительный итог)</summary><div class="vd-more-body">${preHtml}</div></details>` : ""}
     ${qButtons(found)}
     ${running ? "" : uploadOffer(rows)}
-    <div class="sub" style="margin-bottom:-4px">Что сказал каждый сканер — нажми на строку, чтобы увидеть подробности:</div>
-    <ul class="scanrows">${rows.map(r => `<li class="det" data-det="${esc(r.id)}" tabindex="0" role="button"><span class="dot ${r.status === "running" ? "run" : (r.verdict?.[0] || "")}"></span><b>${esc(r.tool_name)}</b> — ${esc(plain(r))}<span class="more">Подробнее ›</span></li>`).join("")}</ul>
+    ${[[rows.filter(r => !blank(r)), "Что сказал каждый сканер — нажми на строку, чтобы увидеть подробности:"],
+        [rows.filter(blank), "Эти сервисы о файле ничего не знают. Это не ошибка и не угроза:"]].filter(g => g[0].length).map(([list, head]) => `<div class="sub" style="margin-bottom:-4px">${head}</div>
+    <ul class="scanrows">${list.map(r => `<li class="det" data-det="${esc(r.id)}" tabindex="0" role="button"><span class="dot ${r.status === "running" ? "run" : (r.verdict?.[0] || "")}"></span><b>${esc(r.tool_name)}</b> — ${esc(plain(r))}<span class="more">Подробнее ›</span></li>`).join("")}</ul>`).join("")}
     ${problemsHtml(probs, "Не участвовали или не сработали")}
     ${!running && prepMissing().length && TASK.prepare?.status !== "running" ? `<div class="row-tools"><button class="small primary" data-task-run="prepare">Подготовить ScanHub — поставить недостающие сканеры</button>
       <span class="sub">около 1 ГБ, один раз</span></div>` : ""}

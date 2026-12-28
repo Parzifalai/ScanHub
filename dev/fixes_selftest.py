@@ -16,6 +16,7 @@ import time
 ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT_DIR)
 import pcclean  # noqa: E402
+import scanhub  # noqa: E402
 import services  # noqa: E402
 import system  # noqa: E402
 import tweaks  # noqa: E402
@@ -573,6 +574,43 @@ def t_body():
         except services.ServiceError:
             check("отправка: «Остановить» прерывает", True)
         b.close()
+
+
+def t_slow_auto():
+    """Сам ScanHub не начинает отправку на часы, а по кнопке отправляет сколько нужно."""
+    class S:
+        size, auto, said = 200 << 20, True, []
+        progress = said.append
+    keep, s = dict(services._speed), S()
+    go = services.sending(s)
+    go.t0 = time.time() - 60
+    try:
+        go(0.01)
+        check("медленная отправка: сам ScanHub останавливается", False)
+    except services.ServiceError as e:
+        check("медленная отправка: сам ScanHub останавливается", "кнопкой" in str(e), str(e))
+    s.auto = False
+    go(0.01)
+    check("медленная отправка: по кнопке продолжает", "1%" in S.said[-1], str(S.said))
+    s.auto = True
+    go(0.5)
+    check("отправка на полчаса и меньше не прерывается", "50%" in S.said[-1])
+    services._speed.update(keep)
+
+
+def t_carry():
+    """Базы ClamAV переживают обновление самого ClamAV."""
+    with tempfile.TemporaryDirectory() as d:
+        a, b = os.path.join(d, "1"), os.path.join(d, "2")
+        os.makedirs(os.path.join(a, "database", "tmp.1"))
+        os.makedirs(b)
+        with open(os.path.join(a, "database", "daily.cvd"), "w") as f:
+            f.write("x")
+        scanhub.carry_data(scanhub.manifest("clamav"), a, b)
+        check("обновление ClamAV: базы переехали, черновики нет", os.listdir(os.path.join(b, "database")) == ["daily.cvd"])
+        scanhub.carry_data(scanhub.manifest("clamav"), None, b)
+        scanhub.carry_data(scanhub.manifest("clamav"), b, b)
+        check("первая установка и та же папка ничего не ломают", os.listdir(os.path.join(b, "database")) == ["daily.cvd"])
 
 
 def t_atom():

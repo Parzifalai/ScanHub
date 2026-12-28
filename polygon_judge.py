@@ -340,8 +340,8 @@ def _b64(word):
 
 
 _HOOKS = (b"discord.com/api/webhooks/", b"discordapp.com/api/webhooks/", b"api.telegram.org/bot")
-KIT_TO = re.compile(b"|".join([re.escape(x) for x in _HOOKS] + [re.escape(x[::-1]) for x in _HOOKS]), re.I)
-KIT_TO64 = re.compile(b"|".join(y for x in _HOOKS for y in _b64(x)))
+KIT_TO = [x for h in _HOOKS for x in (h, h[::-1])]
+KIT_TO64 = [y for x in _HOOKS for y in _b64(x)]
 KIT = {"пароли браузера": rb"login data|logins\.json|key4\.db", "ключ браузера": rb"os_crypt|encrypted_key",
        "кошельки": rb"wallet\.dat|exodus\.wallet|electrum[\\/]+wallets|nkbihfbeogaeaoehlefnkodbefgpgknn|bfnaelmomeimhlpmgjnjophhpkkoljpa|atomic[\\/]+local storage",
        "переписка": rb"telegram desktop[\\/]+tdata|discord[\\/]+local storage|discordcanary", "ключи и игры": rb"recentservers\.xml|\.ssh[\\/]+id_|loginusers\.vdf|\.aws[\\/]+credentials"}
@@ -353,9 +353,13 @@ def kit_hits(case, data, trusted):
     if trusted or "STEAL_KIT" in case.acts:
         return
     data = data[:64 << 20]
-    flat = data.lower() + b"\n" + data.replace(b"\0", b"").lower()
+    thin = data.replace(b"\0", b"")
+    flat = data.lower() + (b"\n" + thin.lower() if len(thin) != len(data) else b"")
+    # сначала быстрый вопрос «есть ли куда отправлять»: у обычных программ на нём всё и кончается
+    if not (any(x in flat for x in KIT_TO) or any(x in data or x in thin for x in KIT_TO64)):
+        return
     got = [k for k, r in KIT.items() if r.search(flat)]
-    if len(got) >= 2 and (KIT_TO.search(flat) or KIT_TO64.search(data) or KIT_TO64.search(data.replace(b"\0", b""))):
+    if len(got) >= 2:
         case.add("STEAL_KIT", ", ".join(got) + "; отправка ботом")
 
 
@@ -398,6 +402,25 @@ def python_code(case, data, name, entry, trusted):
             t = s.decode("ascii")
             if re.search(r"powershell|cmd(?:\.exe)? /c|\breg(?:\.exe)? |schtasks|netsh|vssadmin|wmic|bcdedit|mshta|rundll32|regsvr32|certutil", t, re.I):
                 judge_command(case, t)
+
+
+CMDS = re.compile(rb"powershell(?:\.exe)?\s+-|cmd(?:\.exe)? /c|\breg(?:\.exe)? add|schtasks|vssadmin|bcdedit|mshta |certutil", re.I)
+MESS = re.compile(rb"\b_0x[0-9a-f]{4,6}\b")
+
+
+def electron_code(case, data, name, entry, signed):
+    """Код приложения на Electron. → нарочно ли он запутан. Подпись программы его не прикрывает: его могли подменить рядом с честным .exe."""
+    kit_hits(case, data, False)
+    yara_hits(case, data, name, "YARA_FILE", False)
+    if not entry:
+        return False
+    if not signed:
+        # сначала ищем саму команду, потом границы строки вокруг неё: разбирать все строки в сжатом коде слишком долго
+        for m, _ in zip(CMDS.finditer(data), range(3000)):
+            left, right = data[max(0, m.start() - 300):m.start()], data[m.start():m.start() + 2000]
+            left, right = re.split(rb"[\"'`\r\n]", left)[-1], re.split(rb"[\"'`\r\n]", right, maxsplit=1)[0]
+            judge_command(case, (left + right).decode("utf-8", "replace"))
+    return len(set(MESS.findall(data[:48 << 20]))) > 150
 
 
 def yara_hits(case, data, name, code, trusted):

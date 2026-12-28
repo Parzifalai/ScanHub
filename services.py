@@ -19,7 +19,8 @@ RISKY = {".exe", ".dll", ".scr", ".msi", ".com", ".sys", ".bat", ".cmd", ".ps1",
          ".wsf", ".hta", ".jar", ".lnk", ".zip", ".rar", ".7z", ".iso", ".img", ".docm", ".xlsm", ".pptm", ".apk",
          ".py", ".appx", ".msix", ".cpl", ".pif"}
 MAX_UPLOAD = 32 * 1024 * 1024
-BIG_UPLOAD = 200 * 1024 * 1024       # больше — долго грузить и держать в памяти
+BIG_UPLOAD = 200 * 1024 * 1024       # предел для MetaDefender
+VT_UPLOAD = 650 * 1024 * 1024        # больше не принимает сам VirusTotal
 # сами отправляются только программы и скрипты: в документах и архивах бывает личное, для них остаётся кнопка
 AUTO_UPLOAD = {".exe", ".dll", ".scr", ".msi", ".com", ".sys", ".bat", ".cmd", ".ps1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".hta",
                ".jar", ".lnk", ".apk", ".appx", ".msix", ".cpl", ".pif"}
@@ -150,6 +151,7 @@ def multipart(fields, file_field, path, stopped=None, progress=None):
 _send = threading.Lock()
 _first = {}                                                # файл → сколько проверок VirusTotal ещё могут его отправить
 SLOW = 6 * 60                                              # остальным сервисам не шлём, если каждый займёт дольше
+TOO_LONG = 45 * 60                                         # и в VirusTotal сам ScanHub не шлёт, если ждать дольше: пусть решает человек
 _speed = {"bps": 0.0, "at": 0.0}
 
 
@@ -157,7 +159,7 @@ class sending:
     """Очередь на отправку: with sending(s) as progress: …"""
 
     def __init__(self, s):
-        self.s = s
+        self.s, self.t0 = s, 0.0
 
     def __enter__(self):
         told = False
@@ -170,6 +172,12 @@ class sending:
         return self
 
     def __call__(self, share):
+        self.t0 = self.t0 or time.time()
+        sec = time.time() - self.t0
+        left = sec / share * (1 - share) if share and sec > 40 else 0      # первые секунды скорость ещё скачет
+        if left > TOO_LONG and getattr(self.s, "auto", False):
+            _speed.update(bps=self.s.size * share / sec, at=time.time())
+            raise ServiceError(f"интернет медленный, отправка заняла бы {ago(left)}. Файл можно отправить кнопкой")
         self.s.progress(f"{int(share * 100)}% · в базе нет, отправляю файл")
 
     def done(self, body):
@@ -283,8 +291,8 @@ class VirusTotal:
 
     def upload(self, path):
         size = os.path.getsize(path)
-        if size > BIG_UPLOAD:
-            raise ServiceError("файл больше 200 МБ, такие ScanHub не отправляет")
+        if size > VT_UPLOAD:
+            raise ServiceError("файл больше 650 МБ, такие VirusTotal не принимает")
         self.emit(f"Загружаю {os.path.basename(path)} ({size // 1024} КБ) в VirusTotal…")
         where = "/files"
         if size > MAX_UPLOAD:                              # большим файлам VirusTotal выдаёт отдельный одноразовый адрес
@@ -390,7 +398,7 @@ class Filescan:
     def upload(self, path):
         size = os.path.getsize(path)
         if size > 100 * 1024 * 1024:
-            raise ServiceError("файл слишком большой для загрузки")
+            raise ServiceError("для этого сервиса файл слишком большой, предел 100 МБ")
         self.emit(f"Загружаю {os.path.basename(path)} ({size // 1024} КБ) в Filescan (приватно)…")
         self._path = path
         with sending(self) as go:
@@ -451,7 +459,7 @@ class MetaDefender:
     def upload(self, path):
         size = os.path.getsize(path)
         if size > BIG_UPLOAD:
-            raise ServiceError("файл больше 200 МБ, такие ScanHub не отправляет")
+            raise ServiceError("для этого сервиса файл слишком большой, предел 200 МБ")
         self.emit(f"Загружаю {os.path.basename(path)} ({size // 1024} КБ) в MetaDefender…")
         with sending(self) as go:
             data, ctype = multipart({}, "file", path, self.stopped, go)
@@ -592,6 +600,10 @@ class Circl:
 SERVICES = {"virustotal": VirusTotal, "filescan": Filescan, "metadefender": MetaDefender, "hybrid": HybridAnalysis, "circl": Circl}
 
 
+def ago(sec):
+    return f"около {round(sec / 60)} мин" if sec < 90 * 60 else f"около {round(sec / 3600)} ч"
+
+
 def _vt_done(path):
     _first.pop(os.path.normcase(path), None)
 
@@ -607,7 +619,7 @@ def _turn(service, path, stopped):
         nap(1, stopped)
     bps = _speed["bps"] if time.time() - _speed["at"] < 1800 else 0
     if bps and os.path.getsize(path) / bps > SLOW:
-        raise ServiceError(f"интернет медленный (ещё около {round(os.path.getsize(path) / bps / 60)} мин), поэтому файл ушёл только в VirusTotal. Сюда его можно отправить кнопкой")
+        raise ServiceError(f"интернет медленный, отправка заняла бы {ago(os.path.getsize(path) / bps)}. Файл можно отправить кнопкой")
 
 
 def run(service, action, key, target, emit, stopped, limit=None, details=None, send_missing=False, progress=None):
@@ -647,6 +659,7 @@ def run(service, action, key, target, emit, stopped, limit=None, details=None, s
                     try:
                         s.progress("в базе нет, отправлю файл")
                         _turn(service, target, stopped)
+                        s.auto, s.size = True, os.path.getsize(target)
                         v = s.upload(target)
                         s.details.remove(miss)
                         s.details[-1]["sent"] = True

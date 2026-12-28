@@ -11,6 +11,9 @@
     "asset": "^clamav-[\\d.]+\\.win\\.x64\\.zip$"
   },
   "exe": "clamscan.exe",
+  "carry": [
+    "database"
+  ],
   "setup": [
     [
       "{python}",

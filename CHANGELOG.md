@@ -16,10 +16,13 @@ The text of the newest version's section goes into the GitHub release descriptio
 **File check**
 - Test Range no longer silently drops out of a check: if the emulator hasn't been downloaded yet, it downloads it (~8 MB) during the first check.
 - New setting “Send a program for scanning if it isn't in the databases”: the file goes to VirusTotal, Filescan and MetaDefender. Off by default. Documents and archives are never sent automatically.
-- You can now upload a file to MetaDefender, and files over 32 MB (up to 200 MB) to VirusTotal.
-- Large files are sent on slow connections too: you see the percentage, and files go one at a time. If sending would take too long, the file goes only to VirusTotal.
+- You can now upload a file to MetaDefender, and files over 32 MB (up to 650 MB) to VirusTotal.
+- Large files are sent on slow connections too: you see the percentage, and files go one at a time. If it would take too long, ScanHub doesn't start on its own and tells you how long it would take. You can still send the file with the button.
 - Test Range examines Android apps (APK): what they ask for, whether a second app is hidden inside, and whether there is known virus code. The apps aren't run.
 - Atomdrift 3 works again: ScanHub installs the models that match the scanner version itself.
+- Test Range reads the code of Electron apps. Their .exe is just a browser and the program's own code sits next to it, so nothing used to check it.
+- ClamAV databases no longer disappear when ClamAV itself is updated.
+- The result now lists the scanners that checked the file separately from the services that know nothing about it.
 
 ## 2.6.0
 
