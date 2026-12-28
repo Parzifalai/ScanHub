@@ -208,7 +208,7 @@ def scan_target(target, emit, stopped, cfg, smart=None, progress=None, more=()):
         files, n_ok, n_all = smart(target)
         emit(f"Быстрая проверка папки: {len(files)} файлов из {n_all} — программы, библиотеки, скрипты, архивы и документы с макросами до 100 МБ.")
     else:
-        files = list(iter_files(target)) + list(more)
+        files = list(iter_files(target, 100)) + list(more)
         emit(f"Файлов: {len(files)}")
     total = len(files)
     live.tell(count=total)
