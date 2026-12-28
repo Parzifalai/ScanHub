@@ -27,6 +27,18 @@ public class SH {
   [DllImport("user32.dll")] static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
   // a sign of a person at the keyboard: F15 does nothing. Never move the mouse here: Windows hands that motion to the real cursor of the owner
   public static void Alive() { keybd_event(0x7E, 0, 0, IntPtr.Zero); keybd_event(0x7E, 0, 2, IntPtr.Zero); }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, P p, IntPtr l);
+  static string T(IntPtr h, int n) { var s = new StringBuilder(n); GetWindowText(h, s, n); return s.ToString(); }
+  static string C(IntPtr h) { var s = new StringBuilder(64); GetClassName(h, s, 64); return s.ToString(); }
+  // message boxes with their text: "a component is missing" means that the program has not really started
+  public static string[] Dialogs() {
+    var r = new List<string>();
+    EnumWindows((h, l) => { if (IsWindowVisible(h) && C(h) == "#32770") { uint p; GetWindowThreadProcessId(h, out p); var b = new StringBuilder();
+      EnumChildWindows(h, (c, m) => { if (C(c) == "Static") { var t = T(c, 400); if (t.Length > 0) b.Append(t + " "); } return true; }, IntPtr.Zero);
+      r.Add(p + "\t" + T(h, 200) + "\t" + b.ToString().Trim()); } return true; }, IntPtr.Zero);
+    return r.ToArray();
+  }
   public static string[] Windows() {
     var r = new List<string>();
     EnumWindows((h, l) => { if (IsWindowVisible(h)) { var s = new StringBuilder(200); GetWindowText(h, s, 200); uint p; GetWindowThreadProcessId(h, out p); if (s.Length > 0) r.Add(p + "|" + s); } return true; }, IntPtr.Zero);
@@ -94,6 +106,24 @@ if (-not $Vm) {                                                       # only ins
   Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' VerifiedAndReputablePolicyState 0 -Type DWord
   '' | CiTool.exe --refresh --json | Out-Null
 }
+foreach ($x in @(@('rt64', "$env:SystemRoot\System32", 'x64'), @('rt32', "$env:SystemRoot\SysWOW64", 'x86'))) {       # shared Microsoft libraries that games expect
+  if (Test-Path "$In\$($x[0])") {
+    foreach ($f in Get-ChildItem -LiteralPath "$In\$($x[0])" -File) { $to = Join-Path $x[1] $f.Name; if (-not (Test-Path -LiteralPath $to)) { Copy-Item -LiteralPath $f.FullName -Destination $to } }
+    foreach ($n in 'xaudio2_7.dll', 'vbscript.dll') { if (Test-Path "$In\$($x[0])\$n") { Start-Process "$($x[1])\regsvr32.exe" "/s `"$($x[1])\$n`"" -Wait } }     # a clean Windows no longer has VBScript, but scripts still need it
+  }
+  if (Test-Path "$In\$($x[0])\vbscript.dll") {
+    $c = 'HKLM:\SOFTWARE\Classes'; $cl = if ($x[2] -eq 'x64') { "$c\CLSID" } else { "$c\WOW6432Node\CLSID" }
+    foreach ($v in @(@('.vbs', 'VBSFile', 'VBScript', '{B54F3741-5B07-11CF-A4B0-00AA004A55E8}'), @('.vbe', 'VBEFile', 'VBScript.Encode', '{B54F3743-5B07-11CF-A4B0-00AA004A55E8}'))) {
+      foreach ($k in @(@("$c\$($v[0])", $v[1]), @("$c\$($v[1])\ScriptEngine", $v[2]), @("$c\$($v[2])\CLSID", $v[3]), @("$cl\$($v[3])\InprocServer32", "$($x[1])\vbscript.dll"))) { New-Item $k[0] -Force | Out-Null; Set-Item $k[0] $k[1] }
+      Set-ItemProperty "$cl\$($v[3])\InprocServer32" ThreadingModel Both
+    }
+  }
+  $vc = $job.vc.($x[2])
+  if ($vc) { foreach ($k in 'HKLM:\SOFTWARE\Microsoft', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft') {
+    $k = "$k\VisualStudio\14.0\VC\Runtimes\$($x[2])"; New-Item $k -Force | Out-Null
+    foreach ($v in $vc.PSObject.Properties) { if ($v.Name -eq 'Version') { Set-ItemProperty $k $v.Name ([string]$v.Value) } else { Set-ItemProperty $k $v.Name ([int]$v.Value) -Type DWord } }
+  } }
+}
 $s0 = Snap
 
 # programs that are already here; by name, not by date: installers keep the old dates of their files
@@ -119,6 +149,8 @@ try {
   $si.WorkingDirectory = $dir; $si.UseShellExecute = $true; $si.FileName = $file; $si.Arguments = [string]$job.args
   if ($ext -eq '.ps1') { $si.FileName = 'powershell.exe'; $si.Arguments = "-ExecutionPolicy Bypass -File `"$file`"" }
   elseif ($ext -eq '.msi') { $si.FileName = 'msiexec.exe'; $si.Arguments = "/i `"$file`" /qn" }
+  elseif ($ext -match '^\.(vbs|vbe|js|jse|wsf)$') { $si.FileName = "$env:SystemRoot\System32\wscript.exe"; $si.Arguments = "`"$file`"" }
+  elseif ($ext -eq '.hta') { $si.FileName = "$env:SystemRoot\System32\mshta.exe"; $si.Arguments = "`"$file`"" }
   elseif ($ext -eq '.dll') { $si.FileName = 'rundll32.exe'; $si.Arguments = "`"$file`",DllRegisterServer" }
   elseif ($ext -eq '.jar') { throw 'no program for this file type' }
   $p = [Diagnostics.Process]::Start($si); if ($p) { $root = $p.Id }
@@ -132,7 +164,7 @@ function Shot($name) {
   Move-Item -LiteralPath "$Out\$name.tmp" -Destination "$Out\$name" -Force
 }
 $tree = @{}; if ($root) { $tree[[string]$root] = 1 }
-$titles = @{}; $t0 = $clock.Elapsed.TotalSeconds; $limit = [int]$job.seconds; $quiet = 0; $jumped = $false; $i = 0; $ended = 'time'; $peak = 0; $second = ''
+$titles = @{}; $dialogs = @{}; $t0 = $clock.Elapsed.TotalSeconds; $limit = [int]$job.seconds; $quiet = 0; $jumped = $false; $i = 0; $ended = 'time'; $peak = 0; $second = ''
 while (-not $err) {
   $sec = $clock.Elapsed.TotalSeconds - $t0; $alive = 0; $i++
   $all = Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name
@@ -141,6 +173,7 @@ while (-not $err) {
   $names = @(); foreach ($q in $all) { if ($tree.ContainsKey([string]$q.ProcessId)) { $alive++; $names += $q.Name } }
   if ($alive -gt $peak) { $peak = $alive }
   foreach ($w in [SH]::Windows()) { $a = $w.Split('|', 2); if ($tree.ContainsKey($a[0])) { $titles[$a[1]] = 1 } }
+  foreach ($w in [SH]::Dialogs()) { $a = $w.Split("`t", 3); if ($tree.ContainsKey($a[0]) -or $a[1].StartsWith($job.name)) { $dialogs[$a[1]] = $a[2]; $titles[$a[1]] = 1 } }
   [SH]::Alive()
   if ($i % 4 -eq 2) { Shot 'screen.jpg' }
   State 'run' @{sec = [int]$sec; limit = $limit; alive = $alive; names = @($names | Select-Object -Unique -First 8); windows = @($titles.Keys | Select-Object -First 4)}
@@ -187,8 +220,9 @@ foreach ($r in $roots) {
     if ($f.Extension -match $codeExt -and $old[$f.FullName] -ne $f.Length -and $f.FullName -notlike "$dir\*") {
       $sg = if ($drop.Count -lt 40 -and $f.Extension -match 'exe|dll|sys') { [string](Get-AuthenticodeSignature -LiteralPath $f.FullName).Status } else { '' }
       $drop += , @($f.FullName, $f.Length, $sg) } } }
+$said = New-Object Collections.ArrayList; foreach ($k in @($dialogs.Keys | Select-Object -First 8)) { [void]$said.Add(@($k, [string]$dialogs[$k])) }
 Save 'result.json' @{version = 1; error = $err; ended = $ended; sec = [int]($clock.Elapsed.TotalSeconds - $t0); peak = $peak; jumped = $jumped; root = $root; second = $second; audit = $audit
-  procs = $procs; reads = @($reads.Keys); dns = @($dns.Keys | Select-Object -First 60); hurt = $hurt; docs = $docs.Count; born = @($born | Select-Object -First 60); drop = $drop; windows = @($titles.Keys | Select-Object -First 12)
+  dialogs = $said; procs = $procs; reads = @($reads.Keys); dns = @($dns.Keys | Select-Object -First 60); hurt = $hurt; docs = $docs.Count; born = @($born | Select-Object -First 60); drop = $drop; windows = @($titles.Keys | Select-Object -First 12)
   run = $d.run; service = $d.service; task = $d.task; startup = $d.startup; guard = $d.guard; user = $d.user; cert = $d.cert; hosts = [bool]($s0.hosts -ne $s1.hosts)}
 State 'done'
 if (-not $Vm) { Start-Sleep 20; Stop-Computer -Force }

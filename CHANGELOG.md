@@ -29,7 +29,8 @@ The text of the newest version's section goes into the GitHub release descriptio
 - **Windows Sandbox.** The new “Run in Sandbox” button opens a separate clean Windows, runs the file there and shows what it changed: startup, documents, passwords, dropped programs. ScanHub suggests it when a file is unfamiliar or Test Range could not see everything. Your files and the internet are not available inside, and everything is erased afterwards. Needs Windows Pro.
 - The Sandbox button sits right under the verdict and stays visible even if one of the services raised an alarm. Large games open in Sandbox together with their folder.
 - Sandbox takes part in a file check together with the other scanners. You can turn this off in ⚙ Settings and keep just the button.
-- Sandbox no longer moves your mouse, and its window goes to the background by itself.
+- Sandbox no longer moves your mouse, and its window stays off the screen: you can watch it in the live window.
+- Sandbox now has the shared Microsoft libraries (Visual C++, DirectX), and Unreal games go in with their whole folder. If a program only shows an error, the result says “Did not start” instead of “Saw nothing bad”.
 - The Sandbox live window is redrawn: you can see the clean Windows start, the bait appear and your file open inside.
 - Changing the language during a check no longer removes it from the screen. An earlier check can be opened in full from the recent ones.
 - Earlier checks open with their details even after ScanHub is restarted, the AI can give its verdict on them, and a “Check again” button runs all scanners anew.

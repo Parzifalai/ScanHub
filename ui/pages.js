@@ -638,7 +638,7 @@ function renderSimpleResult(){
   const okRows = rows.filter(r => ["clean", "unknown"].includes(r.verdict?.[0]));
   const looked = rows.filter(r => r.verdict?.[0] === "clean").length;
   if (running) { cls = "i-run"; icon = '<div class="spin"></div>'; title = b.quick ? "Идёт проверка…" : `Проверяю… ${rows.length - running} из ${rows.length}`;
-                 text = b.quick ? "Обычно занимает 2–5 минут. Можно свернуть окно." : "Несколько антивирусов смотрят на файл одновременно. Нажми на любой, чтобы увидеть его работу." + (rows.some(r => r.tool === "sandbox" && r.status === "running") ? " Песочница откроет окно с чистой Windows на заднем плане: ничего в нём не нажимай, ScanHub закроет его сам." : "");
+                 text = b.quick ? "Обычно занимает 2–5 минут. Можно свернуть окно." : "Несколько антивирусов смотрят на файл одновременно. Нажми на любой, чтобы увидеть его работу." + (rows.some(r => r.tool === "sandbox" && r.status === "running") ? " Песочница работает за краем экрана: увидеть её можно, если нажать на её строку." : "");
                  if (all != null) title += ` <span class="res-left">${leftText(all, true, more)}</span>` }
   else if (w === "threat") { cls = "i-bad"; icon = "!"; title = "Найдена угроза"; text = "Не открывай и не запускай это. Убери файл в карантин или удали. Если это важная программа — скачай её заново с официального сайта." }
   else if (w === "suspicious") { cls = "i-warn"; icon = "?"; title = "Есть подозрения"; text = "Один из сканеров насторожился. Если не уверен, откуда этот файл, — не запускай его. Подробности — в режиме «Разработчик»." }
@@ -668,6 +668,7 @@ function renderSimpleResult(){
       (r.details || []).some(d => d.known) ? ((r.details || []).length > 1 ? `известных оригинальных файлов: ${r.details.filter(d => d.known).length} из ${r.details.length}` : "известный оригинальный файл, не подменён")
       : r.verdict?.[0] === "error" ? "не смог проверить" : "нет в базе известных файлов — это нормально для новых версий и небольших программ") :
     (r.tool === "signature" || r.tool === "polygon" || r.tool === "sandbox") && r.verdict?.[0] === "clean" ? r.verdict[1] :
+    r.tool === "sandbox" && (r.details || [])[0]?.facts?.stuck ? `не запустился, показал ошибку «${r.details[0].facts.stuck}»` :
     (r.tool === "polygon" || r.tool === "sandbox") && polyWhy(r) ? polyWhy(r) :
     r.tool === "hybrid" && haWhy(r) ? haWhy(r) :
     r.tool === "filescan" && (r.details || [])[0]?.part ? "отправил код программы: " + ({clean: "всё чисто", threat: "нашёл угрозу", suspicious: "подозревает"}[r.verdict?.[0]] || "сервис его разобрал, но вывода не сделал") :

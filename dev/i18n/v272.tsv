@@ -126,3 +126,10 @@ Windows открылась. Раскладываю приманки: ненас�
 Сделать вывод заново	Make the verdict again
 Проверить ещё раз	Check again
 Запустить все сканеры заново	Run all scanners again
+Запустить файл в Песочнице? Чистая Windows откроется за краем экрана и не помешает, а увидеть её можно в окне сканера. Займёт около двух минут, потом ScanHub сам всё закроет. Твоих файлов и интернета внутри нет.	Run the file in Sandbox? A clean Windows opens off the screen and won't get in your way; you can watch it in the scanner window. It takes about two minutes, then ScanHub closes everything by itself. There are no files of yours and no internet inside.
+Значит, Песочница его не проверила. Такую ошибку иногда показывают и вирусы, чтобы от них отстали. А играм часто нужна видеокарта, её в Песочнице нет.	So Sandbox has not checked it. Viruses sometimes show such an error too, to be left alone. And games often need a graphics card, which Sandbox does not have.
+Не запустился	Did not start
+Открываю чистую Windows. Её окно остаётся за краем экрана и не мешает, а экран виден здесь, в ScanHub.	Opening a clean Windows. Its window stays off the screen and out of your way, and you can see it here in ScanHub.
+Песочница работает за краем экрана: увидеть её можно, если нажать на её строку.	Sandbox runs off the screen: click its row to watch it.
+Файл показал ошибку и дальше не пошёл:	The file showed an error and went no further:
+не запустился, показал ошибку	did not start, showed an error

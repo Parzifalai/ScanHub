@@ -72,7 +72,8 @@ def app_folder(path, info=None):
         near = [e.name.lower() for e in os.scandir(d)]
     except OSError:
         return None
-    if not any(n.endswith((".dll", ".pak", ".asar", ".pyd")) or n in ("resources", "bin", "lib", "_internal") for n in near):
+    stem = os.path.splitext(os.path.basename(path))[0].lower()             # у игр на Unreal рядом с маленьким запускающим файлом лежат папки Engine и имя_игры
+    if not any(n.endswith((".dll", ".pak", ".asar", ".pyd", ".pck")) or n in ("resources", "bin", "lib", "_internal", "engine", stem, stem + "_data") for n in near):
         return None
     size = n = 0
     for b, ds, fs in os.walk(d):
@@ -99,6 +100,32 @@ def config(d, app):
             + r"</MappedFolders><LogonCommand><Command>powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File C:\scanhub_in\watch.ps1</Command></LogonCommand></Configuration>")
 
 
+RUNTIME = re.compile(r"(?i)^(?:msvc[pr]1\d0|vcruntime140|concrt140|vcomp1\d0|mfc1\d0u?|xinput1_[123]|xapofx1_5|x3daudio1_7|xaudio2_7|d3dx(?:9|10|11)_43|d3dcompiler_43|vbscript)"
+                     r"(?:_[12]|_threads|_atomic_wait|_codecvt_ids)?\.dll$")
+
+
+def runtimes(d):
+    """Общие библиотеки Microsoft (Visual C++, DirectX) с этого компьютера: в чистой Windows их нет, и многие игры без них только показывают ошибку."""
+    import winreg
+    root = os.path.expandvars("%SystemRoot%")
+    for sub, to in (("System32", "rt64"), ("SysWOW64", "rt32")):
+        try:
+            os.makedirs(os.path.join(d, to))
+            for e in os.scandir(os.path.join(root, sub)):
+                if RUNTIME.match(e.name) and e.is_file():
+                    shutil.copyfile(e.path, os.path.join(d, to, e.name))
+        except OSError:
+            pass
+    out = {}
+    for arch in ("x64", "x86"):
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes" + "\\" + arch, 0, winreg.KEY_READ | winreg.KEY_WOW64_32KEY) as k:
+                out[arch] = {n: winreg.QueryValueEx(k, n)[0] for n in ("Installed", "Major", "Minor", "Bld", "Version")}
+        except OSError:
+            pass
+    return out
+
+
 def _wsb(*a, timeout=60):
     r = subprocess.run([_exe("wsb.exe"), *a, "--raw"], capture_output=True, timeout=timeout, creationflags=0x08000000, stdin=subprocess.DEVNULL)
     t = r.stdout.decode("utf-8", "replace").strip()
@@ -117,39 +144,61 @@ def busy():
     return False
 
 
-def aside(done, again=False):
-    """Окно Песочницы уводим назад и возвращаем человеку его окно: пока Песочница впереди, программа внутри может дёргать настоящую мышь.
-    Пока Windows внутри загружается, окно само выскакивает вперёд, поэтому уводим его снова (again). Потом не трогаем: человек мог открыть его сам."""
+def _hide(stop):
+    """Держит окно Песочницы за краем экрана и сразу возвращает человеку его окно. Пока Песочница впереди, программа внутри может дёргать
+    настоящую мышь. Окно ещё и прозрачное: иначе, пока его уводим, на экране мигает чёрный квадрат. Свёрнутым не держим: оно перестаёт рисовать экран."""
     import ctypes
     from ctypes import wintypes as w
     u, k = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
-    u.GetWindowThreadProcessId.argtypes = [w.HWND, ctypes.POINTER(w.DWORD)]
-    u.IsWindowVisible.argtypes, u.ShowWindow.argtypes = [w.HWND], [w.HWND, ctypes.c_int]
+    u.GetWindowThreadProcessId.argtypes, u.IsWindow.argtypes = [w.HWND, ctypes.POINTER(w.DWORD)], [w.HWND]
     u.SetWindowPos.argtypes = [w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.UINT]
+    u.GetWindowRect.argtypes, u.ShowWindow.argtypes = [w.HWND, ctypes.POINTER(w.RECT)], [w.HWND, ctypes.c_int]
+    u.GetForegroundWindow.restype = w.HWND
     k.OpenProcess.restype, k.OpenProcess.argtypes = w.HANDLE, [w.DWORD, w.BOOL, w.DWORD]
     k.QueryFullProcessImageNameW.argtypes, k.CloseHandle.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, ctypes.POINTER(w.DWORD)], [w.HANDLE]
-    kind, found = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM), []
+    kind = ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
     u.EnumWindows.argtypes = [kind, w.LPARAM]
-    u.GetForegroundWindow.restype = w.HWND
-    front = u.GetForegroundWindow()
+    u.GetWindowLongPtrW.restype, u.GetWindowLongPtrW.argtypes = ctypes.c_ssize_t, [w.HWND, ctypes.c_int]
+    u.SetWindowLongPtrW.argtypes = [w.HWND, ctypes.c_int, ctypes.c_ssize_t]
+    u.SetLayeredWindowAttributes.argtypes = [w.HWND, w.DWORD, ctypes.c_ubyte, w.DWORD]
+    ours, known, r = set(), {}, w.RECT()
 
-    def each(h, _):
-        if h in done and not (again and h == front) or not u.IsWindowVisible(h):
-            return True
-        pid, size, name = w.DWORD(), w.DWORD(600), ctypes.create_unicode_buffer(600)
-        u.GetWindowThreadProcessId(h, ctypes.byref(pid))
-        p = k.OpenProcess(0x1000, False, pid.value)
-        if p:
-            if k.QueryFullProcessImageNameW(p, 0, name, ctypes.byref(size)) and os.path.basename(name.value).lower() in ("windowssandboxremotesession.exe", "windowssandboxclient.exe"):
-                found.append(h)
+    def mine(pid):
+        name, size = ctypes.create_unicode_buffer(600), w.DWORD(600)
+        p = k.OpenProcess(0x1000, False, pid)
+        if not p:
+            return False
+        try:
+            return bool(k.QueryFullProcessImageNameW(p, 0, name, ctypes.byref(size))) and os.path.basename(name.value).lower() in ("windowssandboxremotesession.exe", "windowssandboxclient.exe")
+        finally:
             k.CloseHandle(p)
+
+    @kind
+    def each(h, _):
+        pid = w.DWORD()
+        u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+        if pid.value not in known:
+            known[pid.value] = mine(pid.value)
+        if known[pid.value] and h not in ours:
+            ours.add(h)
+            u.SetWindowLongPtrW(h, -20, u.GetWindowLongPtrW(h, -20) | 0x80000)       # прозрачное: не мелькнёт, пока Windows ставит его посреди экрана
+            u.SetLayeredWindowAttributes(h, 0, 0, 2)
         return True
-    u.EnumWindows(kind(each), 0)
-    for h in found:
-        done.add(h)
-        u.ShowWindow(h, 6)                                 # свернуть: Windows сама вернёт вперёд прежнее окно
-        u.ShowWindow(h, 4)                                 # и развернуть, не делая активным: свёрнутая Песочница перестаёт рисовать экран
-        u.SetWindowPos(h, 1, 0, 0, 0, 0, 0x13)             # позади остальных окон, размер и место прежние
+
+    t0, tried = time.time(), 0
+    while not stop.wait(.02 if time.time() - t0 < 40 else .2):
+        u.EnumWindows(each, 0)
+        far = u.GetSystemMetrics(76) + u.GetSystemMetrics(78) + 200        # правее самого правого монитора
+        for h in list(ours):
+            if not u.IsWindow(h):
+                ours.discard(h)
+            elif u.GetWindowRect(h, ctypes.byref(r)) and r.left < far and r.right - r.left > 200:
+                u.SetWindowPos(h, 1, far, 100, 0, 0, 0x4011)               # размер прежний, вперёд не выводить, ответа не ждать
+        front = u.GetForegroundWindow()
+        if front in ours and time.time() - tried > .4:
+            tried = time.time()                                            # свернуть невидимое окно: Windows сама вернёт вперёд прежнее; и развернуть, не выводя вперёд
+            u.ShowWindow(front, 6)
+            u.ShowWindow(front, 4)
 
 
 class Box:
@@ -293,6 +342,17 @@ def assess(case, r):
     case.net = [_s(x, 120) for x in _l(r, "dns")[:20] if isinstance(x, str) and x.lower() not in ("wpad", "localhost")]
 
 
+FAILED = re.compile(r"(?i)error|required|missing|not found|not installed|could not|cannot|can't|unable|failed|0xc0|ошибк|не удал|не удаётся|не удается|не найден|не установлен|отсутств|не обнаруж|требу")
+
+
+def stuck(r):
+    """Программа показала только окно с ошибкой и дальше не пошла: его текст. Иначе пусто."""
+    said = {_s(a, 120): _s(b, 300) for a, b, *_ in _rows(r, "dialogs", 2)}
+    if not said or [x for x in _l(r, "windows") if _s(x, 120) not in said] or _rows(r, "drop", 3):
+        return ""
+    return next((re.sub(r"\s+", " ", f"{a}: {b}" if b else a) for a, b in said.items() if FAILED.search(f"{a} {b}")), "")
+
+
 def conclude(case, r, emit):
     level, score = case.verdict()
     rows = [{"code": c, "kind": case.info(c)[1], "text": case.info(c)[3], "why": case.acts[c], "attack": case.info(c)[4]}
@@ -301,7 +361,7 @@ def conclude(case, r, emit):
     drop = _rows(r, "drop", 3)
     facts = {"processes": ran, "sec": sec, "ended": _s(r.get("ended"), 10), "drop": [[x[0], x[2]] for x in drop[:30]], "windows": [_s(x, 120) for x in _l(r, "windows")[:6]],
              "autorun": [x[0].rsplit("|", 1)[-1] for x in _rows(r, "run", 3)][:10], "service": [x[0] for x in _rows(r, "service", 3) if not NOISE_SVC.match(x[1])][:10],
-             "blind": r.get("audit") is False, "offline": bool(case.net),
+             "blind": r.get("audit") is False, "stuck": stuck(r), "offline": bool(case.net),
              "cmds": [x[1] or x[0] for x in _rows(r, "procs", 2)][:25]}
     emit("\nЧто сделал файл:")
     for x in rows:
@@ -323,6 +383,9 @@ def conclude(case, r, emit):
     elif r.get("error") or not ran:
         out = 5, ["unknown", "Не удалось запустить"]
         emit("\nФайл в Песочнице не запустился" + (f": {_s(r['error'])}" if r.get("error") else "") + ". О нём ничего не известно.")
+    elif facts["stuck"]:
+        out = 5, ["unknown", "Не запустился"]
+        emit(f"\nФайл показал ошибку и дальше не пошёл: «{facts['stuck']}». Значит, Песочница его не проверила. Такую ошибку иногда показывают и вирусы, чтобы от них отстали. А играм часто нужна видеокарта, её в Песочнице нет.")
     else:
         out = 0, ["clean", "Плохого не увидел"]
         if facts["blind"]:
@@ -351,7 +414,7 @@ def job(target, emit, stopped, details, long=False):
     if not _one.acquire(blocking=False):
         emit("Другой файл уже проверяется в Песочнице. Дождись его.")
         return 3, ["error", "Песочница занята"], []
-    box = None
+    box, away = None, threading.Event()
     d = os.path.join(BASE, time.strftime("%Y%m%d-%H%M%S"))
     try:
         if busy():
@@ -374,9 +437,10 @@ def job(target, emit, stopped, details, long=False):
         shutil.copyfile(os.path.join(HERE, "sandbox_watch.ps1"), os.path.join(d, "in", "watch.ps1"))
         args = polygon.silent_args(target) if target.lower().endswith(".exe") else ""
         with open(os.path.join(d, "in", "job.json"), "w", encoding="utf-8") as f:
-            json.dump({"name": name, "args": args, "seconds": LONG if long else SECONDS, "link": big, "stores": list(STORES)}, f, ensure_ascii=False)
+            json.dump({"name": name, "args": args, "seconds": LONG if long else SECONDS, "link": big, "stores": list(STORES), "vc": runtimes(os.path.join(d, "in"))}, f, ensure_ascii=False)
         live.stage("open", run=os.path.basename(d))
-        emit("Открываю чистую Windows. Её окно уйдёт на задний план: ничего в нём не нажимай, ScanHub закроет его сам.")
+        emit("Открываю чистую Windows. Её окно остаётся за краем экрана и не мешает, а экран виден здесь, в ScanHub.")
+        threading.Thread(target=_hide, args=(away,), daemon=True).start()
         box = Box(config(d, app), d)
         r = _follow(d, box, emit, stopped, LONG if long else SECONDS)
         if isinstance(r, tuple):
@@ -397,20 +461,16 @@ def job(target, emit, stopped, details, long=False):
         if box:
             live.stage("close")
             box.close()
+        away.set()
         shutil.rmtree(os.path.join(d, "in"), ignore_errors=True)
         _one.release()
 
 
 def _follow(d, box, emit, stopped, limit):
-    t0, last, seen, told, moved = time.time(), "", 0, False, set()
+    t0, last, seen, told = time.time(), "", 0, False
     while True:
         if stopped():
             return 4, ["unknown", "Остановлено"], []
-        if time.time() - t0 < 90 and last not in ("run", "judge", "done"):
-            try:
-                aside(moved, True)
-            except (OSError, AttributeError):
-                pass
         st = _json(d, "state.json", 1 << 20) or {}
         stage = st.get("stage") if isinstance(st.get("stage"), str) else None
         if stage != last and stage in ("prepare", "copy", "run", "judge", "done"):

@@ -937,6 +937,35 @@ def t_hybrid_runs():
     check("Hybrid: не все отчёты получены — оценку не смягчаем", go([ok, bad, ok, ok], 0, True)[0] == "threat")
 
 
+def t_sandbox_stuck():
+    """Окно с ошибкой вместо программы — это не «плохого не увидел»."""
+    import sandbox
+    err = ["Ошибка", "The following component(s) are required to run this program: DirectX Runtime"]
+    check("Песочница: одна ошибка на экране — не запустился", "DirectX" in sandbox.stuck({"dialogs": [err], "windows": ["Ошибка"]}))
+    check("Песочница: есть и своё окно — программа работала", sandbox.stuck({"dialogs": [err], "windows": ["Ошибка", "Игра"]}) == "")
+    check("Песочница: обычный вопрос — не ошибка", sandbox.stuck({"dialogs": [["Установка", "Выберите язык"]], "windows": ["Установка"]}) == "")
+    check("Песочница: старый отчёт без окон", sandbox.stuck({"windows": ["Игра"]}) == "")
+    out = []
+    case = sandbox.judge.Case()
+    code, v, info = sandbox.conclude(case, {"procs": [["C:\\a.exe", "a.exe"]], "dialogs": [err], "windows": ["Ошибка"], "sec": 9}, out.append)
+    check("Песочница: честный итог", v == ["unknown", "Не запустился"] and info["facts"]["stuck"] and not any("Плохого не увидел" in x for x in out))
+    d = tempfile.mkdtemp()
+    try:
+        game = os.path.join(d, "Игра", "Прыжок")
+        for x in ("Engine", "Прыжок"):
+            os.makedirs(os.path.join(game, x))
+        open(os.path.join(game, "Прыжок.exe"), "wb").close()
+        real, sandbox.re = sandbox.re, type("R", (), {"search": staticmethod(lambda *a: None)})       # временная папка сама похожа на «общую»
+        try:
+            check("Песочница: игру на Unreal берёт вместе с папкой", sandbox.app_folder(os.path.join(game, "Прыжок.exe")) == game)
+        finally:
+            sandbox.re = real
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    src = open(os.path.join(ROOT_DIR, "sandbox_watch.ps1"), encoding="utf-8").read()
+    check("наблюдатель: отдаёт текст окон с ошибкой", "[SH]::Dialogs()" in src and "dialogs = $said" in src)
+
+
 def t_recall():
     """Прошлая проверка файла открывается и после перезапуска ScanHub."""
     import summary
