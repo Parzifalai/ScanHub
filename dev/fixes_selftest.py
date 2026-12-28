@@ -914,6 +914,28 @@ ConvertTo-Json @{a=$a; b=$b; c=$c; bad=$bad} -Depth 6 -Compress""" % ",".join(na
     check("наблюдатель: есть защита от запуска на настоящем компьютере", "WDAGUtilityAccount" in src and "exit 9" in src)
 
 
+def t_hybrid_runs():
+    """Общая оценка Hybrid Analysis — худший запуск за все годы: один старый, не подтверждённый ничем, не делает файл опасным."""
+    ids = [f"{i:024x}" for i in range(4)]
+    def go(verdicts, pos, fail=False):
+        body = {"verdict": "malicious", "sha256": "x", "threat_score": 81, "multiscan_result": 0, "reports": ids[:len(verdicts)],
+                "scanners": [{"name": "Metadefender", "total": 26, "positives": pos}]}
+        h = services.HybridAnalysis("k", lambda s: None, lambda: False, [])
+        def call(path):
+            if path.startswith("/overview/"):
+                return 200, body
+            i = ids.index(path.split("/")[2])
+            return (500, None) if fail and i == 1 else (200, {"verdict": verdicts[i], "analysis_start_time": f"{2018 + i}-01-01T00:00:00+00:00", "environment_description": "Windows"})
+        h.call = call
+        return h.lookup(__file__), h.details[0]
+    ok, bad = "no specific threat", "malicious"
+    v, d = go([ok, bad, ok, ok], 0)
+    check("Hybrid: старая одиночная тревога — повод насторожиться", v == "suspicious" and [r["year"] for r in d["runs"]] == ["2021", "2020", "2019", "2018"], str(d["runs"]))
+    check("Hybrid: последний запуск увидел угрозу — опасно", go([ok, ok, ok, bad], 0)[0] == "threat")
+    check("Hybrid: антивирусы подтвердили — опасно", go([ok, bad, ok, ok], 3)[0] == "threat")
+    check("Hybrid: не все отчёты получены — оценку не смягчаем", go([ok, bad, ok, ok], 0, True)[0] == "threat")
+
+
 def t_own_opinion():
     """Своё мнение ИИ: что показываем, что вырезаем и что делаем, если мнения нет."""
     import aiview

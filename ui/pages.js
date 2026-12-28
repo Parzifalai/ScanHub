@@ -332,7 +332,7 @@ function renderTodo(){
 // сканеры, которые не смогли участвовать в «Проверить файл/папку», — чтобы пользователь видел, что проверка неполная
 function excludedOf(tools){
   // дополнительные онлайн-сервисы (optional) без ключа — не «неполная проверка», а просто не подключены
-  return TOOLS.filter(t => t.modes.some(m => m.multi) && !tools.includes(t) && !canScan(t) && !(t.optional && isService(t) && !t.ready)).map(t => ({
+  return TOOLS.filter(t => t.id !== "sandbox" && t.modes.some(m => m.multi) && !tools.includes(t) && !canScan(t) && !(t.optional && isService(t) && !t.ready)).map(t => ({
     name: t.name,
     reason: (t.data_missing ? (t.needs_data?.label || "нет баз") : isService(t) ? "нет API-ключа" : status(t)[1]) + " — в проверке не участвовал",
     fix: t.data_missing && t.needs_data ? {run: [t.id, t.needs_data.mode]} : isService(t) ? {settings: true} : t.missing ? null : {install: t.id}}));
@@ -557,6 +557,8 @@ function detailsHtml(r){
       D.map(d => `<div class="det-file"><div class="det-h"><b>${esc(d.name)}</b><span class="pill ${{threat: "bad", suspicious: "warn", clean: "ok"}[d.verdict] || ""}">${esc(HA_RAW[d.raw] || d.raw || (d.missing ? "нет в базе" : d.verdict))}</span></div>
         ${d.missing ? `<div class="sub">Этот файл в песочнице ещё никто не запускал. Отправлен только отпечаток (хэш).</div>` : ""}
         ${[d.score != null ? `оценка угрозы ${d.score}/100` : "", d.family ? `семейство: ${d.family}` : "", d.multiscan ? `антивирусы: ${d.multiscan}%` : ""].filter(Boolean).map(x => `<div class="sub">${esc(x)}</div>`).join("")}
+        ${d.runs?.length ? `<div class="sub">Общая оценка здесь худшая за все запуски, даже очень старые:</div>${d.runs.map(x => `<div class="sub">${esc(x.year)}, ${esc(x.os)}: ${{threat: "увидел угрозу", suspicious: "насторожился"}[x.v] || "угрозы не увидел"}${x.score != null ? ` (${x.score}/100)` : ""}</div>`).join("")}` : ""}
+        ${d.av ? `<div class="sub">антивирусы сервиса: тревог ${d.av.hits} из ${d.av.total}</div>` : ""}
         ${extA(d.link, "Отчёт на Hybrid Analysis")}</div>`).join("");
   if (r.tool === "filescan" && D.length)
     return `<p class="det-lead">На установщиках и старых библиотеках он часто осторожничает.</p>` +
@@ -611,7 +613,7 @@ function uploadOffer(rows){
 // Песочница Windows: предлагаем сами, когда обычных сканеров мало, иначе оставляем тихую кнопку
 function sandboxOffer(rows, b, bad){      // bad: общий итог «нельзя открывать». Тревога одного сервиса кнопку не прячет: тут Песочница как раз и нужна
   const t = tool("sandbox"), f = b.target || "";
-  if (!t || b.dropped && !f || !/\.(exe|scr|com|msi|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta)$/i.test(f) || rows.some(r => r.tool === "sandbox")) return "";
+  if (!t || b.dropped && !f || !SB_KIND.test(f) || rows.some(r => r.tool === "sandbox")) return "";
   const by = id => rows.find(r => r.tool === id), v = r => r?.verdict?.[0], p = by("polygon"), vt = (by("virustotal")?.details || [])[0];
   if (bad) return "";
   const warn = rows.filter(r => ["threat", "suspicious"].includes(v(r))).length;
@@ -635,7 +637,7 @@ function renderSimpleResult(){
   const okRows = rows.filter(r => ["clean", "unknown"].includes(r.verdict?.[0]));
   const looked = rows.filter(r => r.verdict?.[0] === "clean").length;
   if (running) { cls = "i-run"; icon = '<div class="spin"></div>'; title = b.quick ? "Идёт проверка…" : `Проверяю… ${rows.length - running} из ${rows.length}`;
-                 text = b.quick ? "Обычно занимает 2–5 минут. Можно свернуть окно." : "Несколько антивирусов смотрят на файл одновременно. Нажми на любой, чтобы увидеть его работу.";
+                 text = b.quick ? "Обычно занимает 2–5 минут. Можно свернуть окно." : "Несколько антивирусов смотрят на файл одновременно. Нажми на любой, чтобы увидеть его работу." + (rows.some(r => r.tool === "sandbox" && r.status === "running") ? " Откроется окно с чистой Windows: ничего в нём не нажимай, ScanHub закроет его сам." : "");
                  if (all != null) title += ` <span class="res-left">${leftText(all, true, more)}</span>` }
   else if (w === "threat") { cls = "i-bad"; icon = "!"; title = "Найдена угроза"; text = "Не открывай и не запускай это. Убери файл в карантин или удали. Если это важная программа — скачай её заново с официального сайта." }
   else if (w === "suspicious") { cls = "i-warn"; icon = "?"; title = "Есть подозрения"; text = "Один из сканеров насторожился. Если не уверен, откуда этот файл, — не запускай его. Подробности — в режиме «Разработчик»." }
@@ -656,6 +658,8 @@ function renderSimpleResult(){
     return (d[0].part ? "отправил код программы: " : d[0].refreshed ? "в базе был старый ответ, проверил файл заново: " : d[0].sent ? "в базе не было, отправил файл: " : "") + (d.length === 1 ? (hits ? `тревогу подняли ${hits} из ${d[0].total}` : (d[0].few ? `в базе старый ответ, смотрели только ${d[0].total}: чисто` : `чисто у всех ${d[0].total}`)) : (hits ? `тревоги в ${d.filter(x => x.positives || x.suspicious).length} из ${d.length} файлов` : `чисто, файлов: ${d.length}`)) };
   const polyWhy = r => { const a = ["threat", "suspicious"].includes(r.verdict?.[0]) && (r.details || []).find(d => d.level === r.verdict[0])?.acts?.find(x => x.kind === "decisive" || x.kind === "core");
     return a ? (r.verdict[0] === "threat" ? "опасно: " : "подозрительно: ") + a.text : "" };
+  const haWhy = r => { const d = (r.details || [])[0], n = (r.details || []).length === 1 && d?.runs?.length, bad = n ? d.runs.filter(x => ["threat", "suspicious"].includes(x.v)) : [];
+    return bad.length ? `угрозу увидел в ${bad.length} из ${n} запусков (${[...new Set(bad.map(x => x.year))].join(", ")})` + (d.av ? `, антивирусы: ${d.av.hits} из ${d.av.total}` : "") : "" };
   const plain = r => r.status === "running" ? plainRun(r) :
     (r.tool === "virustotal" || r.tool === "metadefender") && vtSum(r) ? vtSum(r) :
     // CIRCL не ищет вирусы — он только подтверждает, что файл оригинальный из известного дистрибутива
@@ -664,6 +668,7 @@ function renderSimpleResult(){
       : r.verdict?.[0] === "error" ? "не смог проверить" : "нет в базе известных файлов — это нормально для новых версий и небольших программ") :
     (r.tool === "signature" || r.tool === "polygon" || r.tool === "sandbox") && r.verdict?.[0] === "clean" ? r.verdict[1] :
     (r.tool === "polygon" || r.tool === "sandbox") && polyWhy(r) ? polyWhy(r) :
+    r.tool === "hybrid" && haWhy(r) ? haWhy(r) :
     r.tool === "filescan" && (r.details || [])[0]?.part ? "отправил код программы: " + ({clean: "всё чисто", threat: "нашёл угрозу", suspicious: "подозревает"}[r.verdict?.[0]] || "сервис его разобрал, но вывода не сделал") :
     (r.details || []).some(d => d.no_answer) ? "файл отправлен, но " + r.details.find(d => d.no_answer).send_error :
     (r.details || []).some(d => d.send_error) ? "файла нет в базе, сам файл не отправлен: " + r.details.find(d => d.send_error).send_error :

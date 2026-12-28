@@ -190,6 +190,8 @@
     <fieldset class="limits"><legend>Проверка папок и программ</legend>
       <label class="switch"><input type="checkbox" name="send_missing"> <span>Отправлять программу на проверку, если её нет в базах
         <span class="hint" style="display:block">Работает при проверке одного файла. В VirusTotal и MetaDefender он станет доступен исследователям безопасности, в Filescan останется приватным. Документы и архивы сами не отправляются: в них бывает личное.</span></span></label>
+      <label class="switch"><input type="checkbox" name="sandbox_auto"> <span>Запускать программы в Песочнице вместе с остальными сканерами
+        <span class="hint" style="display:block">При проверке одного файла откроется окно с чистой Windows, ScanHub сам его закроет. Проверка станет дольше, около двух минут. Без галочки Песочница запускается кнопкой под итогом. Работает, если Песочница включена в Windows.</span></span></label>
       <label class="switch"><input type="checkbox" name="folder_full"> <span>Проверять папки полностью — все файлы любого размера
         <span class="hint" style="display:block">Надёжнее, но большая программа (например, After Effects) проверяется десятки минут. Без галочки — только программы, библиотеки, скрипты, архивы и документы с макросами.</span></span></label>
       <label>Максимальный размер файла в быстрой проверке, МБ <input type="number" name="smart_mb" min="10" max="4000" style="width:110px"></label>

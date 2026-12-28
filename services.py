@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import tempfile
 import http.client
@@ -612,12 +613,50 @@ class HybridAnalysis:
             score, family, multi = worst_rep.get("threat_score"), worst_rep.get("vx_family"), worst_rep.get("av_detect")
         v = HA_VERDICT.get(raw, "unknown")
         link = f"https://hybrid-analysis.com/sample/{sha}"
+        runs, av = self._runs(body) if v in ("threat", "suspicious") and isinstance(body, dict) else ([], None)
+        bad = [r for r in runs if r["v"] in ("threat", "suspicious")]
+        # общая оценка у них — худшая за все годы. Последний запуск угрозы не увидел и антивирусы молчат: это повод насторожиться, а не «опасно»
+        if v == "threat" and bad and runs[0]["v"] not in ("threat", "suspicious") and av and av["hits"] == 0 and av["total"] >= 10:
+            v = "suspicious"
         self.emit(f"  вердикт песочницы: {raw}" + (f", оценка угрозы {score}/100" if score is not None else "")
                   + (f", семейство {family}" if family else "") + (f", антивирусы {multi}%" if multi else ""))
+        if bad:
+            self.emit(f"  запусков в песочнице: {len(runs)}, угрозу увидели: {len(bad)} ({', '.join(r['year'] for r in bad)}). Последний запуск: {runs[0]['year']}")
+        if av:
+            self.emit(f"  антивирусы сервиса: тревог {av['hits']} из {av['total']}")
         self.emit(f"  отчёт: {link}")
         self.details.append({"file": path, "name": os.path.basename(path), "sha": sha, "verdict": v, "raw": raw, "score": score,
-                             "family": family, "multiscan": multi, "link": link})
+                             "family": family, "multiscan": multi, "link": link, "runs": runs, "av": av})
         return v
+
+    def _runs(self, body):
+        """Из чего сложилась оценка: каждый запуск по отдельности (новые первыми) и антивирусы. Не ответили — просто не показываем."""
+        runs = []
+        ids = [x for x in body.get("reports") or [] if isinstance(x, str) and re.fullmatch(r"[0-9a-f]{24}", x)]
+        if len(ids) <= 8:                                   # часть запусков показывать нельзя: вывод «последний чистый» был бы неверным
+            for x in ids:
+                rep = None
+                for _ in range(2):
+                    if self.stopped():
+                        return [], None
+                    try:
+                        code, rep = self.call(f"/report/{x}/summary")
+                        rep = rep if code == 200 and isinstance(rep, dict) else None
+                        break
+                    except (ServiceError, OSError, http.client.HTTPException):
+                        time.sleep(1)
+                if not rep or not rep.get("verdict"):
+                    runs = []
+                    break
+                when = str(rep.get("analysis_start_time") or "")
+                runs.append({"v": HA_VERDICT.get(str(rep["verdict"]).lower(), "unknown"), "year": when[:4], "when": when,
+                             "os": str(rep.get("environment_description") or "")[:40], "score": rep.get("threat_score")})
+            runs.sort(key=lambda r: r["when"], reverse=True)
+        hits = total = 0
+        for s in body.get("scanners") or []:
+            if isinstance(s, dict) and isinstance(s.get("total"), int) and isinstance(s.get("positives"), int):
+                hits, total = hits + s["positives"], total + s["total"]
+        return runs, {"hits": hits, "total": total} if total else None
 
 
 # ---------------------------------------------------------------- CIRCL hashlookup (известные чистые файлы)

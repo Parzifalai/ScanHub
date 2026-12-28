@@ -646,7 +646,11 @@ const uploadAsk = id => id === "filescan" ? "Загрузить файл в пе
   : `Загрузить файл в ${id === "metadefender" ? "MetaDefender" : "VirusTotal"}? Загруженные файлы становятся доступны исследователям безопасности — не загружай личные документы и код, который не должен утечь. Для своих программ это обычное дело.`;
 // «Полигон» без эмулятора тоже участвует: он сам докачает 8 МБ при первой проверке
 const canScan = t => t.ready && (!t.data_missing || t.id === "polygon");
+// Песочница берёт только один файл, который можно запустить; папки и документы ей не нужны
+const SB_KIND = /\.(exe|scr|com|msi|bat|cmd|ps1|vbs|vbe|js|jse|wsf|hta)$/i;
+const forSandbox = (target, meta) => CFG?.sandbox_auto !== false && meta.kind !== "folder" && SB_KIND.test(target || "");
 async function scanBatch(target, tools, meta = {}){
+  tools = tools.filter(t => t.id !== "sandbox" || forSandbox(target, meta));
   const batch = Math.random().toString(36).slice(2, 10);
   batches[batch] = {target, jobs: [], excluded: excludedOf(tools), ...meta};
   for (const t of tools) {
@@ -816,7 +820,7 @@ async function openSettings(){
   f.check_every_hours.value = CFG.check_every_hours;
   for (const k of ["vt_files", "fs_files", "smart_mb"]) f[k].value = CFG[k];
   f.folder_full.checked = !!CFG.folder_full;
-  f.send_missing.checked = !!CFG.send_missing;
+  f.send_missing.checked = !!CFG.send_missing; f.sandbox_auto.checked = CFG.sandbox_auto !== false;
   f.ctx_menu.checked = !!CFG.ctx_menu;
   f.errors_auto.checked = !!CFG.errors_auto;
   try { USAGE = (await api("/api/usage")).on ?? null } catch {}
@@ -860,7 +864,7 @@ async function quitScanHub(viaWindow){
 $("#settings").addEventListener("close", async () => {
   if ($("#settings").returnValue !== "save") return;
   const f = $("#settingsForm"), body = {check_every_hours: +f.check_every_hours.value || 6, vt_files: +f.vt_files.value || 8,
-    fs_files: +f.fs_files.value || 20, smart_mb: +f.smart_mb.value || 100, folder_full: f.folder_full.checked, send_missing: f.send_missing.checked};
+    fs_files: +f.fs_files.value || 20, smart_mb: +f.smart_mb.value || 100, folder_full: f.folder_full.checked, send_missing: f.send_missing.checked, sandbox_auto: f.sandbox_auto.checked};
   for (const k of ["virustotal_key", "filescan_key", "metadefender_key", "hybrid_key", "github_token"]) {
     const v = f[k].value.trim();
     if (v === "-") body[k] = ""; else if (v) body[k] = v;

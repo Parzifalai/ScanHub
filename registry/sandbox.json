@@ -9,7 +9,7 @@
   "homepage": "https://learn.microsoft.com/ru-ru/windows/security/application-security/application-isolation/windows-sandbox/",
   "source": { "type": "builtin", "builtin": "sandbox" },
   "modes": [
-    { "id": "path", "label": "Запустить в Песочнице (около 2 минут)", "target": "file" },
+    { "id": "path", "label": "Запустить в Песочнице (около 2 минут)", "target": "file", "multi": true },
     { "id": "deep", "label": "Запустить надолго (около 5 минут)", "target": "file" }
   ]
 }

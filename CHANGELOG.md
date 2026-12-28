@@ -28,6 +28,9 @@ The text of the newest version's section goes into the GitHub release descriptio
 - Fixed the misaligned list of AI steps under the check result.
 - **Windows Sandbox.** The new “Run in Sandbox” button opens a separate clean Windows, runs the file there and shows what it changed: startup, documents, passwords, dropped programs. ScanHub suggests it when a file is unfamiliar or Test Range could not see everything. Your files and the internet are not available inside, and everything is erased afterwards. Needs Windows Pro.
 - The Sandbox button sits right under the verdict and stays visible even if one of the services raised an alarm. Large games open in Sandbox together with their folder.
+- Sandbox takes part in a file check together with the other scanners. You can turn this off in ⚙ Settings and keep just the button.
+- Hybrid Analysis: you can see how many runs really found a threat and in which year. A single old alarm that neither newer runs nor antivirus engines confirm is no longer red.
+- If the AI says a file is fine to open while a scanner said “dangerous”, it names that scanner and explains why.
 - **The AI has its own opinion.** While the scanners work, the agent studies the file itself without knowing their answers, then says whether the two agree. Pieces of the program's code go to the AI only if you allowed it to read files or allowed ScanHub to send programs for checking; anything that looks like a password or key is cut out.
 - Test Range shows the fake computer: whatever the program touches lights up, next to a list of what it did last. In VirusTotal the file leaves in pieces by the real percentage, and seats light up as antiviruses answer.
 - You see roughly how much time each scanner and the whole check have left. Where that is unknown, no number is made up.

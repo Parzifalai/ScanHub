@@ -100,3 +100,15 @@ Windows открылась. Раскладываю приманки: ненас�
 Файлу не хватило интернета: он мог показать не всё, что умеет.	The file missed the internet: it may not have shown everything it can do.
 Сканеры разошлись: часть подняла тревогу.	The scanners disagree: some raised an alarm.
 Папка программы большая: в Песочницу копирую её программы и мелкие файлы, а крупные данные она прочитает с диска. Изменить их она не сможет.	The program folder is large: its programs and small files are copied into Sandbox, and it reads the big data from the disk. It cannot change that data.
+Запускать программы в Песочнице вместе с остальными сканерами	Run programs in Sandbox together with the other scanners
+Общая оценка здесь худшая за все запуски, даже очень старые:	The overall score here is the worst of all runs, even very old ones:
+Откроется окно с чистой Windows: ничего в нём не нажимай, ScanHub закроет его сам.	A window with a clean Windows will open: don't click anything in it, ScanHub closes it by itself.
+Последний запуск:	Latest run:
+При проверке одного файла откроется окно с чистой Windows, ScanHub сам его закроет. Проверка станет дольше, около двух минут. Без галочки Песочница запускается кнопкой под итогом. Работает, если Песочница включена в Windows.	When you check a single file, a window with a clean Windows opens and ScanHub closes it by itself. The check takes longer, about two minutes. If unticked, Sandbox starts from the button under the verdict. Works if Sandbox is turned on in Windows.
+антивирусы сервиса: тревог	the service's antivirus engines: alarms
+запусков	runs
+запусков в песочнице:	sandbox runs:
+увидел угрозу	saw a threat
+угрозу увидел в	saw a threat in
+угрозу увидели:	saw a threat:
+угрозы не увидел	saw no threat
