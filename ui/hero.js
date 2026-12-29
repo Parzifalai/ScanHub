@@ -72,13 +72,13 @@ function shieldMarkup(){
     <div class="halo"></div><div class="disc"></div>
     <svg class="rings" viewBox="0 0 280 280">
       <circle cx="140" cy="140" r="132" class="r-base"/>
-      <g class="r-spin"><circle cx="140" cy="140" r="132" class="r-arc" stroke-dasharray="150 680"/>
-        <circle cx="140" cy="140" r="132" class="r-arc r-arc2" stroke-dasharray="40 790" stroke-dashoffset="-430"/>
-        <circle cx="272" cy="140" r="4.5" class="r-dot"/><circle cx="30" cy="92" r="3" class="r-dot" opacity=".7"/><circle cx="96" cy="264" r="2" fill="#fff" opacity=".6"/></g>
       <circle cx="140" cy="140" r="112" class="r-dash"/>
       <circle cx="140" cy="140" r="132" class="r-prog" stroke-dasharray="${RING_C.toFixed(1)}" stroke-dashoffset="${RING_C.toFixed(1)}" transform="rotate(-90 140 140)"/>
     </svg>
-    <div class="shield-tilt"><svg class="shield" viewBox="0 0 160 184">
+    <div class="r-spin"><svg class="rings" viewBox="0 0 280 280"><circle cx="140" cy="140" r="132" class="r-arc" stroke-dasharray="150 680"/>
+        <circle cx="140" cy="140" r="132" class="r-arc r-arc2" stroke-dasharray="40 790" stroke-dashoffset="-430"/>
+        <circle cx="272" cy="140" r="4.5" class="r-dot"/><circle cx="30" cy="92" r="3" class="r-dot" opacity=".7"/><circle cx="96" cy="264" r="2" fill="#fff" opacity=".6"/></svg></div>
+    <div class="shield-float"><div class="shield-tilt"><svg class="shield" viewBox="0 0 160 184">
       <defs>
         <linearGradient id="shRim" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--s1)"/><stop offset=".45" style="stop-color:var(--s2)"/><stop offset="1" style="stop-color:var(--s3)"/></linearGradient>
         <radialGradient id="shFace" cx=".32" cy=".22" r=".95"><stop offset="0" style="stop-color:var(--f1)"/><stop offset=".5" style="stop-color:var(--f2)"/><stop offset="1" style="stop-color:var(--f3)"/></radialGradient>
@@ -100,7 +100,7 @@ function shieldMarkup(){
       </g>
       <path d="${face}" fill="none" stroke="rgba(255,255,255,.4)" stroke-width="1.2"/>
       <g class="mark" filter="url(#shMarkShadow)"></g>
-    </svg></div>
+    </svg></div></div>
   </div>`;
 }
 
@@ -144,8 +144,8 @@ function renderHero(){
     b.dataset.html = html; b.innerHTML = html;
     [...b.attributes].filter(a => /^data-(go-page|run|mode|launch|hero-todo)$/.test(a.name)).forEach(a => b.removeAttribute(a.name));
     st.btn.attr.replace(/([\w-]+)(?:="([^"]*)")?/g, (_, k, v) => b.setAttribute(k, v ?? ""));
-    b.classList.toggle("danger-fill", st.kind === "bad");
   }
+  b.classList.toggle("danger-fill", st.kind === "bad");           // цвет зависит от состояния, даже если надпись та же
 }
 
 // наклон и блик за мышью: только у щита, мягко возвращается на место

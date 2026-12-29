@@ -1088,6 +1088,7 @@ button:hover{background:rgba(122,156,255,.12);border-color:rgba(122,156,255,.38)
 button.primary,.row-tools button.primary{background:linear-gradient(180deg,#4A7BF7,#2F63E8);border:0;color:#fff;box-shadow:0 8px 22px -10px var(--glow),inset 0 1px 0 rgba(255,255,255,.22)}
 button.primary:hover:not(:disabled){background:linear-gradient(180deg,#5B8CFF,#376CF0);filter:none}
 button.danger-fill{background:linear-gradient(180deg,#F46A7C,#D9435A);box-shadow:0 8px 22px -10px rgba(240,86,106,.7)}
+button.danger-fill:hover:not(:disabled),button.primary.danger-fill:hover:not(:disabled){background:linear-gradient(180deg,#FF8090,#E44E65);filter:none}
 button.small{padding:4px 11px;font-size:13px}
 input[type=text],input[type=password],input[type=number],select,textarea{background:rgba(5,9,20,.55)!important;border:1px solid var(--line2)!important;color:var(--text);border-radius:10px}
 input:focus{outline:2px solid rgba(91,140,255,.5);border-color:var(--accent2)!important}
@@ -1256,15 +1257,15 @@ button.round{width:58px;height:58px;padding:0;border-radius:50%;display:grid;pla
 .rings .r-dot{fill:var(--c);stroke:none}
 .rings .r-dash{stroke:var(--ring);stroke-width:1;stroke-dasharray:1 7}
 .rings .r-prog{stroke:var(--c);stroke-width:5;stroke-linecap:round;opacity:0;transition:stroke-dashoffset .8s ease,opacity .4s}
-/* 2.6: в покое щит и шарик агента стоят. Их вечное движение заставляло перерисовывать всё окно и ело больше одного ядра.
-   Двигаются, пока идёт проверка или когда на них навели мышь */
-.rings .r-spin{transform-origin:140px 140px;animation:shOrbit 30s linear infinite paused}
-.shield-wrap.hover .r-spin,.shield-wrap.hover .shield{animation-play-state:running}
+/* щит движется всегда, но дёшево: кольцо и щит — отдельные готовые слои, их двигает видеокарта, а окно не перерисовывается.
+   Крутить части внутри svg нельзя: тогда перерисовывалось всё окно и уходило больше ядра. Шаги вместо частоты экрана — по той же причине */
+.shield-wrap .r-spin{position:absolute;inset:0;will-change:transform;animation:shOrbit 30s steps(720) infinite}
 @keyframes shOrbit{to{transform:rotate(360deg)}}
 .shield-tilt{position:relative;transition:transform .5s cubic-bezier(.2,.8,.2,1);will-change:transform}
 .shield-wrap.hover .shield-tilt{transition:transform .12s linear}
-.shield-wrap .shield{display:block;width:150px;height:172px;filter:drop-shadow(0 18px 26px rgba(0,0,0,.55)) drop-shadow(0 0 28px var(--cg));animation:shFloat 7s ease-in-out infinite paused}
-@keyframes shFloat{50%{transform:translateY(-5px)}}
+.shield-wrap .shield{display:block;width:150px;height:172px;filter:drop-shadow(0 18px 26px rgba(0,0,0,.55)) drop-shadow(0 0 28px var(--cg))}
+.shield-float{position:relative;will-change:transform;animation:shFloat 7s steps(14) infinite}
+@keyframes shFloat{0%{transform:translateY(-0.00px)}8.333%{transform:translateY(-0.33px)}16.67%{transform:translateY(-1.25px)}25%{transform:translateY(-2.50px)}33.33%{transform:translateY(-3.75px)}41.67%{transform:translateY(-4.67px)}50%{transform:translateY(-5.00px)}58.33%{transform:translateY(-4.67px)}66.67%{transform:translateY(-3.75px)}75%{transform:translateY(-2.50px)}83.33%{transform:translateY(-1.25px)}91.67%{transform:translateY(-0.33px)}100%{transform:translateY(-0.00px)}}
 .shield .glint{opacity:0;transition:opacity .3s}
 .shield-wrap.hover .glint{opacity:1}
 .shield .beam{opacity:0}

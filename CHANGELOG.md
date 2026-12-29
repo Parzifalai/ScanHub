@@ -43,6 +43,7 @@ The text of the newest version's section goes into the GitHub release descriptio
 - If an antivirus removed one of the scanners, ScanHub says so.
 - ScanHub downloads such a scanner again once, checks it with its own engines, including Sandbox, and brings it back if everything is clean. Defender stays on.
 - Sandbox presses “Accept”, “Next” and “Install” in program windows by itself. If it cannot get past a consent window, it says so instead of “saw nothing bad”.
+- The shield on the home page moves by itself again, not only under the mouse, and barely loads the PC. The red button under it no longer turns blue on hover.
 - If a scanner could not look inside a file (a password-protected archive, too many nested archives), ScanHub says so. Such a file used to count as clean.
 - YARA checks what is inside zip archives, not only the archive itself.
 - A program named like a picture or a text file no longer drops out of the folder check. More risky file types are covered: chm, xll, url, vhd, gz and similar.
