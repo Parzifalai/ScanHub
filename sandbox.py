@@ -37,6 +37,13 @@ STORES = {r"%LOCALAPPDATA%\Google\Chrome\User Data\Default\Login Data": "пар�
           r"%APPDATA%\Telegram Desktop\tdata\key_datas": "вход в Telegram", r"%APPDATA%\FileZilla\recentservers.xml": "пароли FileZilla"}
 
 
+# окна согласия: эти кнопки наблюдатель нажимает сам, но только внутри Песочницы и без мыши. Порядок — важность
+PRESS = {"go": ["принимаю", "принять", "я принимаю", "согласен", "я согласен", "соглашаюсь", "принять и продолжить", "принять и установить", "i accept", "accept", "i agree", "agree",
+                "agree and install", "accept and continue", "accept and install", "accept all", "разрешить", "allow", "далее", "next", "продолжить", "continue", "установить", "install",
+                "запустить", "run", "начать", "start", "старт", "да", "yes", "ок", "ok", "понятно", "got it", "готово", "finish", "завершить"],
+         "agree": ["принима", "принять", "соглас", "accept", "agree"], "no": ["не принима", "не соглас", "not accept", "not agree", "disagree", "don't", "отказ"]}
+
+
 def _exe(name):
     p = shutil.which(name)
     if p:
@@ -381,7 +388,9 @@ def conclude(case, r, emit, calls=None):
             for c in sorted(case.acts, key=lambda c: (SHOWN[case.info(c)[1]], -case.info(c)[0]))]
     ran, sec = len(_rows(r, "procs", 2)), _n(r, "sec")
     drop = _rows(r, "drop", 3)
-    facts = {"processes": ran, "sec": sec, "ended": _s(r.get("ended"), 10), "drop": [[x[0], x[2]] for x in drop[:30]], "windows": [_s(x, 120) for x in _l(r, "windows")[:6]],
+    pressed = list(dict.fromkeys(_s(x.split("\t")[-1], 80).strip() for x in _l(r, "pressed")[:60] if isinstance(x, str)))[:8]
+    waiting = _s(r.get("waiting"), 120) if isinstance(r.get("waiting"), str) else ""
+    facts = {"pressed": pressed, "waiting": waiting, "processes": ran, "sec": sec, "ended": _s(r.get("ended"), 10), "drop": [[x[0], x[2]] for x in drop[:30]], "windows": [_s(x, 120) for x in _l(r, "windows")[:6]],
              "autorun": [x[0].rsplit("|", 1)[-1] for x in _rows(r, "run", 3)][:10], "service": [x[0] for x in _rows(r, "service", 3) if not NOISE_SVC.match(x[1])][:10],
              "blind": r.get("audit") is False, "stuck": stuck(r), "offline": bool(case.net),
              "cmds": [x[1] or x[0] for x in _rows(r, "procs", 2)][:25]}
@@ -396,6 +405,8 @@ def conclude(case, r, emit, calls=None):
             emit("    " + x[0])
     if facts["windows"]:
         emit("  показал окна: " + ", ".join(facts["windows"]))
+    if pressed:
+        emit("  Sandbox сам нажал в окнах программы: " + ", ".join(f"«{x}»" for x in pressed))
     if case.net:
         emit("  пытался выйти в интернет: " + ", ".join(case.net[:8]))
     if level == "threat":
@@ -408,6 +419,9 @@ def conclude(case, r, emit, calls=None):
     elif facts["stuck"]:
         out = 5, ["unknown", "Не запустился"]
         emit(f"\nФайл показал ошибку и дальше не пошёл: «{facts['stuck']}». Значит, Sandbox его не проверил. Такую ошибку иногда показывают и вирусы, чтобы от них отстали. А играм часто нужна видеокарта, а в Sandbox её нет.")
+    elif waiting:
+        out = 5, ["unknown", "Остановился на окне согласия"]
+        emit(f"\nПрограмма ждёт ответа в окне «{waiting}», а нажать за человека не вышло. До её настоящей работы дело не дошло.")
     elif calls and starts.alone(calls, _rows(r, "procs", 2)):
         out = 5, ["unknown", "Запустился только сам батник"]
         emit(f"\n{starts.NOTE}: {starts.names(calls)}. В Sandbox это не запустилось" + (f": в чистой Windows нет {', '.join(calls['tools'])}" if calls["tools"] else "") + ". О самой программе ничего не известно.")
@@ -421,7 +435,7 @@ def conclude(case, r, emit, calls=None):
     return *out, {"acts": rows, "net": case.net, "facts": facts, "score": score, **({"launch": polygon.brief(calls)} if calls else {})}
 
 
-def job(target, emit, stopped, details, long=False, volume=None):
+def job(target, emit, stopped, details, long=False, volume=None, args=None):
     """Проверка из окна ScanHub. → (код, вердикт, находки для карантина)"""
     why = why_not()
     if why:
@@ -490,9 +504,9 @@ def job(target, emit, stopped, details, long=False, volume=None):
                     shutil.copyfile(p, os.path.join(d, "in", "near", os.path.basename(p)))
             emit("Это удалятор программы: беру только его файлы, а не всю её папку. Удалять ему внутри нечего.")
         shutil.copyfile(os.path.join(HERE, "sandbox_watch.ps1"), os.path.join(d, "in", "watch.ps1"))
-        args = polygon.silent_args(target) if target.lower().endswith(".exe") else ""
+        args = args if args is not None else polygon.silent_args(target) if target.lower().endswith(".exe") else ""
         with open(os.path.join(d, "in", "job.json"), "w", encoding="utf-8") as f:
-            json.dump({"name": name, "args": args, "seconds": LONG if long else SECONDS, "link": big, "most": most, "heavy": heavy, "links": links, "stores": list(STORES), "vc": runtimes(os.path.join(d, "in"))}, f, ensure_ascii=False)
+            json.dump({"name": name, "args": args, "press": PRESS, "seconds": LONG if long else SECONDS, "link": big, "most": most, "heavy": heavy, "links": links, "stores": list(STORES), "vc": runtimes(os.path.join(d, "in"))}, f, ensure_ascii=False)
         live.stage("open", run=os.path.basename(d))
         emit("Открываю чистую Windows. Её окно остаётся за краем экрана и не мешает, а экран виден здесь, в ScanHub.")
         threading.Thread(target=_hide, args=(away,), daemon=True).start()
@@ -542,8 +556,10 @@ def _follow(d, box, emit, stopped, limit, load=0):
         if stage == "run":
             seen = time.time() if st.get("at") != told else seen
             told = st.get("at")
+            limit = max(limit, min(limit + 60, _n(st, "limit")))
             live.tell(until=time.time() + max(0, limit - _n(st, "sec")), after=15, sec=_n(st, "sec"), limit=limit, alive=_n(st, "alive"), names=[_s(x, 60) for x in _l(st, "names")[:8]],
-                      windows=[_s(x, 80) for x in _l(st, "windows")[:4]], shot=os.path.isfile(os.path.join(d, "out", "screen.jpg")))
+                      windows=[_s(x, 80) for x in _l(st, "windows")[:4]], shot=os.path.isfile(os.path.join(d, "out", "screen.jpg")),
+                      pressed=[_s(x.split("\t")[-1], 80).strip() for x in _l(st, "pressed")[:3] if isinstance(x, str)])
         if stage == "done":
             r = _json(d, "result.json")
             if r:

@@ -1229,6 +1229,54 @@ def t_gaps():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def t_vet():
+    """Окна согласия в Песочнице и возврат сканера после антивируса."""
+    import sandbox
+    import scanhub
+    import vet
+    base = {"procs": [["C:\\a.exe", "a.exe"]], "windows": ["License"], "sec": 90}
+    run = lambda **k: sandbox.conclude(sandbox.judge.Case(), {**base, **k}, lambda s: None)
+    code, v, info = run(waiting="License", pressed=["License\tПринять", "License\tПринять"])
+    check("Песочница: застряла на согласии — это не «чисто»", v[0] == "unknown" and info["facts"]["pressed"] == ["Принять"], v)
+    check("Песочница: окно согласия пройдено — обычный итог", run(pressed=["License\tПринять"])[1][0] == "clean")
+    check("Песочница: мусор вместо списка нажатий не ломает итог", run(pressed=[1, None, {}], waiting=[1])[1][0] == "clean")
+    go = sandbox.PRESS["go"]
+    check("Песочница: «Выйти» и «Отмена» сама не нажимает", not {"выйти", "отмена", "нет", "exit", "cancel", "no", "удалить", "uninstall"} & set(go))
+    keep = vet.steps
+    try:
+        def ask(**r):
+            vet.steps = lambda *a: [(k, (lambda x=x: x) if x != "boom" else (lambda: 1 / 0)) for k, x in r.items()]
+            try:
+                return vet.check({"id": "x"}, "", {}, None, True, lambda s: None)
+            except vet.Refused as e:
+                return str(e)
+        check("возврат сканера: всё чисто — можно", ask(YARA="clean", Mirage="clean") == ["YARA", "Mirage"])
+        check("возврат сканера: одна тревога — нельзя", "Sandbox" in ask(YARA="clean", Mirage="clean", Sandbox="suspicious"))
+        check("возврат сканера: движок упал — это не «чисто»", "не вышло" in ask(YARA="clean", Mirage="boom"))
+        check("возврат сканера: без проверки поведения — нельзя", "не вышло" in ask(YARA="clean", ClamAV="clean"))
+    finally:
+        vet.steps = keep
+    st, went = {"tools": {"atomscan": {"installed": "v1", "blocked": "v1: X"}}}, []
+    old = {k: getattr(scanhub, k) for k in ("state", "save_json", "install_async", "latest_release", "jobs", "busy")}
+    try:
+        scanhub.state, scanhub.save_json, scanhub.jobs, scanhub.busy = lambda: st, lambda *a: None, {}, {}
+        scanhub.install_async = lambda tid, verb="", force=False: went.append((tid, force))
+        scanhub.latest_release = lambda m, skip=(): {"version": "v1"}
+        scanhub.bring_back()
+        scanhub.bring_back()
+        check("возврат сканера: один раз на версию и без обхода проверок", went == [("atomscan", False)], went)
+        scanhub.latest_release = lambda m, skip=(): {"version": "v2"}
+        scanhub.bring_back()
+        check("возврат сканера: новая версия — новая попытка", len(went) == 2, went)
+        st["tools"]["atomscan"].pop("blocked")
+        scanhub.latest_release = lambda m, skip=(): {"version": "v3"}
+        scanhub.bring_back()
+        check("возврат сканера: никто не убирал — не трогаем", len(went) == 2, went)
+    finally:
+        for k, x in old.items():
+            setattr(scanhub, k, x)
+
+
 def t_volume():
     """Громкость Sandbox: пределы, сохранение и возврат прежней."""
     import sandbox

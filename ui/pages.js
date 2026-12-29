@@ -600,7 +600,7 @@ function detailsHtml(r){
       <table class="eng">${D.map(d => `<tr><td>${esc(d.name)}</td><td class="${d.status === "Valid" ? "ok" : d.status === "HashMismatch" ? "bad" : "sub"}">${d.status === "Valid" ? "✓ " + esc(d.signer) : d.status === "HashMismatch" ? "✕ подпись повреждена" : d.status === "NotSigned" ? "без подписи" : esc(d.status)}</td></tr>`).join("")}</table>`;
   if (r.tool === "sandbox" && D.length) return D.map(d => { const f = d.facts || {}, bad = (d.acts || []).filter(a => a.kind !== "neg" && a.code !== "UNSIGNED"), li = (t, L) => L?.length ? `<dt>${t}</dt><dd data-noi18n>${L.map(x => esc(x)).join("<br>")}</dd>` : "";
     return `${bad.length ? `<ul class="why">${bad.map(a => `<li>${esc(a.text)}${a.why?.length ? `<div class="sub mono" data-noi18n>${a.why.slice(0, 3).map(esc).join("<br>")}</div>` : ""}</li>`).join("")}</ul>` : d.level === "clean" ? `<p class="det-lead">${f.blind ? "Документы целы, защиту Windows файл не трогал. Слежка за паролями-приманками в этот раз не сработала." : "Документы целы, пароли-приманки никто не читал, защиту Windows файл не трогал."} ${f.offline ? "Файлу не хватило интернета, поэтому он мог показать не всё, что умеет. " : ""}Это не обещание, что он безопасен: хитрый вирус может узнать Sandbox, а интернета внутри нет.</p>` : ""}
-      <dl class="hf-facts">${f.sec ? `<dt>Работал</dt><dd>${f.sec} с, процессов: ${f.processes}</dd>` : ""}${li("Показал окна", f.windows)}${li("Автозагрузка", f.autorun)}${li("Службы", f.service)}${li("Положил программы", (f.drop || []).slice(0, 12).map(x => x[0]))}${li("Искал в интернете", d.net)}</dl>` }).join("");
+      <dl class="hf-facts">${f.sec ? `<dt>Работал</dt><dd>${f.sec} с, процессов: ${f.processes}</dd>` : ""}${li("Показал окна", f.windows)}${li("Sandbox сам нажал", f.pressed)}${li("Автозагрузка", f.autorun)}${li("Службы", f.service)}${li("Положил программы", (f.drop || []).slice(0, 12).map(x => x[0]))}${li("Искал в интернете", d.net)}</dl>` }).join("");
   if (r.tool === "atomscan") {
     const f = atomFindings(r.text);
     return `<p class="det-lead">Процент — уверенность модели; у установщиков и упакованных программ он часто ошибается.</p>` +
@@ -733,6 +733,7 @@ function renderSimpleResult(){
     r.tool === "bazaar" && r.verdict?.[0] === "threat" ? "такой же файл есть в базе вирусов" + ((r.details || []).find(d => d.family) ? `: ${r.details.find(d => d.family).family}` : "") :
     r.tool === "bazaar" && r.verdict?.[0] === "unknown" ? "среди известных вирусов такого файла нет" :
     (r.tool === "signature" || r.tool === "polygon" || r.tool === "sandbox") && r.verdict?.[0] === "clean" ? r.verdict[1] :
+    r.tool === "sandbox" && (r.details || [])[0]?.facts?.waiting ? "остановился на окне согласия, дальше не проверен" :
     r.tool === "sandbox" && (r.details || [])[0]?.facts?.stuck ? `не запустился, показал ошибку «${r.details[0].facts.stuck}»` :
     (r.tool === "polygon" || r.tool === "sandbox") && polyWhy(r) ? polyWhy(r) :
     r.tool === "hybrid" && haWhy(r) ? haWhy(r) :

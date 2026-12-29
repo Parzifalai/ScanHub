@@ -14,6 +14,7 @@
     "checksums": "SHA256SUMS"
   },
   "exe": "atomscan.exe",
+  "vet_args": "--no-update path %USERPROFILE%\\Documents %USERPROFILE%\\Desktop",
   "exit_codes": {
     "0": [
       "clean",

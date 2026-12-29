@@ -101,6 +101,7 @@ except ImportError:          # нет psutil — разделы «Ресурсы
     metrics = system = deepscan = pcclean = tweaks = uninstall = diag = alerts = ultra = None
 import polygon
 import sandbox
+import vet
 import yarascan
 import intel
 import assistant
@@ -526,8 +527,17 @@ def vt_gate(m, info, archive, exes, progress):
         raise HeldBack(f"{info['version']}: {worst} антивирусов на VirusTotal считают файл вредоносным")
 
 
+def clam_exe():
+    try:
+        return exe_path(manifest("clamav"), tool_state(state(), "clamav"))
+    except Exception:
+        return None
+
+
 def install(tid, progress=lambda s: None, force=False):
     m = manifest(tid)
+    suspect = bool(tool_state(state(), tid).get("blocked")) and not force      # антивирус её уже убирал: сначала проверяем сами
+    vetted = None
     t = m["source"]["type"]
     if t in ("system", "service"):
         raise RuntimeError("этот инструмент ставить не нужно")
@@ -589,6 +599,9 @@ def install(tid, progress=lambda s: None, force=False):
             sha256(exe)
         if t == "github-release" and not force:
             vt_gate(m, info, file, exes, progress)
+        if suspect:
+            cfg = config()
+            vetted = {"version": version, "by": vet.check(m, stage, cfg, clam_exe(), cfg["sandbox_auto"], progress), "at": now()}
         if os.path.exists(target):
             shutil.rmtree(target)
         os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -615,7 +628,7 @@ def install(tid, progress=lambda s: None, force=False):
         ts = tool_state(st, tid)
         prev = ts.get("path")
         ts.update(installed=version, path=target, installed_at=now(), latest=version,
-                  verified=checked, blocked=None, error=None, exe=None)
+                  verified=checked, blocked=None, error=None, exe=None, vetted=vetted)
         save_json(STATE_FILE, st)
     # оставить одну предыдущую версию для отката, остальные удалить
     keep = {target, prev}
@@ -689,6 +702,28 @@ def install_async(tid, verb="установка", force=False):
     return True
 
 
+def bring_back():
+    """Сканер, который убрал антивирус: один раз на версию скачать заново, проверить своими движками и вернуть."""
+    if any(j["status"] == "running" for j in list(jobs.values())) or busy:
+        return
+    for tid, ts in list(state()["tools"].items()):
+        try:
+            m = manifest(tid)
+        except Exception:                                  # такого сканера больше нет
+            continue
+        if not ts.get("blocked") or m["source"]["type"] != "github-release" or not auto_on(m, ts):
+            continue
+        ver = latest_release(m, skip=set(ts.get("held", {})))["version"]
+        if ver in ts.get("returned", []):                  # уже возвращали, а его убрали снова: ждём новую версию
+            continue
+        with lock:
+            st = state()
+            tool_state(st, tid).setdefault("returned", []).append(ver)
+            save_json(STATE_FILE, st)
+        install_async(tid, "возвращаю")
+        return                                             # по одному: проверка занимает несколько минут
+
+
 def check_updates(auto=True):
     """Проверить все инструменты; при auto ставить обновления тем, у кого включено автообновление."""
     results = {}
@@ -757,6 +792,10 @@ def updater_loop():
         due = not last or (datetime.now() - datetime.fromisoformat(last)).total_seconds() > every
         if due:
             check_updates(auto=True)
+        try:
+            bring_back()
+        except Exception as e:                             # нет связи: попробуем в следующий раз
+            print("возврат сканера:", e)
         time.sleep(300)
 
 

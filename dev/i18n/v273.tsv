@@ -179,3 +179,42 @@ MalwareBazaar: на сегодня запросы закончились	Malware
 Снаружи опасного нет, но внутрь сканеры не попали. Вирусы часто присылают именно так, вместе с паролем.	Nothing dangerous on the outside, but the scanners could not get in. Viruses are often sent exactly like this, together with the password.
 Угроз нет, не досмотрел файлов:	No threats, files not fully inspected:
 не досмотрел файлов:	files not fully inspected:
+Sandbox сам нажал	Sandbox pressed by itself
+Sandbox сам нажал в окнах программы:	Sandbox pressed in the program's windows by itself:
+ScanHub скачает её заново, проверит своими сканерами и вернёт, если всё чисто.	ScanHub will download it again, check it with its own scanners and bring it back if everything is clean.
+ScanHub уже скачивал её заново и проверял. Теперь он ждёт новую версию.	ScanHub has already downloaded it again and checked it. Now it is waiting for a new version.
+Защитник Windows убрал эту программу или не даёт её скачать.	Windows Defender removed this program or blocks its download.
+Защитник убирал эту программу. Перед возвращением ScanHub её проверил, чисто:	Defender had removed this program. ScanHub checked it before bringing it back, clean:
+Остановился на окне согласия	Stopped at a consent window
+Проверить и вернуть	Check and bring back
+Проверить и вернуть сейчас	Check and bring back now
+Программа ждёт ответа в окне	The program is waiting for an answer in the window
+а нажать за человека не вышло. До её настоящей работы дело не дошло.	and it was not possible to press for the person. The program never got to its real work.
+возврат сканера:	bringing the scanner back:
+возвращаю	bringing back
+остановился на окне согласия, дальше не проверен	stopped at a consent window, not checked further
+проверяю в	checking in
+программа осталась убранной, тревогу поднял	the program stays removed, the alarm came from
+программа осталась убранной: проверить её до конца не вышло	the program stays removed: it could not be fully checked
+чисто только в	clean only in
+далее	-
+запустить	-
+начать	-
+не принима	-
+не соглас	-
+отказ	-
+понятно	-
+принима	-
+принимаю	-
+принять	-
+принять и продолжить	-
+принять и установить	-
+продолжить	-
+разрешить	-
+соглас	-
+согласен	-
+соглашаюсь	-
+старт	-
+установить	-
+я принимаю	-
+я согласен	-

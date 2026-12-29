@@ -48,6 +48,65 @@ public class SH {
 }
 '@
 
+# ---------- consent windows: "Accept", "Next", "Install". Only messages to the button itself, the mouse stays where it is
+Add-Type -ReferencedAssemblies UIAutomationClient, UIAutomationTypes, WindowsBase @'
+using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Threading; using System.Windows.Automation;
+public class Press {
+  delegate bool P(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(P p, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  public static volatile string[] Pids = new string[0]; public static volatile string Waiting = "";
+  static string[] go, agree, not; static readonly List<string> log = new List<string>();
+  static readonly Dictionary<string, int> tried = new Dictionary<string, int>(); static readonly Dictionary<IntPtr, DateTime> seen = new Dictionary<IntPtr, DateTime>();
+  static readonly System.Diagnostics.Stopwatch w = System.Diagnostics.Stopwatch.StartNew();
+  public static string[] Log() { lock (log) return log.ToArray(); }
+  public static void Start(string[] g, string[] a, string[] n) { go = g; agree = a; not = n; var t = new Thread(Loop); t.IsBackground = true; t.SetApartmentState(ApartmentState.MTA); t.Start(); }
+  static string Norm(string s) { return (s ?? "").Replace("&", "").Trim(' ', '>', '<', '.', '!', '\u00bb', '\u2192', '\r', '\n').ToLowerInvariant(); }
+  static bool Has(string s, string[] L) { foreach (var x in L) if (s.Contains(x)) return true; return false; }
+  static void Loop() { while (true) { try { Once(); } catch { } Thread.Sleep(1200); } }
+  static void Hit(AutomationElement e) {
+    int h = e.Current.NativeWindowHandle;
+    if (h != 0) { PostMessage(new IntPtr(h), 0x00F5, IntPtr.Zero, IntPtr.Zero); return; }
+    object p; ThreadStart f = null;
+    if (e.TryGetCurrentPattern(InvokePattern.Pattern, out p)) f = () => { try { ((InvokePattern)p).Invoke(); } catch { } };
+    else if (e.TryGetCurrentPattern(TogglePattern.Pattern, out p)) f = () => { try { ((TogglePattern)p).Toggle(); } catch { } };
+    else if (e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) f = () => { try { ((SelectionItemPattern)p).Select(); } catch { } };
+    if (f != null) { var t = new Thread(f); t.IsBackground = true; t.Start(); }
+  }
+  static bool On(AutomationElement e) { object p;
+    if (e.TryGetCurrentPattern(TogglePattern.Pattern, out p)) return ((TogglePattern)p).Current.ToggleState == ToggleState.On;
+    if (e.TryGetCurrentPattern(SelectionItemPattern.Pattern, out p)) return ((SelectionItemPattern)p).Current.IsSelected; return false; }
+  static void Once() {
+    var ids = new HashSet<string>(Pids); var tops = new List<IntPtr>();
+    EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (IsWindowVisible(h) && ids.Contains(p.ToString())) tops.Add(h); return true; }, IntPtr.Zero);
+    string wait = "";
+    foreach (var h in tops) {
+      if (!seen.ContainsKey(h)) { seen[h] = DateTime.UtcNow; }
+      if ((DateTime.UtcNow - seen[h]).TotalSeconds < 4 && w.Elapsed.TotalSeconds > 0) continue;
+      var sb = new StringBuilder(200); GetWindowText(h, sb, 200); string title = sb.ToString();
+      var root = AutomationElement.FromHandle(h);
+      var ticks = root.FindAll(TreeScope.Descendants, new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.CheckBox), new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.RadioButton)));
+      foreach (AutomationElement e in ticks) { string n = Norm(e.Current.Name), k = h + "|" + n;
+        if (n.Length > 0 && e.Current.IsEnabled && Has(n, agree) && !Has(n, not) && !On(e) && !tried.ContainsKey(k)) { tried[k] = 1; Hit(e); Add(title, e.Current.Name); Thread.Sleep(400); } }
+      AutomationElement best = null; int rank = 999;
+      foreach (AutomationElement e in root.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button))) {
+        int i = Array.IndexOf(go, Norm(e.Current.Name)); if (i < 0 || i >= rank || e.Current.IsOffscreen) continue;
+        string k = h + "|" + i; int c; tried.TryGetValue(k, out c);
+        if (!e.Current.IsEnabled || c >= 12) { if (Has(go[i], agree)) wait = title.Length > 0 ? title : "?"; continue; }
+        if (c >= 2 && Has(go[i], agree)) wait = title.Length > 0 ? title : "?";
+        best = e; rank = i; }
+      if (best != null && Log().Length < 40) { string k = h + "|" + rank; int c; tried.TryGetValue(k, out c); tried[k] = c + 1; string n = best.Current.Name; Hit(best); Add(title, n); }
+    }
+    Waiting = wait;
+  }
+  static void Add(string t, string n) { lock (log) if (log.Count < 60) log.Add(t + "\t" + n.Replace("&", "")); }
+}
+'@
+if ($job.press) { [Press]::Start([string[]]$job.press.go, [string[]]$job.press.agree, [string[]]$job.press.no) }
+
 # ---------- decoys: documents and password stores that no honest program needs
 $home_ = $env:USERPROFILE
 $docs = @(); $secrets = @()
@@ -155,7 +214,7 @@ $since = Get-Date; $root = 0; $err = ''
 $ext = [IO.Path]::GetExtension($file).ToLower()
 try {
   $si = New-Object Diagnostics.ProcessStartInfo
-  $si.WorkingDirectory = $dir; $si.UseShellExecute = $true; $si.FileName = $file; $si.Arguments = [string]$job.args
+  $si.WorkingDirectory = $dir; $si.UseShellExecute = $true; $si.FileName = $file; $si.Arguments = [Environment]::ExpandEnvironmentVariables([string]$job.args)
   if ($ext -eq '.ps1') { $si.FileName = 'powershell.exe'; $si.Arguments = "-ExecutionPolicy Bypass -File `"$file`"" }
   elseif ($ext -eq '.msi') { $si.FileName = 'msiexec.exe'; $si.Arguments = "/i `"$file`" /qn" }
   elseif ($ext -match '^\.(vbs|vbe|js|jse|wsf)$') { $si.FileName = "$env:SystemRoot\System32\wscript.exe"; $si.Arguments = "`"$file`"" }
@@ -173,7 +232,7 @@ function Shot($name) {
   Move-Item -LiteralPath "$Out\$name.tmp" -Destination "$Out\$name" -Force
 }
 $tree = @{}; if ($root) { $tree[[string]$root] = 1 }
-$titles = @{}; $dialogs = @{}; $t0 = $clock.Elapsed.TotalSeconds; $limit = [int]$job.seconds; $quiet = 0; $jumped = $false; $i = 0; $ended = 'time'; $peak = 0; $second = ''
+$titles = @{}; $dialogs = @{}; $t0 = $clock.Elapsed.TotalSeconds; $limit = [int]$job.seconds; $quiet = 0; $jumped = $false; $i = 0; $ended = 'time'; $peak = 0; $second = ''; $hits = 0
 while (-not $err) {
   $sec = $clock.Elapsed.TotalSeconds - $t0; $alive = 0; $i++
   $all = Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name
@@ -184,11 +243,14 @@ while (-not $err) {
   foreach ($w in [SH]::Windows()) { $a = $w.Split('|', 2); if ($tree.ContainsKey($a[0])) { $titles[$a[1]] = 1 } }
   foreach ($w in [SH]::Dialogs()) { $a = $w.Split("`t", 3); if ($tree.ContainsKey($a[0]) -or $a[1].StartsWith($job.name)) { $dialogs[$a[1]] = $a[2]; $titles[$a[1]] = 1 } }
   [SH]::Alive()
+  [Press]::Pids = [string[]]@($tree.Keys)
+  $pressed = @([Press]::Log())
+  if ($pressed.Count -gt $hits) { $hits = $pressed.Count; $limit = [Math]::Max($limit, [Math]::Min([int]$job.seconds + 60, [int]$sec + 45)) }      # the program has only now begun to work
   if ($i % 4 -eq 2) { Shot 'screen.jpg' }
-  State 'run' @{sec = [int]$sec; limit = $limit; alive = $alive; names = @($names | Select-Object -Unique -First 8); windows = @($titles.Keys | Select-Object -First 4)}
+  State 'run' @{sec = [int]$sec; limit = $limit; alive = $alive; names = @($names | Select-Object -Unique -First 8); windows = @($titles.Keys | Select-Object -First 4); pressed = @($pressed | Select-Object -Last 3)}
   if (-not $jumped -and -not $Vm -and $sec -gt $limit * 0.6) { $jumped = $true; Set-Date (Get-Date).AddDays(9) | Out-Null }       # a virus that waits for its day
   if ($alive) { $quiet = 0 } else { $quiet++ }
-  if ($quiet -eq 4 -and -not $second -and $sec -lt $limit * 0.7 -and ($job.args -or $ext -eq '.msi')) {                       # a silent installer has finished: start what it installed
+  if ($quiet -eq 4 -and -not $second -and $sec -lt $limit * 0.7 -and ($job.args -or $hits -or $ext -eq '.msi')) {                       # a silent installer has finished: start what it installed
     $new = Get-ChildItem -LiteralPath $env:ProgramFiles, ${env:ProgramFiles(x86)}, "$env:LOCALAPPDATA\Programs", $env:APPDATA -Recurse -File -Filter *.exe | Where-Object { -not $old.ContainsKey($_.FullName) -and $_.Name -notmatch '(?i)unins|update|crash|helper|setup' } | Sort-Object Length -Descending | Select-Object -First 1
     if ($new) { $second = $new.FullName; try { $p2 = Start-Process -FilePath $second -WorkingDirectory (Split-Path $second) -PassThru; if ($p2) { $tree[[string]$p2.Id] = 1; $quiet = 0 } } catch { } } else { $second = '-' }
   }
@@ -230,7 +292,7 @@ foreach ($r in $roots) {
       $sg = if ($drop.Count -lt 40 -and $f.Extension -match 'exe|dll|sys') { [string](Get-AuthenticodeSignature -LiteralPath $f.FullName).Status } else { '' }
       $drop += , @($f.FullName, $f.Length, $sg) } } }
 $said = New-Object Collections.ArrayList; foreach ($k in @($dialogs.Keys | Select-Object -First 8)) { [void]$said.Add(@($k, [string]$dialogs[$k])) }
-Save 'result.json' @{version = 1; error = $err; ended = $ended; sec = [int]($clock.Elapsed.TotalSeconds - $t0); peak = $peak; jumped = $jumped; root = $root; second = $second; audit = $audit
+Save 'result.json' @{version = 1; pressed = @([Press]::Log()); waiting = [string][Press]::Waiting; error = $err; ended = $ended; sec = [int]($clock.Elapsed.TotalSeconds - $t0); peak = $peak; jumped = $jumped; root = $root; second = $second; audit = $audit
   dialogs = $said; procs = $procs; reads = @($reads.Keys); dns = @($dns.Keys | Select-Object -First 60); hurt = $hurt; docs = $docs.Count; born = @($born | Select-Object -First 60); drop = $drop; windows = @($titles.Keys | Select-Object -First 12)
   run = $d.run; service = $d.service; task = $d.task; startup = $d.startup; guard = $d.guard; user = $d.user; cert = $d.cert; hosts = [bool]($s0.hosts -ne $s1.hosts)}
 State 'done'

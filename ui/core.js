@@ -174,7 +174,7 @@ document.querySelectorAll("[data-ic]").forEach(el => { el.innerHTML = icon(el.da
 function simpleTileButtons(t){
   const s = t.state || {};
   if (t.busy) return `<span class="sub">${esc(t.busy)}…</span>`;
-  if (s.blocked) return `<span class="note bad" style="flex-basis:100%">Защитник Windows убрал эту программу или не даёт её скачать. Подробности — в режиме «Разработчик».</span>`;
+  if (s.blocked) return `<span class="note bad" style="flex-basis:100%">Защитник Windows убрал эту программу или не даёт её скачать.</span><button class="small" data-install="${t.id}">Проверить и вернуть</button>`;
   if (t.source.type === "manual" && !t.ready) return `<button class="primary small" data-link="${esc(t.source.page)}">Скачать с сайта</button><button class="small" data-install="${t.id}">Я скачал — найти</button>`;
   if (t.source.type === "system" && !t.ready) return t.source.page ? `<button class="primary small" data-link="${esc(t.source.page)}">Скачать с сайта</button>` : `<span class="sub">не установлен</span>`;
   if (!t.ready) return `<button class="primary small" data-install="${t.id}">Скачать</button>`;
@@ -327,7 +327,8 @@ function devCard(t){
   }
   const notes = [];
   if (s.blocked) notes.push(`<div class="note bad"><b>Защитник Windows убрал эту программу или не дал её скачать:</b> ${esc(s.blocked)}.
-      Возможно ложное срабатывание, но решать тебе. Когда выйдет новая версия, ScanHub попробует поставить её сам. <a data-dismiss="${t.id}">скрыть</a></div>`);
+      ${s.returned?.length ? "ScanHub уже скачивал её заново и проверял. Теперь он ждёт новую версию." : "ScanHub скачает её заново, проверит своими сканерами и вернёт, если всё чисто."} <a data-install="${t.id}">Проверить и вернуть сейчас</a> · <a data-dismiss="${t.id}">скрыть</a></div>`);
+  if (s.vetted?.by?.length && s.vetted.version === s.installed) notes.push(`<div class="note info">Защитник убирал эту программу. Перед возвращением ScanHub её проверил, чисто: ${esc(s.vetted.by.join(", "))}.</div>`);
   if (s.error) notes.push(`<div class="note bad">${esc(s.error)} <a data-dismiss="${t.id}">скрыть</a></div>`);
   if (s.check_error) notes.push(`<div class="note warn">Не удалось проверить обновления: ${esc(s.check_error)}</div>`);
   if (t.missing) notes.push(...t.missing.map(m => `<div class="note warn">Нужен ${esc(m.label)}: <a data-link="${esc(m.url)}">скачать</a></div>`));

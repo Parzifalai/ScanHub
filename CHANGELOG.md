@@ -41,6 +41,8 @@ The text of the newest version's section goes into the GitHub release descriptio
 - A folder check shows how many files each scanner took and how many there are in total. The “Check all files” button gives the whole folder to ClamAV, YARA and Atomdrift.
 - The quick folder check now includes programs from node_modules. It used to skip that folder silently.
 - If an antivirus removed one of the scanners, ScanHub says so.
+- ScanHub downloads such a scanner again once, checks it with its own engines, including Sandbox, and brings it back if everything is clean. Defender stays on.
+- Sandbox presses “Accept”, “Next” and “Install” in program windows by itself. If it cannot get past a consent window, it says so instead of “saw nothing bad”.
 - If a scanner could not look inside a file (a password-protected archive, too many nested archives), ScanHub says so. Such a file used to count as clean.
 - YARA checks what is inside zip archives, not only the archive itself.
 - A program named like a picture or a text file no longer drops out of the folder check. More risky file types are covered: chm, xll, url, vhd, gz and similar.
