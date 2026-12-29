@@ -210,6 +210,9 @@ if ((Test-Path $App) -and $job.link) {                                # a huge g
   }
 } elseif (Test-Path $App) { Robo '' } else { Copy-Item -LiteralPath "$In\sample.bin" -Destination (Join-Path $dir $job.name); if (Test-Path "$In\near") { Copy-Item "$In\near\*" $dir -Recurse } }
 $file = Join-Path $dir $job.name
+if ($job.data -and (Test-Path 'C:\scanhub_data')) {                     # the program's own databases: a link to the read-only folder
+  $to = [Environment]::ExpandEnvironmentVariables([string]$job.data); New-Item -ItemType Directory (Split-Path $to) -Force | Out-Null; [void][SH]::CreateSymbolicLink($to, 'C:\scanhub_data', 1)
+}
 $since = Get-Date; $root = 0; $err = ''
 $ext = [IO.Path]::GetExtension($file).ToLower()
 try {

@@ -51,7 +51,7 @@ def steps(m, stage, cfg, clam, box):
     if exe:
         out.append(("Mirage", lambda: polygon.job("path", exe, quiet_, no, [])[1][0]))
         if box and not sandbox.why_not():
-            out.append(("Sandbox", lambda: sandbox.job(exe, quiet_, no, [], args=m.get("vet_args", ""))[1][0]))
+            out.append(("Sandbox", lambda: sandbox.job(exe, quiet_, no, [], args=m.get("vet_args", ""), data=m.get("vet_data"))[1][0]))
     return out
 
 

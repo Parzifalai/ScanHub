@@ -117,12 +117,12 @@ def share(files, room=None):
             sum(z for f, z in files if z <= most or code(f)))
 
 
-def config(d, app):
+def config(d, app, data=None):
     m = lambda h, s, ro: f"<MappedFolder><HostFolder>{escape(h)}</HostFolder><SandboxFolder>{s}</SandboxFolder><ReadOnly>{ro}</ReadOnly></MappedFolder>"
     return ("<Configuration><VGpu>Disable</VGpu><Networking>Disable</Networking><AudioInput>Disable</AudioInput><VideoInput>Disable</VideoInput>"
             "<ClipboardRedirection>Disable</ClipboardRedirection><PrinterRedirection>Disable</PrinterRedirection><ProtectedClient>Enable</ProtectedClient><MappedFolders>"
             + m(os.path.join(d, "in"), r"C:\scanhub_in", "true") + m(os.path.join(d, "out"), r"C:\scanhub_out", "false")
-            + (m(app, r"C:\scanhub_app", "true") if app else "")
+            + (m(app, r"C:\scanhub_app", "true") if app else "") + (m(data, r"C:\scanhub_data", "true") if data else "")
             + r"</MappedFolders><LogonCommand><Command>powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File C:\scanhub_in\watch.ps1</Command></LogonCommand></Configuration>")
 
 
@@ -435,7 +435,7 @@ def conclude(case, r, emit, calls=None):
     return *out, {"acts": rows, "net": case.net, "facts": facts, "score": score, **({"launch": polygon.brief(calls)} if calls else {})}
 
 
-def job(target, emit, stopped, details, long=False, volume=None, args=None):
+def job(target, emit, stopped, details, long=False, volume=None, args=None, data=None):
     """Проверка из окна ScanHub. → (код, вердикт, находки для карантина)"""
     why = why_not()
     if why:
@@ -454,6 +454,7 @@ def job(target, emit, stopped, details, long=False, volume=None, args=None):
         emit("Другой файл уже проверяется в Sandbox. Дождись его.")
         return 3, ["error", "Sandbox занят"], []
     box, away, ear = None, threading.Event(), None
+    data = data if data and os.path.isdir(os.path.expandvars(data)) else None      # своя папка программы с базами: внутри она только для чтения
     d = os.path.join(BASE, time.strftime("%Y%m%d-%H%M%S"))
     try:
         if busy():
@@ -506,12 +507,12 @@ def job(target, emit, stopped, details, long=False, volume=None, args=None):
         shutil.copyfile(os.path.join(HERE, "sandbox_watch.ps1"), os.path.join(d, "in", "watch.ps1"))
         args = args if args is not None else polygon.silent_args(target) if target.lower().endswith(".exe") else ""
         with open(os.path.join(d, "in", "job.json"), "w", encoding="utf-8") as f:
-            json.dump({"name": name, "args": args, "press": PRESS, "seconds": LONG if long else SECONDS, "link": big, "most": most, "heavy": heavy, "links": links, "stores": list(STORES), "vc": runtimes(os.path.join(d, "in"))}, f, ensure_ascii=False)
+            json.dump({"name": name, "args": args, "press": PRESS, "data": data or "", "seconds": LONG if long else SECONDS, "link": big, "most": most, "heavy": heavy, "links": links, "stores": list(STORES), "vc": runtimes(os.path.join(d, "in"))}, f, ensure_ascii=False)
         live.stage("open", run=os.path.basename(d))
         emit("Открываю чистую Windows. Её окно остаётся за краем экрана и не мешает, а экран виден здесь, в ScanHub.")
         threading.Thread(target=_hide, args=(away,), daemon=True).start()
         ear = sound.start(PLAYERS, volume, away) if volume else None
-        box = Box(config(d, app), d)
+        box = Box(config(d, app, os.path.expandvars(data) if data else None), d)
         r = _follow(d, box, emit, stopped, LONG if long else SECONDS, load)
         if isinstance(r, tuple):
             return r
